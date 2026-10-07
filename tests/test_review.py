@@ -156,3 +156,29 @@ def test_dataset_export_sources_redaction_and_dates(client):
     r = client.post("/api/dataset/export", json=backwards)
     assert r.json()["error"]["code"] == "INVALID_DATE_RANGE"
     assert client.post("/api/dataset/export", json={"sources": []}).status_code == 422
+
+
+@respx.mock
+def test_dataset_export_all_chats(client):
+    mock_ollama_reply("reply")
+    first = new_chat(client)
+    client.patch(f"/api/chats/{first['id']}", json={"system_prompt": "Be brief."})
+    ask(client, first["id"], "one")
+    ask(client, first["id"], "two")
+    empty = new_chat(client)  # no messages: skipped
+    assert empty["id"]
+    run = client.post(
+        "/api/compare",
+        json={"prompt": "x", "targets": [{"provider": "ollama", "model": "a"}, {"provider": "ollama", "model": "b"}]},
+    ).json()
+    assert run["id"]  # compare runs are not chats
+
+    r = client.post("/api/dataset/export", json={"sources": ["all_chats"], "include_system": True}).json()
+    assert r["count"] == 1
+    assert json.loads(r["content"])["messages"] == [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "reply"},
+        {"role": "user", "content": "two"},
+        {"role": "assistant", "content": "reply"},
+    ]

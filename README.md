@@ -23,6 +23,24 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
   from a browser instead.
 - UI in English, Lao and Thai (Lao and Thai are AI-drafted), theme follows system or light/dark.
 
+## Phase 4 features
+
+- **Models** (rail): list installed models with size and whether they are loaded; download a
+  model through Ollama or LM Studio with a progress bar and a low-disk warning; unload a model
+  from memory; delete (Ollama only: LM Studio has no delete API). The free space shown is for the
+  provider's model folder (`OLLAMA_MODELS`, or LM Studio's "downloadsFolder").
+- **Branch** under any message: a new chat with the conversation up to that point.
+- **Compare models** (rail): one prompt to 2-3 models, run one after another, answers side by
+  side with time and tok/s, 👍/👎, and **Continue as chat**. Warns when the models together are
+  larger than the GPU's VRAM.
+- **Chat titles**: after the first reply the model names the chat (Settings > Chats). A name you
+  set yourself is never changed.
+- **Long chats**: when a chat reaches 75% of its context window (known for Ollama with a context
+  length set in the chat, and for LM Studio), older messages are summarized and the newest 6 are
+  sent in full. There is also a **Summarize older messages** button in the chat panel.
+- **Export for training** (Review page): JSONL from corrected answers, answers rated 👍, or every
+  chat, with a date range and best-effort redaction.
+
 ## Review answers (teach the model your corrections)
 
 Local models do not learn from chats on their own. The **Review answers** page (✓ icon in the left

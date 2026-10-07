@@ -63,6 +63,21 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   `with_examples` appends them to the single system message. `messages.corrections_used` records
   how many. `POST /api/dataset/export` writes JSONL (chat-message format) from corrections and/or
   answers rated good, with optional redaction, for fine-tuning outside the app.
+- Phase 4:
+  - `app/services/pulls.py` `PullManager` (in `app.state.pulls`): model downloads run by the
+    provider as asyncio tasks; the Models page polls `GET /api/pulls`. Providers implement
+    `pull`/`delete_model`/`unload` only with documented endpoints (LM Studio: download + status
+    polling, unload per `loaded_instances[].id`, no delete, no cancel).
+  - `POST /api/messages/{id}/branch` copies the path into a new chat (`parent_chat_id`).
+  - `app/routers/compare.py`: a run is a chat with `kind='compare'` (targets in `params_json`),
+    answers are siblings under one user message; `_start_reply(..., target=(provider, model))`.
+    Compare chats are excluded from the chat list, search and chat_logs.
+  - `app/services/summaries.py`: `Provider.complete` (non-streamed text, reasoning dropped) for
+    model-written titles (SSE `title` after `done`, only while `chats.title_auto`) and summaries
+    (`chats.summary` + `summary_upto_id`, used only when that message is on the current path;
+    triggered at 75% of a known context window, newest 6 messages kept). `_start_reply` works on
+    plain snapshots because the DB session is closed while the generator runs.
+  - `tests/conftest.py` turns `chat.auto_title` off so provider call counts stay exact.
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
   reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
@@ -77,7 +92,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002` and `0003` (`corrections` table).
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) and `0004` (titles, summaries).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.

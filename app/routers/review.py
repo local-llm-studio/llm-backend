@@ -41,7 +41,7 @@ class CorrectionPatch(BaseModel):
 
 
 class DatasetBody(BaseModel):
-    sources: list[Literal["corrections", "thumbs_up"]] = Field(min_length=1, max_length=2)
+    sources: list[Literal["corrections", "thumbs_up", "all_chats"]] = Field(min_length=1, max_length=3)
     date_from: date | None = None
     date_to: date | None = None
     redact: bool = True

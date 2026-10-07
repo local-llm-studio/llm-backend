@@ -135,6 +135,8 @@ def dataset(
     - corrections: the question and the corrected answer (enabled corrections only).
     - thumbs_up: the conversation up to an answer rated good, with that answer last. An
       answer that also has a correction is exported once, from the correction.
+    - all_chats: each chat's current version (its active path) up to its last answer; the date
+      filter uses the chat's creation date.
     """
     clean = redact if redact_text else (lambda s: s)
     lines: list[dict] = []
@@ -169,6 +171,18 @@ def dataset(
             if not include_system:
                 history = [h for h in history if h["role"] != "system"]
             lines.append({"messages": [{**h, "content": clean(h["content"])} for h in history]})
+
+    if "all_chats" in sources:
+        for chat in session.exec(select(Chat).where(Chat.kind == "chat").order_by(col(Chat.created_at))):
+            if not _in_range(chat.created_at, date_from, date_to):
+                continue
+            history = chat_tree.history_for_model(chat, chat_tree.path_to(session, chat.active_leaf_id))
+            if not include_system:
+                history = [h for h in history if h["role"] != "system"]
+            while history and history[-1]["role"] != "assistant":  # a question with no answer yet
+                history.pop()
+            if any(h["role"] == "assistant" for h in history):
+                lines.append({"messages": [{**h, "content": clean(h["content"])} for h in history]})
 
     text = "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
     return text, len(lines)
