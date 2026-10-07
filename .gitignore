@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local config
+.env
+
+# Local data (normally in DATA_DIR, outside the repo)
+*.db
+*.db-wal
+*.db-shm
+chat_logs/
