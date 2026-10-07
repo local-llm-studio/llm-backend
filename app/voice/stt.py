@@ -22,6 +22,9 @@ from .models import is_downloaded, model_dir
 log = logging.getLogger(__name__)
 
 LANGUAGES = ("auto", "lo", "th", "en")
+# Whisper has little Lao training data and often writes Lao speech in Thai script, even with
+# language="lo". A short prompt written in Lao script steers it to Lao letters.
+SCRIPT_PROMPTS = {"lo": "ສະບາຍດີ. ນີ້ແມ່ນການສົນທະນາເປັນພາສາລາວ."}
 # Rough VRAM needed with int8_float16, in MB, with a safety margin. These are estimates, not
 # measurements; the measured value is reported after loading.
 VRAM_NEEDED_MB = {"tiny": 600, "base": 800, "small": 1500, "medium": 2800, "large-v3": 4500}
@@ -115,7 +118,13 @@ class WhisperService:
                     self._unload_locked()
                     self._load(size)
                 try:
-                    segments, info = self.model.transcribe(audio_path, language=lang, vad_filter=True, beam_size=5)
+                    segments, info = self.model.transcribe(
+                        audio_path,
+                        language=lang,
+                        vad_filter=True,
+                        beam_size=5,
+                        initial_prompt=SCRIPT_PROMPTS.get(language),
+                    )
                     # Segments are generated lazily: decoding errors surface while iterating.
                     text = " ".join(s.text.strip() for s in segments).strip()
                     self.last_used = time.monotonic()

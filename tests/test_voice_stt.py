@@ -24,8 +24,8 @@ class FakeModel:
     def __init__(self, device, fail=False, delay=0.0):
         self.device, self.fail, self.delay, self.calls = device, fail, delay, []
 
-    def transcribe(self, path, language=None, vad_filter=False, beam_size=1):
-        self.calls.append({"language": language, "vad_filter": vad_filter})
+    def transcribe(self, path, language=None, vad_filter=False, beam_size=1, initial_prompt=None):
+        self.calls.append({"language": language, "vad_filter": vad_filter, "prompt": initial_prompt})
 
         def segments():
             time.sleep(self.delay)
@@ -63,9 +63,13 @@ def test_gpu_first_with_int8_float16_and_explicit_language(tmp_path):
     out = svc.transcribe("a.webm", "lo")
     assert out == {"text": "ສະບາຍດີ ครับ", "language": "lo", "device": "cuda"}
     assert loader.loads == [("cuda", "int8_float16")]
-    assert loader.models[0].calls == [{"language": "lo", "vad_filter": True}]
+    assert loader.models[0].calls[0]["language"] == "lo" and loader.models[0].calls[0]["vad_filter"] is True
+    assert "ພາສາລາວ" in loader.models[0].calls[0]["prompt"]  # Lao script prompt keeps Lao letters
     svc.transcribe("a.webm", "auto")
     assert loader.models[0].calls[-1]["language"] is None  # only "auto" lets Whisper detect
+    assert loader.models[0].calls[-1]["prompt"] is None
+    svc.transcribe("a.webm", "th")
+    assert loader.models[0].calls[-1]["prompt"] is None
 
 
 def test_falls_back_to_cpu_when_gpu_fails_to_load(tmp_path):
