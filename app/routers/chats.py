@@ -66,7 +66,12 @@ class TagsBody(BaseModel):
 def chat_detail(session: Session, chat: Chat) -> dict:
     path = chat_tree.path_to(session, chat.active_leaf_id)
     tags = chat_tree.tags_by_chat(session, [chat.id]).get(chat.id, [])
-    return {**chat_tree.chat_dict(chat, tags), "messages": [chat_tree.message_dict(m, session) for m in path]}
+    parent = session.get(Chat, chat.parent_chat_id) if chat.parent_chat_id else None
+    return {
+        **chat_tree.chat_dict(chat, tags),
+        "parent_chat_title": parent.title if parent else None,
+        "messages": [chat_tree.message_dict(m, session) for m in path],
+    }
 
 
 @router.get("/api/chats")
@@ -274,3 +279,60 @@ def activate(message_id: str, request: Request, session: SessionDep) -> dict:
 @router.post("/api/messages/{message_id}/stop")
 def stop(message_id: str) -> dict:
     return {"stopped": request_stop(message_id)}
+
+
+@router.post("/api/messages/{message_id}/branch")
+def branch(message_id: str, request: Request, session: SessionDep) -> dict:
+    """New chat holding a copy of the conversation up to this message (Compare uses it too)."""
+    msg = chat_tree.get_message(session, message_id)
+    source = chat_tree.get_chat(session, msg.chat_id)
+    path = chat_tree.path_to(session, msg.id)
+    if any(m.status == "streaming" for m in path):
+        raise AppError("CANNOT_BRANCH", message_id=message_id)
+    compare = source.kind == "compare"
+    chat = Chat(
+        title=source.title,
+        system_prompt=source.system_prompt,
+        # A Compare answer continues with the model that wrote it.
+        provider=msg.provider if compare and msg.provider else source.provider,
+        model=msg.model if compare and msg.model else source.model,
+        params_json=source.params_json,
+        use_corrections=source.use_corrections,
+        parent_chat_id=source.id,
+        branched_from_message_id=msg.id,
+    )
+    session.add(chat)
+    session.flush()
+    parent_id = None
+    for m in path:
+        copy = Message(
+            chat_id=chat.id,
+            parent_id=parent_id,
+            **{k: getattr(m, k) for k in BRANCH_COPY_FIELDS},
+        )
+        session.add(copy)
+        session.flush()
+        parent_id = copy.id
+    chat.active_leaf_id = parent_id
+    session.add(chat)
+    session.commit()
+    session.refresh(chat)
+    _sync_files(request, chat.id)
+    return chat_detail(session, chat)
+
+
+BRANCH_COPY_FIELDS = (
+    "role",
+    "content",
+    "status",
+    "model",
+    "provider",
+    "duration_ms",
+    "tokens_per_sec",
+    "prompt_tokens",
+    "completion_tokens",
+    "rating",
+    "error_code",
+    "corrections_used",
+    "created_at",
+)
