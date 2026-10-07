@@ -80,6 +80,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "rating": m.rating,
         "error_code": m.error_code,
         "corrections_used": m.corrections_used,
+        "sources": json.loads(m.sources_json) if m.sources_json else None,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:
@@ -113,6 +114,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "active_leaf_id": c.active_leaf_id,
         "pinned": c.pinned,
         "use_corrections": c.use_corrections,
+        "use_knowledge": c.use_knowledge,
         "summary": c.summary,
         "summary_upto_id": c.summary_upto_id,
         "parent_chat_id": c.parent_chat_id,

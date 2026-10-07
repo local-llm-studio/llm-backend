@@ -15,6 +15,7 @@ from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
+from ..rag import prompt as rag_prompt
 from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import search as search_service
 from ..services.streaming import request_stop, sse, stream_reply
@@ -34,6 +35,7 @@ class ChatPatch(BaseModel):
     params: dict[str, Any] | None = None
     pinned: bool | None = None
     use_corrections: bool | None = None
+    use_knowledge: bool | None = None
     active_leaf_id: str | None = None
 
 
@@ -195,6 +197,20 @@ async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespac
     return upto
 
 
+async def _find_sources(engine, indexer, question: str, k: int) -> dict:
+    """Excerpts for "Use my documents". Any problem is reported, never stops the reply."""
+    from ..rag import deps
+
+    if deps.missing():
+        return {"items": [], "error": "RAG_EXTRA_MISSING"}
+    try:
+        with Session(engine) as s:
+            items = await indexer.search(s, question, k)
+    except AppError as e:
+        return {"items": [], "error": e.code}
+    return {"items": items, "error": None}
+
+
 async def _auto_title(engine, provider, model, chat_id, reply_id, question) -> str | None:
     """Name a new chat after its first finished reply, unless the user renamed it meanwhile."""
     with Session(engine) as s:
@@ -243,11 +259,15 @@ def _start_reply(
     def build_history() -> list[dict]:
         recent = summaries.history_with_summary(snap_chat, snap_path)
         history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)
-        return corrections.with_examples(history, matches)
+        history = corrections.with_examples(history, matches)
+        return rag_prompt.with_excerpts(history, sources["items"])
 
     is_chat = chat.kind == "chat"
     want_title = is_chat and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
     want_summary = is_chat and settings["chat.auto_summarize"]
+    want_knowledge = is_chat and chat.use_knowledge
+    top_k = settings["rag.top_k"]
+    sources: dict = {"items": [], "error": None}
     reply = Message(
         chat_id=chat.id,
         parent_id=parent.id,
@@ -276,26 +296,40 @@ def _start_reply(
     chat_id, reply_id, question = chat.id, reply.id, parent.content
     engine = get_engine()
 
-    async def gen():
+    async def prepare():
+        """Before the reply: summarize a long chat, find document excerpts."""
         if want_summary:
-            try:
-                upto = await _summary_needed(provider, model, params, snap_chat, snap_path)
-                if upto is not None:
-                    yield sse("summarizing", {})
-                    text = await summaries.make_summary(provider, model, snap_chat, snap_path, upto, upto.limit)
-                    if text:
-                        with Session(engine) as s:
-                            summaries.save_summary(s, chat_id, text, upto.id)
-                        snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
-            except asyncio.CancelledError:
-                # Closed before the reply started: do not leave the row "streaming".
-                with Session(engine) as s:
-                    msg = s.get(Message, reply_id)
-                    if msg:
-                        msg.status = "stopped"
-                        s.add(msg)
-                        s.commit()
-                raise
+            upto = await _summary_needed(provider, model, params, snap_chat, snap_path)
+            if upto is not None:
+                yield sse("summarizing", {})
+                text = await summaries.make_summary(provider, model, snap_chat, snap_path, upto, upto.limit)
+                if text:
+                    with Session(engine) as s:
+                        summaries.save_summary(s, chat_id, text, upto.id)
+                    snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
+        if want_knowledge:
+            sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k))
+            with Session(engine) as s:
+                msg = s.get(Message, reply_id)
+                if msg:
+                    msg.sources_json = json.dumps(sources, ensure_ascii=False)
+                    s.add(msg)
+                    s.commit()
+            start["assistant_message"]["sources"] = sources
+
+    async def gen():
+        try:
+            async for event in prepare():
+                yield event
+        except asyncio.CancelledError:
+            # Closed before the reply started: do not leave the row "streaming".
+            with Session(engine) as s:
+                msg = s.get(Message, reply_id)
+                if msg:
+                    msg.status = "stopped"
+                    s.add(msg)
+                    s.commit()
+            raise
         async for chunk in stream_reply(
             engine,
             provider,
@@ -396,6 +430,7 @@ def branch(message_id: str, request: Request, session: SessionDep) -> dict:
         # Compare keeps its model list in params; a normal chat only has model settings.
         params_json=json.dumps({k: v for k, v in json.loads(source.params_json or "{}").items() if k != "targets"}),
         use_corrections=True if compare else source.use_corrections,
+        use_knowledge=source.use_knowledge,
         parent_chat_id=source.id,
         branched_from_message_id=msg.id,
     )
@@ -432,6 +467,7 @@ BRANCH_COPY_FIELDS = (
     "rating",
     "error_code",
     "corrections_used",
+    "sources_json",
     "created_at",
 )
 
