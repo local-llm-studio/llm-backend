@@ -1,0 +1,94 @@
+"""Common provider interface for Ollama and LM Studio.
+
+Each provider takes a base URL (validated and saved in Settings) and talks only to that URL.
+Errors are raised as AppError codes; the frontend translates them.
+"""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from ..errors import AppError
+
+# connect quickly, but allow a long wait for the first token while a model loads
+STREAM_TIMEOUT = httpx.Timeout(10.0, read=600.0)
+QUICK_TIMEOUT = httpx.Timeout(3.0)
+
+
+@dataclass
+class ModelInfo:
+    name: str
+    size_bytes: int | None = None
+
+
+@dataclass
+class Capabilities:
+    can_pull: bool = False
+    can_delete: bool = False
+    can_list_loaded: bool = False
+    can_unload: bool = False
+    context_per_request: bool = False
+    embeddings: bool = False
+    tool_calling: bool = False  # verified per model in Phase 6; false until then
+
+
+@dataclass
+class ChatParams:
+    temperature: float | None = None
+    max_tokens: int | None = None
+    num_ctx: int | None = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "ChatParams":
+        return cls(**{k: d.get(k) for k in ("temperature", "max_tokens", "num_ctx")})
+
+
+@dataclass
+class ChatEvent:
+    """Either a text delta, or (once, at the end) usage numbers from the provider."""
+
+    text: str = ""
+    done: bool = False
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    # tokens/sec measured by the provider itself, when it reports generation time
+    tokens_per_sec: float | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+class Provider:
+    name: str = ""
+
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None):
+        self.base_url = base_url.rstrip("/")
+        self._transport = transport  # tests inject a mock transport
+
+    def client(self, timeout: httpx.Timeout = QUICK_TIMEOUT) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=self.base_url, timeout=timeout, transport=self._transport)
+
+    def capabilities(self) -> Capabilities:
+        raise NotImplementedError
+
+    async def list_models(self) -> list[ModelInfo]:
+        raise NotImplementedError
+
+    async def list_loaded(self) -> list[str]:
+        raise AppError("NOT_SUPPORTED", provider=self.name, action="list_loaded")
+
+    def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
+        raise NotImplementedError
+
+    async def ping(self) -> bool:
+        try:
+            await self.list_models()
+            return True
+        except AppError:
+            return False
+
+    def unreachable(self) -> AppError:
+        return AppError("PROVIDER_UNREACHABLE", 502, provider=self.name, url=self.base_url)
+
+    def http_error(self, status: int, detail: str = "") -> AppError:
+        return AppError("PROVIDER_HTTP_ERROR", 502, provider=self.name, status=status, detail=detail[:300])

@@ -1,0 +1,112 @@
+import json
+
+import httpx
+import pytest
+import respx
+
+from app.errors import AppError
+from app.providers.base import ChatParams
+from app.providers.lmstudio import LMStudioProvider
+from app.providers.ollama import OllamaProvider
+
+OLLAMA = "http://localhost:11434"
+LMS = "http://localhost:1234"
+
+
+async def collect(agen):
+    return [ev async for ev in agen]
+
+
+def ndjson(*objs):
+    return "\n".join(json.dumps(o) for o in objs) + "\n"
+
+
+@respx.mock
+async def test_ollama_list_models_and_loaded():
+    respx.get(f"{OLLAMA}/api/tags").respond(json={"models": [{"name": "a:1b", "size": 123}, {"name": "b:7b"}]})
+    respx.get(f"{OLLAMA}/api/ps").respond(json={"models": [{"name": "a:1b"}]})
+    p = OllamaProvider(OLLAMA)
+    models = await p.list_models()
+    assert [(m.name, m.size_bytes) for m in models] == [("a:1b", 123), ("b:7b", None)]
+    assert await p.list_loaded() == ["a:1b"]
+
+
+@respx.mock
+async def test_ollama_stream_and_stats():
+    route = respx.post(f"{OLLAMA}/api/chat").respond(
+        text=ndjson(
+            {"message": {"content": "สวัส"}, "done": False},
+            {"message": {"content": "ดี"}, "done": False},
+            {
+                "message": {"content": ""},
+                "done": True,
+                "eval_count": 20,
+                "eval_duration": 2_000_000_000,
+                "prompt_eval_count": 30,
+            },
+        )
+    )
+    events = await collect(
+        OllamaProvider(OLLAMA).stream_chat(
+            "a:1b", [{"role": "user", "content": "hi"}], ChatParams(temperature=0.5, num_ctx=4096)
+        )
+    )
+    assert "".join(e.text for e in events) == "สวัสดี"
+    final = events[-1]
+    assert final.done and final.tokens_per_sec == 10.0 and final.prompt_tokens == 30
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["options"] == {"temperature": 0.5, "num_ctx": 4096}
+    assert sent["stream"] is True
+
+
+@respx.mock
+async def test_ollama_model_not_found():
+    respx.post(f"{OLLAMA}/api/chat").respond(404, json={"error": "model 'x' not found"})
+    with pytest.raises(AppError) as e:
+        await collect(OllamaProvider(OLLAMA).stream_chat("x", [], ChatParams()))
+    assert e.value.code == "MODEL_NOT_FOUND" and e.value.params["model"] == "x"
+
+
+@respx.mock
+async def test_ollama_unreachable():
+    respx.get(f"{OLLAMA}/api/tags").mock(side_effect=httpx.ConnectError("refused"))
+    p = OllamaProvider(OLLAMA)
+    with pytest.raises(AppError) as e:
+        await p.list_models()
+    assert e.value.code == "PROVIDER_UNREACHABLE" and e.value.params == {"provider": "ollama", "url": OLLAMA}
+    assert await p.ping() is False
+
+
+@respx.mock
+async def test_lmstudio_list_and_stream_with_usage():
+    respx.get(f"{LMS}/v1/models").respond(json={"data": [{"id": "qwen-7b"}]})
+    sse = (
+        'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n'
+        'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n'
+        "data: [DONE]\n\n"
+    )
+    route = respx.post(f"{LMS}/v1/chat/completions").respond(text=sse)
+    p = LMStudioProvider(LMS)
+    assert [m.name for m in await p.list_models()] == ["qwen-7b"]
+    events = await collect(p.stream_chat("qwen-7b", [], ChatParams(max_tokens=50, num_ctx=8192)))
+    assert "".join(e.text for e in events) == "Hello"
+    assert events[-1].done and events[-1].completion_tokens == 2
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["max_tokens"] == 50 and "num_ctx" not in sent
+
+
+@respx.mock
+async def test_lmstudio_unreachable():
+    respx.post(f"{LMS}/v1/chat/completions").mock(side_effect=httpx.ConnectError("refused"))
+    with pytest.raises(AppError) as e:
+        await collect(LMStudioProvider(LMS).stream_chat("m", [], ChatParams()))
+    assert e.value.code == "PROVIDER_UNREACHABLE"
+
+
+def test_capabilities_are_honest():
+    o, lms = OllamaProvider(OLLAMA).capabilities(), LMStudioProvider(LMS).capabilities()
+    assert o.can_pull and o.can_list_loaded and o.can_unload and o.context_per_request
+    assert not (lms.can_pull or lms.can_delete or lms.can_list_loaded or lms.can_unload or lms.context_per_request)
+    assert not o.tool_calling and not lms.tool_calling

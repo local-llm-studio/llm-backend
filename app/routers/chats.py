@@ -1,0 +1,179 @@
+"""Chats and messages: create, read, update, send (SSE), regenerate (SSE) and stop."""
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlmodel import Session, col, select
+
+from ..db import get_engine
+from ..errors import AppError
+from ..models import Chat, Message, now
+from ..providers import PROVIDERS, get_provider
+from ..providers.base import ChatParams
+from ..services import chat_tree
+from ..services.streaming import request_stop, stream_reply
+from . import settings as settings_router
+from .deps import SessionDep
+
+router = APIRouter()
+
+TITLE_LENGTH = 40
+
+
+class ChatPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    system_prompt: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    params: dict[str, Any] | None = None
+    pinned: bool | None = None
+    active_leaf_id: str | None = None
+
+
+class NewMessage(BaseModel):
+    content: str = Field(min_length=1)
+    parent_id: str | None = None  # default: the chat's active leaf
+
+
+def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    rules = {"temperature": (float, 0.0, 2.0), "max_tokens": (int, 1, 1_000_000), "num_ctx": (int, 256, 10_000_000)}
+    for key, value in params.items():
+        if key not in rules:
+            raise AppError("INVALID_PARAM", key=key)
+        if value is None:
+            continue
+        kind, lo, hi = rules[key]
+        try:
+            value = kind(value)
+        except (TypeError, ValueError) as e:
+            raise AppError("INVALID_PARAM", key=key) from e
+        if not lo <= value <= hi:
+            raise AppError("INVALID_PARAM", key=key)
+        out[key] = value
+    return out
+
+
+def chat_detail(session: Session, chat: Chat) -> dict:
+    path = chat_tree.path_to(session, chat.active_leaf_id)
+    return {**chat_tree.chat_dict(chat), "messages": [chat_tree.message_dict(m, session) for m in path]}
+
+
+@router.get("/api/chats")
+def list_chats(session: SessionDep) -> list[dict]:
+    chats = session.exec(select(Chat).order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc()))
+    return [chat_tree.chat_dict(c) for c in chats]
+
+
+@router.post("/api/chats")
+def create_chat(session: SessionDep) -> dict:
+    """New chats inherit the last system prompt, provider and model used."""
+    s = settings_router.read_all(session)
+    chat = Chat(
+        system_prompt=s["chat.last_system_prompt"],
+        provider=s["chat.last_provider"] or "ollama",
+        model=s["chat.last_model"] or None,
+    )
+    session.add(chat)
+    session.commit()
+    session.refresh(chat)
+    return chat_detail(session, chat)
+
+
+@router.get("/api/chats/{chat_id}")
+def get_chat(chat_id: str, session: SessionDep) -> dict:
+    return chat_detail(session, chat_tree.get_chat(session, chat_id))
+
+
+@router.patch("/api/chats/{chat_id}")
+def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: SessionDep) -> dict:
+    chat = chat_tree.get_chat(session, chat_id)
+    changes = patch.model_dump(exclude_unset=True)
+    if "provider" in changes and changes["provider"] not in PROVIDERS:
+        raise AppError("UNKNOWN_PROVIDER", provider=changes["provider"] or "")
+    if "params" in changes:
+        chat.params_json = json.dumps(_clean_params(changes.pop("params") or {}))
+    if changes.get("active_leaf_id"):
+        leaf = chat_tree.get_message(session, changes["active_leaf_id"])
+        if leaf.chat_id != chat.id:
+            raise AppError("MESSAGE_NOT_FOUND", 404, message_id=leaf.id)
+    for key, value in changes.items():
+        setattr(chat, key, value)
+    chat.updated_at = now()
+    session.add(chat)
+    session.commit()
+    # Remember the last choices so the next new chat starts with them.
+    remembered = {
+        f"chat.last_{k}": changes[k] for k in ("system_prompt", "provider", "model") if changes.get(k) is not None
+    }
+    if remembered:
+        settings_router.write(session, remembered, request.app.state.cfg.host_allowlist)
+    session.refresh(chat)
+    return chat_detail(session, chat)
+
+
+def _start_reply(session: Session, chat: Chat, parent: Message) -> StreamingResponse:
+    """Create the assistant message under `parent` and stream the provider's reply into it."""
+    if not chat.provider or not chat.model:
+        raise AppError("NO_MODEL_SELECTED")
+    provider = get_provider(chat.provider, session)
+    history = chat_tree.history_for_model(chat, chat_tree.path_to(session, parent.id))
+    reply = Message(
+        chat_id=chat.id,
+        parent_id=parent.id,
+        role="assistant",
+        status="streaming",
+        provider=chat.provider,
+        model=chat.model,
+    )
+    session.add(reply)
+    session.flush()
+    chat.active_leaf_id = reply.id
+    chat.updated_at = now()
+    session.add(chat)
+    session.commit()
+    session.refresh(reply)
+    session.refresh(parent)
+    start = {
+        "user_message": chat_tree.message_dict(parent, session),
+        "assistant_message": chat_tree.message_dict(reply, session),
+    }
+    params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
+    if not provider.capabilities().context_per_request:
+        params.num_ctx = None
+    gen = stream_reply(get_engine(), provider, chat.model, history, params, reply.id, start)
+    return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/api/chats/{chat_id}/messages")
+def send_message(chat_id: str, body: NewMessage, session: SessionDep) -> StreamingResponse:
+    chat = chat_tree.get_chat(session, chat_id)
+    if not chat.provider or not chat.model:
+        raise AppError("NO_MODEL_SELECTED")
+    parent_id = body.parent_id if body.parent_id is not None else chat.active_leaf_id
+    if parent_id and chat_tree.get_message(session, parent_id).chat_id != chat.id:
+        raise AppError("MESSAGE_NOT_FOUND", 404, message_id=parent_id)
+    user = Message(chat_id=chat.id, parent_id=parent_id, role="user", content=body.content)
+    session.add(user)
+    if not chat.title:
+        chat.title = " ".join(body.content.split())[:TITLE_LENGTH]
+    session.flush()
+    return _start_reply(session, chat, user)
+
+
+@router.post("/api/messages/{message_id}/regenerate")
+def regenerate(message_id: str, session: SessionDep) -> StreamingResponse:
+    """New version of an assistant reply: a sibling under the same user message."""
+    msg = chat_tree.get_message(session, message_id)
+    if msg.role != "assistant" or not msg.parent_id:
+        raise AppError("CANNOT_REGENERATE", message_id=message_id)
+    chat = chat_tree.get_chat(session, msg.chat_id)
+    return _start_reply(session, chat, chat_tree.get_message(session, msg.parent_id))
+
+
+@router.post("/api/messages/{message_id}/stop")
+def stop(message_id: str) -> dict:
+    return {"stopped": request_stop(message_id)}

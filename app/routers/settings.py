@@ -1,18 +1,17 @@
 """App-wide settings stored as key -> JSON value. Unknown keys are rejected."""
 
 import json
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 from sqlmodel import Session, select
 
-from ..db import get_session
 from ..errors import AppError
 from ..models import SettingRow
 from ..security import validate_base_url
+from .deps import SessionDep
 
 router = APIRouter()
-SessionDep = Annotated[Session, Depends(get_session)]
 
 DEFAULTS: dict[str, Any] = {
     "ui.language": "en",

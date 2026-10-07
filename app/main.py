@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings, settings
 from .db import init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
-from .routers import health
+from .routers import chats, health, providers
 from .routers import settings as settings_router
 from .security import OriginGuard
 
@@ -38,6 +38,8 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
     app.include_router(health.router)
     app.include_router(settings_router.router)
+    app.include_router(providers.router)
+    app.include_router(chats.router)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str):

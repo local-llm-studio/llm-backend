@@ -1,0 +1,221 @@
+import asyncio
+import json
+
+import httpx
+import respx
+from sqlmodel import Session
+
+from app.models import Chat, Message
+from app.providers.base import ChatEvent, ChatParams, Provider
+from app.services import streaming
+
+OLLAMA = "http://localhost:11434"
+
+
+def parse_sse(text: str) -> list[tuple[str, dict]]:
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def new_chat(client, model="a:1b"):
+    chat = client.post("/api/chats").json()
+    return client.patch(f"/api/chats/{chat['id']}", json={"provider": "ollama", "model": model}).json()
+
+
+def mock_ollama_reply(*parts):
+    lines = [json.dumps({"message": {"content": p}, "done": False}) for p in parts]
+    lines.append(json.dumps({"done": True, "eval_count": 4, "eval_duration": 1_000_000_000, "prompt_eval_count": 9}))
+    return respx.post(f"{OLLAMA}/api/chat").respond(text="\n".join(lines) + "\n")
+
+
+@respx.mock
+def test_send_streams_and_saves(client):
+    mock_ollama_reply("Hello", " there")
+    chat = new_chat(client)
+    r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "Hi   model, how are you?"})
+    assert r.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(r.text)
+    assert [e for e, _ in events] == ["start", "delta", "delta", "done"]
+    done = events[-1][1]["message"]
+    assert done["status"] == "complete" and done["content"] == "Hello there" and done["tokens_per_sec"] == 4.0
+    assert done["prompt_tokens"] == 9
+
+    detail = client.get(f"/api/chats/{chat['id']}").json()
+    assert detail["title"] == "Hi model, how are you?"
+    assert [(m["role"], m["content"], m["status"]) for m in detail["messages"]] == [
+        ("user", "Hi   model, how are you?", "complete"),
+        ("assistant", "Hello there", "complete"),
+    ]
+    assert detail["messages"][1]["model"] == "a:1b" and detail["messages"][1]["provider"] == "ollama"
+    assert detail["messages"][1]["duration_ms"] is not None
+
+
+@respx.mock
+def test_history_includes_system_prompt_and_previous_turns(client):
+    route = mock_ollama_reply("ok")
+    chat = new_chat(client)
+    client.patch(f"/api/chats/{chat['id']}", json={"system_prompt": "Be brief."})
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "one"})
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "two"})
+    sent = json.loads(route.calls[-1].request.content)["messages"]
+    assert sent == [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": "two"},
+    ]
+    # The next new chat inherits the last system prompt, provider and model.
+    nxt = client.post("/api/chats").json()
+    assert (nxt["system_prompt"], nxt["provider"], nxt["model"]) == ("Be brief.", "ollama", "a:1b")
+
+
+@respx.mock
+def test_unreachable_provider_is_saved_as_error(client):
+    respx.post(f"{OLLAMA}/api/chat").mock(side_effect=httpx.ConnectError("refused"))
+    chat = new_chat(client)
+    events = parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"}).text)
+    assert events[-1][0] == "error"
+    assert events[-1][1]["code"] == "PROVIDER_UNREACHABLE"
+    msg = client.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+    assert (msg["status"], msg["error_code"]) == ("error", "PROVIDER_UNREACHABLE")
+
+
+@respx.mock
+def test_missing_model_error_code(client):
+    respx.post(f"{OLLAMA}/api/chat").respond(404, json={"error": "model 'nope' not found"})
+    chat = new_chat(client, model="nope")
+    events = parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"}).text)
+    assert events[-1][1]["code"] == "MODEL_NOT_FOUND" and events[-1][1]["params"]["model"] == "nope"
+
+
+def test_no_model_selected(client):
+    chat = client.post("/api/chats").json()
+    r = client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "NO_MODEL_SELECTED"
+
+
+@respx.mock
+def test_regenerate_creates_sibling_version(client):
+    mock_ollama_reply("first")
+    chat = new_chat(client)
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "hi"})
+    first = client.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+    mock_ollama_reply("second")
+    client.post(f"/api/messages/{first['id']}/regenerate")
+    msgs = client.get(f"/api/chats/{chat['id']}").json()["messages"]
+    assert len(msgs) == 2 and msgs[-1]["content"] == "second"
+    assert msgs[-1]["version"]["index"] == 2 and msgs[-1]["version"]["count"] == 2
+    assert msgs[-1]["parent_id"] == first["parent_id"]
+
+
+def test_invalid_params_rejected(client):
+    chat = client.post("/api/chats").json()
+    r = client.patch(f"/api/chats/{chat['id']}", json={"params": {"temperature": 5}})
+    assert r.json()["error"] == {"code": "INVALID_PARAM", "params": {"key": "temperature"}}
+    r = client.patch(f"/api/chats/{chat['id']}", json={"params": {"temperature": 0.3, "num_ctx": 8192}})
+    assert r.json()["params"] == {"temperature": 0.3, "num_ctx": 8192}
+
+
+# --- service-level tests with a fake provider -------------------------------------------
+
+
+class SlowProvider(Provider):
+    """Yields chunks slowly so tests can observe saving and stopping mid-stream."""
+
+    name = "fake"
+
+    def __init__(self, chunks, delay=0.0, hang_after=None):
+        super().__init__("http://localhost:1")
+        self.chunks, self.delay, self.hang_after = chunks, delay, hang_after
+
+    async def stream_chat(self, model, messages, params):
+        for i, c in enumerate(self.chunks):
+            if self.hang_after is not None and i == self.hang_after:
+                await asyncio.sleep(3600)  # waits for a token that never comes
+            await asyncio.sleep(self.delay)
+            yield ChatEvent(text=c)
+        yield ChatEvent(done=True)
+
+
+def _setup_rows(engine):
+    with Session(engine) as s:
+        chat = Chat(title="t")
+        s.add(chat)
+        s.flush()
+        user = Message(chat_id=chat.id, role="user", content="q")
+        s.add(user)
+        s.flush()
+        reply = Message(chat_id=chat.id, parent_id=user.id, role="assistant", status="streaming")
+        s.add(reply)
+        s.commit()
+        return reply.id
+
+
+def _row(engine, mid):
+    with Session(engine) as s:
+        return s.get(Message, mid)
+
+
+async def test_incremental_persistence(cfg, client, monkeypatch):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    monkeypatch.setattr(streaming, "FLUSH_CHARS", 3)
+    seen_while_streaming = []
+    gen = streaming.stream_reply(engine, SlowProvider(["abc", "def", "ghi"]), "m", [], ChatParams(), mid, {})
+    async for chunk in gen:
+        if chunk.startswith("event: delta"):
+            row = _row(engine, mid)
+            seen_while_streaming.append((row.status, row.content))
+    assert seen_while_streaming[-1] == ("streaming", "abcdefghi")
+    assert _row(engine, mid).status == "complete"
+
+
+async def test_stop_while_waiting_for_token(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    gen = streaming.stream_reply(engine, SlowProvider(["a", "b"], hang_after=1), "m", [], ChatParams(), mid, {})
+    out = []
+
+    async def consume():
+        async for chunk in gen:
+            out.append(chunk)
+
+    task = asyncio.create_task(consume())
+    for _ in range(100):
+        if any(c.startswith("event: delta") for c in out):
+            break
+        await asyncio.sleep(0.01)
+    assert streaming.request_stop(mid) is True
+    await asyncio.wait_for(task, 2)
+    row = _row(engine, mid)
+    assert (row.status, row.content) == ("stopped", "a")
+    assert out[-1].startswith("event: done")
+
+
+async def test_client_disconnect_keeps_partial_text(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    gen = streaming.stream_reply(engine, SlowProvider(["a", "b"], hang_after=1), "m", [], ChatParams(), mid, {})
+
+    async def consume():
+        async for _ in gen:
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.1)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    row = _row(engine, mid)
+    assert (row.status, row.content) == ("stopped", "a")
