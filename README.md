@@ -61,8 +61,8 @@ command when it is missing), then restart the app:
 
 How it works: text is split into ~1,000-character parts (character-based, so Lao and Thai work
 without word splitting), embedded by the local provider and stored with
-[sqlite-vec](https://github.com/asg017/sqlite-vec) in `DATA_DIR\knowledgeectors.db`; the
-uploaded files are kept in `DATA_DIR\knowledgeiles`. sqlite-vec was chosen over ChromaDB
+[sqlite-vec](https://github.com/asg017/sqlite-vec) in `DATA_DIR\knowledge\vectors.db`; the
+uploaded files are kept in `DATA_DIR\knowledge\files`. sqlite-vec was chosen over ChromaDB
 because it is one small package with no server and no telemetry, and keeps everything in local
 SQLite files. Changing the embedding model needs **Index all again** (the page offers it).
 Document text is given to the model as quoted reference text with an instruction not to follow
