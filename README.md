@@ -35,7 +35,7 @@ Status: **Phase 1 (core) complete**, waiting for review. Voice and system info a
 
 - **Python 3.11+** from python.org. Avoid the Microsoft Store Python: it can redirect writes to
   `%APPDATA%` into its own sandbox folder, which breaks the data folder.
-- **Node.js 22.13 or newer** (22.17 tested) and npm.
+- **Node.js 22.13 or newer** (22.17 tested) and **pnpm** 10 (`npm install -g pnpm@10.29.2`; the version is pinned in `llm-frontend/package.json`).
 - **Ollama** and/or **LM Studio** running locally.
 - SQLite **3.34+** inside Python, for Thai/Lao search (trigram tokenizer). Check with:
   `python -c "import sqlite3; print(sqlite3.sqlite_version)"`
@@ -48,8 +48,8 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 
 cd ..\llm-frontend
-npm install
-npm run build
+pnpm install
+pnpm build
 ```
 
 Optional extras (later phases; the core app runs without them):
@@ -75,7 +75,7 @@ set DEV_ORIGIN=http://localhost:5173
 
 :: terminal 2
 cd llm-frontend
-npm run dev
+pnpm dev
 ```
 
 Then open http://localhost:5173.
@@ -110,9 +110,9 @@ cd llm-backend
 .venv\Scripts\python -m ruff check .
 
 cd ..\llm-frontend
-npm run typecheck
-npm run lint        :: eslint + i18n:check
-npm test
+pnpm typecheck
+pnpm lint        :: eslint + i18n:check
+pnpm test
 ```
 
 ## Adding a UI language
@@ -121,7 +121,7 @@ npm test
 2. Add the code to `LANGUAGES` in `llm-frontend/src/i18n.ts`, to the `resources` there, and to
    `TARGETS` in `llm-frontend/scripts/i18n-check.mjs`.
 3. Allow the code in `CHOICES["ui.language"]` in `llm-backend/app/routers/settings.py`.
-4. Run `npm run i18n:check`.
+4. Run `pnpm i18n:check`.
 
 Lao and Thai strings are AI-drafted and not yet reviewed; Settings marks them as "Draft translation".
 The review workflow is built in Phase 3.

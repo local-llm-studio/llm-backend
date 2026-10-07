@@ -1,0 +1,86 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Backend of **Local LLM Studio**: a private, local-only chat app for Ollama and LM Studio. The full
+specification is `../PROMPT.md` (phases, data model, rules); the visual reference is `../ui-mockup.html`.
+The frontend lives in `../llm-frontend` (its own CLAUDE.md). Phase 1 is done; do not start a phase
+without the user's approval, and never start Phase 6 (agent) before its threat model is approved.
+
+## Commands
+
+Run from `llm-backend/`, always with the venv (Python 3.11, python.org build; avoid the Microsoft
+Store Python, it redirects `%APPDATA%` writes).
+
+```bat
+.venv\Scripts\python -m app.main                 :: run (binds 127.0.0.1, port 8765 or next free)
+set DEV_ORIGIN=http://localhost:5173             :: needed before app.main when using the Vite dev server
+.venv\Scripts\python -m pytest -q                :: all tests
+.venv\Scripts\python -m pytest tests/test_search.py::test_thai_lao_and_english_substrings -q
+.venv\Scripts\python -m ruff check . && .venv\Scripts\python -m ruff format --check .
+start.bat / start-hidden.vbs                     :: production launch (needs ../llm-frontend/dist)
+```
+
+Test against a real server without touching user data: `DATA_DIR=<temp dir> PORT=8799 .venv/Scripts/python -m app.main`.
+On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`; inline `-d` mangles Thai/Lao.
+
+## Architecture
+
+- `app/main.py` - `create_app(cfg, port)`: lifespan runs Alembic migrations (backing up `app.db`
+  first when behind head), then marks leftover `streaming` messages `interrupted`. `run()` takes the
+  single-instance lock, picks the port, writes `DATA_DIR/runtime.json`. Under pythonw output goes to
+  `DATA_DIR/app.log`. FastAPI also serves `../llm-frontend/dist` with an SPA fallback.
+- `app/config.py` - every path derives from `DATA_DIR` (default `%APPDATA%\LocalLLMStudio`). No
+  hard-coded paths elsewhere.
+- `app/security.py` - `OriginGuard` (pure ASGI, so it covers SSE) rejects any Host other than
+  `127.0.0.1|localhost|[::1]:<port>` and any Origin other than the app's own (plus `DEV_ORIGIN`).
+  `validate_base_url` allows provider URLs on localhost only, unless the host is listed in `HOST_ALLOWLIST`.
+- `app/errors.py` - `AppError(code, status, **params)` gives `{"error": {"code", "params"}}`. The
+  server never sends translated sentences; the frontend maps codes to text. A new code needs
+  `errors.<CODE>` in all three locale files.
+- `app/providers/` - `base.Provider` interface (`list_models`, `stream_chat`, `list_loaded`,
+  `capabilities`). `stream_chat` yields `ChatEvent`s (text, reasoning, final usage). Ollama:
+  `/api/tags`, `/api/ps`, `/api/chat` NDJSON. LM Studio: native `/api/v1/models` (0.4.0+, sets
+  `native_api`, falls back to `/v1/models`), chat via OpenAI `/v1/chat/completions` SSE. Capability
+  flags must be verified against the real API/docs; if unsure, set false. There is no generic proxy.
+- `app/services/streaming.py` - `stream_reply` turns provider events into SSE (`start`, `thinking`,
+  `delta`, `done`/`error`), saves text every ~250 ms/200 chars, and handles Stop (`request_stop`)
+  even while waiting for the first token, plus client disconnect. It always finishes the row as
+  complete/stopped/error. Reasoning is not saved, but it starts the tokens/sec clock.
+- `app/services/chat_tree.py` - messages form a tree. The chat shows `path_to(active_leaf_id)`.
+  Regenerate adds an assistant sibling, edit-and-resend adds a user sibling, and
+  `activate` follows `latest_leaf`. `message_dict(m, session)` adds `version {index,count,ids}`.
+- `app/services/` - `search.py` (FTS5 trigram, phrase-quoted, LIKE below 3 chars, snippets marked
+  with `\x02..\x03`), `chatlogs.py` (prototype-format `chat_logs/<date>_<id>.json|.md`, atomic,
+  synced from routers), `exporting.py`/`importing.py` (full-tree JSON; prototype ids become
+  `uuid5`, so re-imports skip), `share.py` (HTML via markdown-it with HTML off, http/https/mailto
+  links only, images as links, CSP meta), `redact.py`.
+- `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
+  and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`.
+  `app/models.py` mirrors the schema; migrations are the source of truth.
+- Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
+  `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.
+
+## Rules from PROMPT.md that are easy to break
+
+- Never call anything except the configured local providers. No chat content or system info may
+  leave the machine. No share links or LAN access; sharing only produces files.
+- Optional features sit behind extras (`voice`, `rag` in `pyproject.toml`). The core must import and
+  run without them, and must return a clear `*_EXTRA_MISSING` code instead of failing.
+- `GET /api/system` (Phase 2) must return an explicit `unavailable` status with a reason, never 0
+  or invented values.
+- Do not invent APIs or package versions; check installed versions and official docs, and say when
+  unsure.
+- Backend tests are required for providers (mocked HTTP), tree operations, streaming persistence,
+  search (Thai/Lao), import/export without duplicates, share escaping and redaction, migrations.
+
+## Git and workflow
+
+- One git repo at `D:\local-llm-studio` (root holds only `PROMPT.md` and `ui-mockup.html`). Each
+  folder is pushed to its own GitHub repo with subtree splits, and only when the user asks:
+  `git subtree split --prefix=llm-backend -b split/backend && git push backend split/backend:main`
+  (same with `llm-frontend` and the `frontend` remote).
+- Never add `Co-Authored-By: Claude` or any Claude attribution to commits or PRs.
+- Work in small steps; commit after each step; tell the user what to verify by hand, including
+  switching the UI to Lao and Thai.

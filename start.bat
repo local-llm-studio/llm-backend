@@ -1,6 +1,6 @@
 @echo off
 rem Starts Local LLM Studio (production mode: FastAPI serves the built frontend).
-rem Build the frontend once first: cd ..\llm-frontend ^&^& npm run build
+rem Build the frontend once first: cd ..\llm-frontend ^&^& pnpm build
 setlocal
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
@@ -9,7 +9,7 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 if not exist "..\llm-frontend\dist\index.html" (
-  echo Frontend is not built yet. Run: cd ..\llm-frontend ^&^& npm install ^&^& npm run build
+  echo Frontend is not built yet. Run: cd ..\llm-frontend ^&^& pnpm install ^&^& pnpm build
   pause
   exit /b 1
 )
