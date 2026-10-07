@@ -2,7 +2,7 @@
 
 import json
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ..errors import AppError
 from ..models import Chat, ChatTag, Message, Tag
@@ -39,6 +39,18 @@ def siblings(session: Session, msg: Message) -> list[Message]:
         query.where(Message.parent_id == msg.parent_id) if msg.parent_id else query.where(Message.parent_id.is_(None))
     )  # type: ignore[union-attr]
     return list(session.exec(query.order_by(Message.created_at)))
+
+
+def latest_leaf(session: Session, msg: Message) -> Message:
+    """Follow the newest child down to a leaf; used when switching to another version."""
+    current = msg
+    while True:
+        child = session.exec(
+            select(Message).where(Message.parent_id == current.id).order_by(col(Message.created_at).desc())
+        ).first()
+        if child is None:
+            return current
+        current = child
 
 
 def history_for_model(chat: Chat, path: list[Message]) -> list[dict]:

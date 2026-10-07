@@ -208,6 +208,36 @@ def regenerate(message_id: str, session: SessionDep) -> StreamingResponse:
     return _start_reply(session, chat, chat_tree.get_message(session, msg.parent_id))
 
 
+class EditBody(BaseModel):
+    content: str = Field(min_length=1)
+
+
+@router.post("/api/messages/{message_id}/edit")
+def edit_and_resend(message_id: str, body: EditBody, session: SessionDep) -> StreamingResponse:
+    """New version of a user message: a sibling under the same parent, then a fresh reply."""
+    original = chat_tree.get_message(session, message_id)
+    if original.role != "user":
+        raise AppError("CANNOT_EDIT", message_id=message_id)
+    chat = chat_tree.get_chat(session, original.chat_id)
+    if not chat.provider or not chat.model:
+        raise AppError("NO_MODEL_SELECTED")
+    edited = Message(chat_id=chat.id, parent_id=original.parent_id, role="user", content=body.content)
+    session.add(edited)
+    session.flush()
+    return _start_reply(session, chat, edited)
+
+
+@router.post("/api/messages/{message_id}/activate")
+def activate(message_id: str, session: SessionDep) -> dict:
+    """Show this version: the chat follows its newest branch down to a leaf."""
+    msg = chat_tree.get_message(session, message_id)
+    chat = chat_tree.get_chat(session, msg.chat_id)
+    chat.active_leaf_id = chat_tree.latest_leaf(session, msg).id
+    session.add(chat)
+    session.commit()
+    return chat_detail(session, chat)
+
+
 @router.post("/api/messages/{message_id}/stop")
 def stop(message_id: str) -> dict:
     return {"stopped": request_stop(message_id)}
