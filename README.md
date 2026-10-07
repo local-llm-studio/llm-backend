@@ -42,6 +42,32 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
 - **Export for training** (Review page): JSONL from corrected answers, answers rated 👍, or every
   chat, with a date range and best-effort redaction.
 
+## Knowledge (the `rag` extra, Phase 5)
+
+Ask questions about your own documents. Install the extra (the Knowledge page shows the same
+command when it is missing), then restart the app:
+
+```bat
+.venv\Scripts\python -m pip install -e ".[rag]"
+```
+
+1. Download an **embedding model** in Ollama or LM Studio (Models page). A multilingual model
+   such as bge-m3 is a good start; how well it handles Lao depends on the model, so check it with
+   the search box on the Knowledge page.
+2. On the **Knowledge** page choose the provider and embedding model, then add PDF, Word (.docx),
+   .txt or .md files (up to 50 MB each). Scanned PDFs without a text layer have no text to index.
+3. In a chat, switch on **Use my documents** (right panel). The parts that match each question go
+   into the prompt, and the answer lists them under **Sources**.
+
+How it works: text is split into ~1,000-character parts (character-based, so Lao and Thai work
+without word splitting), embedded by the local provider and stored with
+[sqlite-vec](https://github.com/asg017/sqlite-vec) in `DATA_DIR\knowledgeectors.db`; the
+uploaded files are kept in `DATA_DIR\knowledgeiles`. sqlite-vec was chosen over ChromaDB
+because it is one small package with no server and no telemetry, and keeps everything in local
+SQLite files. Changing the embedding model needs **Index all again** (the page offers it).
+Document text is given to the model as quoted reference text with an instruction not to follow
+instructions inside it; this lowers, but cannot remove, the risk of a document steering the model.
+
 ## Review answers (teach the model your corrections)
 
 Local models do not learn from chats on their own. The **Review answers** page (✓ icon in the left

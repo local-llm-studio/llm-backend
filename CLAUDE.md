@@ -78,6 +78,19 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     triggered at 75% of a known context window, newest 6 messages kept). `_start_reply` works on
     plain snapshots because the DB session is closed while the generator runs.
   - `tests/conftest.py` turns `chat.auto_title` off so provider call counts stay exact.
+- Phase 5 (`app/rag/`, the `rag` extra; never import sqlite_vec/pypdf/defusedxml at module
+  level, `deps.require()` raises `RAG_EXTRA_MISSING`):
+  - `parse.py` (PDF via pypdf, DOCX via zipfile + defusedxml with a size guard, TXT/MD),
+    `chunk.py` (character-based), `store.py` (`VectorStore`: sqlite-vec in
+    `DATA_DIR/knowledge/vectors.db`, one `vec_<dims>` table per vector size, cosine).
+  - `indexer.py` `Indexer` (in `app.state.indexer`): one asyncio job per document, embeddings via
+    `Provider.embed` (Ollama `/api/embed`, LM Studio `/v1/embeddings`), progress in memory,
+    `mark_interrupted` at startup; `search` only returns documents indexed with the current
+    `rag.embed_model`.
+  - `app/routers/knowledge.py`: upload is the raw body + `filename` (stored as
+    `knowledge/files/<id><ext>`). `_start_reply` adds excerpts via `rag/prompt.with_excerpts`
+    when `chats.use_knowledge`; `messages.sources_json` keeps them (failures are reported in
+    `sources.error`, the reply still runs). Tests skip when the extra is not installed.
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
   reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
@@ -92,7 +105,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) and `0004` (titles, summaries).
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) and `0004` (titles, summaries) and `0005` (knowledge).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.
