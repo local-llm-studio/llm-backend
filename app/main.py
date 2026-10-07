@@ -14,7 +14,9 @@ from .db import init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
 from .routers import chats, health, io, providers
 from .routers import settings as settings_router
+from .routers import system as system_router
 from .security import OriginGuard
+from .system import SystemCache
 
 log = logging.getLogger("llm_studio")
 
@@ -34,6 +36,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.port = port or cfg.port
     app.state.cfg = cfg
+    app.state.system_cache = SystemCache()
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
     app.include_router(health.router)
@@ -41,6 +44,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(providers.router)
     app.include_router(chats.router)
     app.include_router(io.router)
+    app.include_router(system_router.router)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str):
