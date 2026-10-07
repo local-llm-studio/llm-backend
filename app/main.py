@@ -1,5 +1,6 @@
 """FastAPI app factory and the `python -m app.main` entry point."""
 
+import asyncio
 import logging
 import os
 import sys
@@ -20,11 +21,36 @@ from .security import OriginGuard
 from .system import SystemCache, free_vram_bytes
 from .voice.models import Downloads
 from .voice.stt import WhisperService
+from .voice.tts import LaoTTS
 
 log = logging.getLogger("llm_studio")
 
 # Model downloads are explicit; never send usage telemetry to Hugging Face.
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+
+async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
+    """Free Whisper and TTS memory (and VRAM) after the idle time set in Settings."""
+    while True:
+        await asyncio.sleep(every)
+        try:
+            minutes = _setting("voice.idle_unload_minutes")
+            if minutes:
+                for service in (app.state.whisper, app.state.tts):
+                    if service.unload_if_idle(minutes * 60):
+                        _free_cuda_memory()
+        except Exception:
+            log.exception("Idle unload check failed")
+
+
+def _free_cuda_memory() -> None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
 
 
 def _setting(key: str):
@@ -46,7 +72,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         recovered = recover_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
+        idle_task = asyncio.create_task(unload_idle_voice(app))
         yield
+        idle_task.cancel()
         engine.dispose()
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -58,6 +86,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.whisper = WhisperService(
         models_root, size=lambda: _setting("voice.whisper_model"), free_vram_bytes=free_vram_bytes
     )
+    app.state.tts = LaoTTS(models_root)
     app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)

@@ -1,9 +1,10 @@
-"""Voice: status, explicit model downloads, transcription (and Lao TTS in a later step)."""
+"""Voice: status, explicit model downloads, transcription and Lao text-to-speech."""
 
 import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Request
+from fastapi.responses import Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -14,6 +15,10 @@ from .deps import SessionDep
 router = APIRouter()
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
+
+class TTSBody(BaseModel):
+    text: str
 
 
 class DownloadBody(BaseModel):
@@ -31,6 +36,7 @@ def voice_status(request: Request, session: SessionDep) -> dict:
     size = _whisper_size(session)
     return {
         "whisper": st.whisper.status(),
+        "tts": st.tts.status(),
         "downloads": {
             "whisper": st.downloads.status("whisper", size),
             "tts": st.downloads.status("tts", None),
@@ -61,3 +67,10 @@ async def transcribe(request: Request, lang: str = "auto") -> dict:
         return await run_in_threadpool(request.app.state.whisper.transcribe, str(path), lang)
     finally:
         path.unlink(missing_ok=True)
+
+
+@router.post("/api/voice/tts")
+async def tts(body: TTSBody, request: Request) -> Response:
+    """Lao speech as WAV. Thai and English are spoken by the browser."""
+    wav = await run_in_threadpool(request.app.state.tts.speak, body.text)
+    return Response(content=wav, media_type="audio/wav")
