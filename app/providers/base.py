@@ -31,9 +31,19 @@ class Capabilities:
     can_delete: bool = False
     can_list_loaded: bool = False
     can_unload: bool = False
+    can_cancel_pull: bool = False  # stopping our request also stops the provider's download
     context_per_request: bool = False
     embeddings: bool = False
     tool_calling: bool = False  # verified per model in Phase 6; false until then
+
+
+@dataclass
+class PullProgress:
+    """Download progress. Byte counts are None until the provider reports them."""
+
+    completed: int | None = None
+    total: int | None = None
+    done: bool = False
 
 
 @dataclass
@@ -86,6 +96,15 @@ class Provider:
 
     def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
         raise NotImplementedError
+
+    def pull(self, model: str) -> AsyncIterator[PullProgress]:
+        raise AppError("NOT_SUPPORTED", provider=self.name, action="pull")
+
+    async def delete_model(self, model: str) -> None:
+        raise AppError("NOT_SUPPORTED", provider=self.name, action="delete")
+
+    async def unload(self, model: str) -> None:
+        raise AppError("NOT_SUPPORTED", provider=self.name, action="unload")
 
     async def ping(self) -> bool:
         try:

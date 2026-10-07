@@ -1,4 +1,7 @@
-"""Ollama: /api/tags, /api/ps and /api/chat (NDJSON streaming)."""
+"""Ollama: /api/tags, /api/ps, /api/chat (NDJSON streaming), /api/pull, /api/delete.
+
+Docs: https://github.com/ollama/ollama/blob/main/docs/api.md
+"""
 
 import json
 from collections.abc import AsyncIterator
@@ -6,7 +9,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from ..errors import AppError
-from .base import STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider
+from .base import QUICK_TIMEOUT, STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
 
 
 class OllamaProvider(Provider):
@@ -20,6 +23,7 @@ class OllamaProvider(Provider):
             can_delete=True,
             can_list_loaded=True,
             can_unload=True,
+            can_cancel_pull=True,  # Ollama stops when the request closes; the next pull resumes
             context_per_request=True,
             embeddings=True,
         )
@@ -82,6 +86,57 @@ class OllamaProvider(Provider):
                         )
         except httpx.HTTPError as e:
             raise self.unreachable() from e
+
+    async def pull(self, model: str) -> AsyncIterator[PullProgress]:
+        """Progress comes per layer (digest); the totals are summed over the layers seen so far."""
+        totals: dict[str, int] = {}
+        done_bytes: dict[str, int] = {}
+        try:
+            async with (
+                self.client(STREAM_TIMEOUT) as c,
+                c.stream("POST", "/api/pull", json={"model": model, "stream": True}) as r,
+            ):
+                if r.status_code != 200:
+                    text = (await r.aread()).decode("utf-8", "replace")
+                    raise AppError("PULL_FAILED", 502, provider=self.name, model=model, detail=text[:300])
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    data = json.loads(line)
+                    if "error" in data:
+                        raise AppError(
+                            "PULL_FAILED", 502, provider=self.name, model=model, detail=str(data["error"])[:300]
+                        )
+                    digest = data.get("digest")
+                    if digest and data.get("total"):
+                        totals[digest] = data["total"]
+                        done_bytes[digest] = data.get("completed") or 0
+                    if data.get("status") == "success":
+                        total = sum(totals.values()) or None
+                        yield PullProgress(completed=total, total=total, done=True)
+                        return
+                    yield PullProgress(
+                        completed=sum(done_bytes.values()) if totals else None, total=sum(totals.values()) or None
+                    )
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        raise AppError("PULL_FAILED", 502, provider=self.name, model=model, detail="incomplete")
+
+    async def _send(self, method: str, path: str, body: dict, model: str) -> None:
+        try:
+            async with self.client(httpx.Timeout(30.0, connect=QUICK_TIMEOUT.connect)) as c:
+                r = await c.request(method, path, json=body)
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code != 200:
+            raise self._error(r.status_code, r.text, model)
+
+    async def delete_model(self, model: str) -> None:
+        await self._send("DELETE", "/api/delete", {"model": model}, model)
+
+    async def unload(self, model: str) -> None:
+        # A request with keep_alive 0 and no prompt unloads the model right away.
+        await self._send("POST", "/api/generate", {"model": model, "keep_alive": 0}, model)
 
     def _error(self, status: int, text: str, model: str) -> AppError:
         if status == 404 or "not found" in text.lower():

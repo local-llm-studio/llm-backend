@@ -19,6 +19,7 @@ from .routers import chats, health, io, providers, review, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
+from .services.pulls import PullManager
 from .system import SystemCache, free_vram_bytes
 from .voice.models import Downloads
 from .voice.stt import WhisperService
@@ -82,12 +83,14 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         idle_task = asyncio.create_task(unload_idle_voice(app))
         yield
         idle_task.cancel()
+        app.state.pulls.shutdown()
         engine.dispose()
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.port = port or cfg.port
     app.state.cfg = cfg
     app.state.system_cache = SystemCache()
+    app.state.pulls = PullManager()
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)
     app.state.whisper = WhisperService(

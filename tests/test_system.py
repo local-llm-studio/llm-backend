@@ -62,3 +62,19 @@ def test_cache_reuses_value_within_ttl():
     assert cache.get(build) == {"n": 1}
     cache.ttl = 0
     assert cache.get(build) == {"n": 2}
+
+
+def test_lmstudio_folder_follows_its_settings(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from app import system
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert system._lmstudio_folder() == tmp_path / ".lmstudio" / "models"
+    (tmp_path / ".lmstudio").mkdir()
+    settings = json.dumps({"downloadsFolder": "E:\\Models"})
+    (tmp_path / ".lmstudio" / "settings.json").write_text(settings, encoding="utf-8")
+    assert system._lmstudio_folder() == Path("E:/Models")
+    (tmp_path / ".lmstudio" / "settings.json").write_text("not json", encoding="utf-8")
+    assert system._lmstudio_folder() == tmp_path / ".lmstudio" / "models"

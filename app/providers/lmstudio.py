@@ -6,13 +6,16 @@ OpenAI-compatible GET /v1/models. Chat always uses the OpenAI-compatible
 /v1/chat/completions (SSE). Docs: https://lmstudio.ai/docs/developer/rest
 """
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 
 import httpx
 
 from ..errors import AppError
-from .base import STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider
+from .base import STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
+
+POLL_SECONDS = 1.0
 
 
 class LMStudioProvider(Provider):
@@ -23,7 +26,8 @@ class LMStudioProvider(Provider):
         self.native_api: bool | None = None  # None until the first successful model listing
 
     def capabilities(self) -> Capabilities:
-        # The v1 REST API documents download, load and unload, but no delete endpoint.
+        # The v1 REST API documents download (+ status), load and unload, but no delete endpoint
+        # and no way to cancel a download.
         # Context length is set when a model is loaded, not per request.
         native = bool(self.native_api)
         return Capabilities(can_pull=native, can_list_loaded=native, can_unload=native, embeddings=True)
@@ -65,6 +69,51 @@ class LMStudioProvider(Provider):
         if native is None:
             raise AppError("NOT_SUPPORTED", provider=self.name, action="list_loaded")
         return [m["key"] for m in native if m.get("loaded_instances")]
+
+    async def _post(self, path: str, body: dict) -> dict:
+        try:
+            async with self.client(httpx.Timeout(30.0, connect=3.0)) as c:
+                r = await c.post(path, json=body)
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code == 404:
+            raise AppError("NOT_SUPPORTED", provider=self.name, action=path.rsplit("/", 1)[-1])
+        if r.status_code != 200:
+            raise self.http_error(r.status_code, r.text)
+        return r.json()
+
+    async def pull(self, model: str) -> AsyncIterator[PullProgress]:
+        """POST /api/v1/models/download, then poll /api/v1/models/download/status/{job_id}."""
+        job = await self._post("/api/v1/models/download", {"model": model})
+        total = job.get("total_size_bytes")
+        status = job.get("status")
+        while True:
+            if status in ("completed", "already_downloaded"):
+                yield PullProgress(completed=total, total=total, done=True)
+                return
+            if status == "failed":
+                raise AppError("PULL_FAILED", 502, provider=self.name, model=model, detail="failed")
+            yield PullProgress(completed=job.get("downloaded_bytes"), total=total)
+            await asyncio.sleep(POLL_SECONDS)
+            try:
+                async with self.client() as c:
+                    r = await c.get(f"/api/v1/models/download/status/{job['job_id']}")
+            except httpx.HTTPError as e:
+                raise self.unreachable() from e
+            if r.status_code != 200:
+                raise self.http_error(r.status_code, r.text)
+            job = r.json()
+            total = job.get("total_size_bytes") or total
+            status = job.get("status")
+
+    async def unload(self, model: str) -> None:
+        native = await self._native_models()
+        if native is None:
+            raise AppError("NOT_SUPPORTED", provider=self.name, action="unload")
+        for m in native:
+            if m.get("key") == model:
+                for inst in m.get("loaded_instances") or []:
+                    await self._post("/api/v1/models/unload", {"instance_id": inst["id"]})
 
     async def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
         body: dict = {

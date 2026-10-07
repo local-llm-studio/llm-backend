@@ -4,6 +4,7 @@ Every reading is {"status": "ok", ...values} or {"status": "unavailable", "reaso
 A value that cannot be read is never reported as 0 or guessed.
 """
 
+import json
 import logging
 import os
 import shutil
@@ -110,12 +111,40 @@ def free_vram_bytes() -> int | None:
     return gpu["vram_total_bytes"] - gpu["vram_used_bytes"]
 
 
+def _user_env(name: str) -> str | None:
+    """A Windows user environment variable as saved now (read-only). A variable set after this
+    process started is not in os.environ, but Ollama started later does use it."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value, _ = winreg.QueryValueEx(key, name)
+        return os.path.expandvars(str(value)) or None
+    except OSError:
+        return None
+
+
+def _lmstudio_folder() -> Path:
+    """LM Studio's download folder: "downloadsFolder" in ~/.lmstudio/settings.json (changed in
+    LM Studio under My Models), else the default ~/.lmstudio/models."""
+    home = Path.home() / ".lmstudio"
+    try:
+        folder = json.loads((home / "settings.json").read_text(encoding="utf-8")).get("downloadsFolder")
+        if isinstance(folder, str) and folder.strip():
+            return Path(folder)
+    except (OSError, ValueError):
+        pass
+    return home / "models"
+
+
 def model_folders() -> list[tuple[str, Path]]:
     """Folders where providers keep models, when they can be found on this PC."""
     folders = []
-    ollama = os.environ.get("OLLAMA_MODELS") or str(Path.home() / ".ollama" / "models")
+    ollama = os.environ.get("OLLAMA_MODELS") or _user_env("OLLAMA_MODELS") or str(Path.home() / ".ollama" / "models")
     folders.append(("ollama", Path(ollama)))
-    lmstudio = Path.home() / ".lmstudio" / "models"
+    lmstudio = _lmstudio_folder()
     if lmstudio.exists():
         folders.append(("lmstudio", lmstudio))
     return folders
