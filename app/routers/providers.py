@@ -3,7 +3,6 @@ from dataclasses import asdict
 
 from fastapi import APIRouter
 
-from ..errors import AppError
 from ..providers import PROVIDERS, get_provider
 from .deps import SessionDep
 
@@ -27,7 +26,5 @@ async def list_models(name: str, session: SessionDep) -> list[dict]:
 
 @router.get("/api/providers/{name}/loaded")
 async def list_loaded(name: str, session: SessionDep) -> list[str]:
-    provider = get_provider(name, session)
-    if not provider.capabilities().can_list_loaded:
-        raise AppError("NOT_SUPPORTED", provider=name, action="list_loaded")
-    return await provider.list_loaded()
+    # Providers raise NOT_SUPPORTED themselves (LM Studio only knows after asking the server).
+    return await get_provider(name, session).list_loaded()

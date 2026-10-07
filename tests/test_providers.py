@@ -79,6 +79,7 @@ async def test_ollama_unreachable():
 
 @respx.mock
 async def test_lmstudio_list_and_stream_with_usage():
+    respx.get(f"{LMS}/api/v1/models").respond(404)  # LM Studio before 0.4.0
     respx.get(f"{LMS}/v1/models").respond(json={"data": [{"id": "qwen-7b"}]})
     sse = (
         'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
@@ -103,6 +104,43 @@ async def test_lmstudio_unreachable():
     with pytest.raises(AppError) as e:
         await collect(LMStudioProvider(LMS).stream_chat("m", [], ChatParams()))
     assert e.value.code == "PROVIDER_UNREACHABLE"
+
+
+@respx.mock
+async def test_lmstudio_native_api():
+    respx.get(f"{LMS}/api/v1/models").respond(
+        json={
+            "models": [
+                {
+                    "type": "llm",
+                    "key": "google/gemma-3-4b",
+                    "size_bytes": 3_000_000_000,
+                    "loaded_instances": [{"id": "google/gemma-3-4b", "config": {"context_length": 4096}}],
+                },
+                {"type": "llm", "key": "qwen/qwen3-8b", "size_bytes": 5_000_000_000, "loaded_instances": []},
+                {"type": "embedding", "key": "nomic-embed", "size_bytes": 80_000_000, "loaded_instances": []},
+            ]
+        }
+    )
+    p = LMStudioProvider(LMS)
+    assert not p.capabilities().can_list_loaded  # unknown until the server has been asked
+    models = await p.list_models()
+    assert [(m.name, m.size_bytes) for m in models] == [
+        ("google/gemma-3-4b", 3_000_000_000),
+        ("qwen/qwen3-8b", 5_000_000_000),
+    ]
+    caps = p.capabilities()
+    assert caps.can_list_loaded and caps.can_unload and caps.can_pull
+    assert not caps.can_delete and not caps.context_per_request
+    assert await p.list_loaded() == ["google/gemma-3-4b"]
+
+
+@respx.mock
+async def test_lmstudio_old_version_cannot_list_loaded():
+    respx.get(f"{LMS}/api/v1/models").respond(404)
+    with pytest.raises(AppError) as e:
+        await LMStudioProvider(LMS).list_loaded()
+    assert e.value.code == "NOT_SUPPORTED"
 
 
 def test_capabilities_are_honest():

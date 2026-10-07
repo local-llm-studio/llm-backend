@@ -1,4 +1,10 @@
-"""LM Studio via its OpenAI-compatible API: /v1/models and /v1/chat/completions (SSE)."""
+"""LM Studio.
+
+Models: the native REST API (LM Studio 0.4.0+): GET /api/v1/models lists models with size and
+loaded instances; load/unload/download endpoints exist. Older versions fall back to the
+OpenAI-compatible GET /v1/models. Chat always uses the OpenAI-compatible
+/v1/chat/completions (SSE). Docs: https://lmstudio.ai/docs/developer/rest
+"""
 
 import json
 from collections.abc import AsyncIterator
@@ -12,14 +18,35 @@ from .base import STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo
 class LMStudioProvider(Provider):
     name = "lmstudio"
 
+    def __init__(self, base_url: str, transport: httpx.AsyncBaseTransport | None = None):
+        super().__init__(base_url, transport)
+        self.native_api: bool | None = None  # None until the first successful model listing
+
     def capabilities(self) -> Capabilities:
-        # Not confirmed through a stable HTTP API yet, so reported as unsupported:
-        # pull/delete/unload (LM Studio app or `lms` CLI), list loaded (beta /api/v0 only),
-        # per-request context length (set when the model is loaded).
-        # /v1/embeddings exists in the OpenAI-compatible API.
-        return Capabilities(embeddings=True)
+        # The v1 REST API documents download, load and unload, but no delete endpoint.
+        # Context length is set when a model is loaded, not per request.
+        native = bool(self.native_api)
+        return Capabilities(can_pull=native, can_list_loaded=native, can_unload=native, embeddings=True)
+
+    async def _native_models(self) -> list[dict] | None:
+        """Models from /api/v1/models, or None if this LM Studio version does not have it."""
+        try:
+            async with self.client() as c:
+                r = await c.get("/api/v1/models")
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code == 404:
+            return None
+        if r.status_code != 200:
+            raise self.http_error(r.status_code, r.text)
+        return r.json().get("models", [])
 
     async def list_models(self) -> list[ModelInfo]:
+        native = await self._native_models()
+        self.native_api = native is not None
+        if native is not None:
+            # Embedding models cannot chat, so they are not offered here.
+            return [ModelInfo(m["key"], m.get("size_bytes")) for m in native if m.get("type", "llm") == "llm"]
         try:
             async with self.client() as c:
                 r = await c.get("/v1/models")
@@ -28,6 +55,12 @@ class LMStudioProvider(Provider):
         if r.status_code != 200:
             raise self.http_error(r.status_code, r.text)
         return [ModelInfo(m["id"]) for m in r.json().get("data", [])]
+
+    async def list_loaded(self) -> list[str]:
+        native = await self._native_models()
+        if native is None:
+            raise AppError("NOT_SUPPORTED", provider=self.name, action="list_loaded")
+        return [m["key"] for m in native if m.get("loaded_instances")]
 
     async def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
         body: dict = {
