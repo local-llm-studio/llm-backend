@@ -148,3 +148,17 @@ def test_capabilities_are_honest():
     assert o.can_pull and o.can_list_loaded and o.can_unload and o.context_per_request
     assert not (lms.can_pull or lms.can_delete or lms.can_list_loaded or lms.can_unload or lms.context_per_request)
     assert not o.tool_calling and not lms.tool_calling
+
+
+@respx.mock
+async def test_provider_http_error_keeps_status_and_detail():
+    msg = "CreateFile E:/models/manifests-v2/x: untrusted mount point"
+    respx.post(f"{OLLAMA}/api/chat").respond(500, json={"error": msg})
+    respx.get(f"{LMS}/api/v1/models").respond(503, text="busy")
+    with pytest.raises(AppError) as e:
+        await collect(OllamaProvider(OLLAMA).stream_chat("a:1b", [], ChatParams()))
+    assert e.value.code == "PROVIDER_HTTP_ERROR" and e.value.status == 502
+    assert e.value.params["http_status"] == 500 and "untrusted mount point" in e.value.params["detail"]
+    with pytest.raises(AppError) as e:
+        await LMStudioProvider(LMS).list_models()
+    assert e.value.params == {"provider": "lmstudio", "http_status": 503, "detail": "busy"}

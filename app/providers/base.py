@@ -91,4 +91,4 @@ class Provider:
         return AppError("PROVIDER_UNREACHABLE", 502, provider=self.name, url=self.base_url)
 
     def http_error(self, status: int, detail: str = "") -> AppError:
-        return AppError("PROVIDER_HTTP_ERROR", 502, provider=self.name, status=status, detail=detail[:300])
+        return AppError("PROVIDER_HTTP_ERROR", 502, provider=self.name, http_status=status, detail=detail[:300])
