@@ -22,6 +22,9 @@ from .models import is_downloaded, model_dir
 log = logging.getLogger(__name__)
 
 LANGUAGES = ("auto", "lo", "th", "en")
+# Segments Whisper itself rates this likely to be non-speech are dropped. Kept high on purpose:
+# low-confidence Lao must not be thrown away.
+NO_SPEECH_DROP = 0.8
 # Whisper has little Lao training data and often writes Lao speech in Thai script, even with
 # language="lo". A short prompt written in Lao script steers it to Lao letters.
 SCRIPT_PROMPTS = {"lo": "ສະບາຍດີ. ນີ້ແມ່ນການສົນທະນາເປັນພາສາລາວ."}
@@ -126,7 +129,10 @@ class WhisperService:
                         initial_prompt=SCRIPT_PROMPTS.get(language),
                     )
                     # Segments are generated lazily: decoding errors surface while iterating.
-                    text = " ".join(s.text.strip() for s in segments).strip()
+                    # Whisper invents words for noise ("thank you"); drop what it rates as no speech.
+                    text = " ".join(
+                        s.text.strip() for s in segments if getattr(s, "no_speech_prob", 0.0) < NO_SPEECH_DROP
+                    ).strip()
                     self.last_used = time.monotonic()
                     return {"text": text, "language": getattr(info, "language", lang), "device": self.device}
                 except AppError:

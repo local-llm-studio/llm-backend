@@ -32,6 +32,8 @@ DEFAULTS: dict[str, Any] = {
     "voice.auto_send": True,
     # "press": click Speak to start, click again to send; "always": hands-free conversation
     "voice.mic_mode": "press",
+    # how easily hands-free mode treats sound as speech
+    "voice.mic_sensitivity": "medium",
     "voice.read_aloud": False,
 }
 
@@ -42,6 +44,7 @@ CHOICES = {
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},
+    "voice.mic_sensitivity": {"low", "medium", "high"},
 }
 
 

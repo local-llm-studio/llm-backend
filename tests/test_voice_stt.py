@@ -257,3 +257,18 @@ async def test_event_loop_stays_free_during_idle_check(client):
     await asyncio.sleep(0)  # the loop is not blocked by the check
     assert time.monotonic() - start < 0.1
     await task
+
+
+def test_segments_rated_as_no_speech_are_dropped(tmp_path):
+    downloaded(tmp_path)
+
+    class NoisyModel:
+        def transcribe(self, path, **kw):
+            segs = [
+                types.SimpleNamespace(text=" ສະບາຍດີ ", no_speech_prob=0.3),
+                types.SimpleNamespace(text=" ขอบคุณครับ ", no_speech_prob=0.95),  # invented from noise
+            ]
+            return iter(segs), types.SimpleNamespace(language="lo")
+
+    svc = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: None, loader=lambda *a: NoisyModel())
+    assert svc.transcribe("a.webm", "lo")["text"] == "ສະບາຍດີ"
