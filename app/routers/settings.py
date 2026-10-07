@@ -6,9 +6,11 @@ from typing import Any
 from fastapi import APIRouter, Request
 from sqlmodel import Session, select
 
+from .. import config
 from ..errors import AppError
 from ..models import SettingRow
 from ..security import validate_base_url
+from ..voice.models import WHISPER_SIZES
 from .deps import SessionDep
 
 router = APIRouter()
@@ -22,9 +24,20 @@ DEFAULTS: dict[str, Any] = {
     "chat.last_system_prompt": "",
     "chat.last_provider": "ollama",
     "chat.last_model": "",
+    "voice.whisper_model": config.settings.whisper_model,
+    "voice.idle_unload_minutes": 15,
+    "voice.language": "auto",
+    "voice.auto_send": False,
+    "voice.read_aloud": False,
 }
 
-CHOICES = {"ui.language": {"en", "lo", "th"}, "ui.theme": {"system", "light", "dark"}}
+CHOICES = {
+    "ui.language": {"en", "lo", "th"},
+    "ui.theme": {"system", "light", "dark"},
+    "voice.whisper_model": set(WHISPER_SIZES),
+    "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
+    "voice.language": {"auto", "lo", "th", "en"},
+}
 
 
 def read_all(session: Session) -> dict[str, Any]:
@@ -38,11 +51,11 @@ def read_all(session: Session) -> dict[str, Any]:
 def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
     if key not in DEFAULTS:
         raise AppError("UNKNOWN_SETTING", key=key)
-    if key in CHOICES and value not in CHOICES[key]:
+    if key in CHOICES and (isinstance(value, bool) or value not in CHOICES[key]):
         raise AppError("INVALID_SETTING", key=key)
     if key.endswith(".base_url"):
         return validate_base_url(str(value), host_allowlist)
-    if not isinstance(value, type(DEFAULTS[key])):
+    if isinstance(value, bool) != isinstance(DEFAULTS[key], bool) or not isinstance(value, type(DEFAULTS[key])):
         raise AppError("INVALID_SETTING", key=key)
     return value
 

@@ -24,7 +24,13 @@ dependencies = [
 
 [project.optional-dependencies]
 # Phase 2. Not installed by default; the UI shows the install command when missing.
-voice = ["faster-whisper", "transformers", "torch", "numpy"]
+voice = [
+  "faster-whisper>=1.1",      # 1.2.1 on PyPI 2026-10-07; brings ctranslate2 and PyAV for audio decoding
+  "transformers>=4.40",       # VitsModel for MMS-TTS (Lao)
+  "torch>=2.2",               # the default PyPI wheel on Windows is CPU-only; TTS runs on CPU
+  "numpy>=1.26",
+  "huggingface-hub>=0.23",    # explicit model downloads into DATA_DIR/models
+]
 # Phase 5. Vector store choice is decided in that phase.
 rag = []
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]

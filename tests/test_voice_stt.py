@@ -1,0 +1,219 @@
+"""Speech recognition service, model downloads and the voice routes (with fakes, no torch needed)."""
+
+import threading
+import time
+import types
+
+import pytest
+
+from app.errors import AppError
+from app.voice import deps, models
+from app.voice.stt import WhisperService
+
+GB = 1024**3
+
+
+def downloaded(root, size="small"):
+    path = models.model_dir(root, "whisper", size)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / models.MARKER).write_text("ok")
+    return path
+
+
+class FakeModel:
+    def __init__(self, device, fail=False, delay=0.0):
+        self.device, self.fail, self.delay, self.calls = device, fail, delay, []
+
+    def transcribe(self, path, language=None, vad_filter=False, beam_size=1):
+        self.calls.append({"language": language, "vad_filter": vad_filter})
+
+        def segments():
+            time.sleep(self.delay)
+            if self.fail:
+                raise RuntimeError("CUDA error: no kernel image is available")
+            yield types.SimpleNamespace(text=" ສະບາຍດີ ")
+            yield types.SimpleNamespace(text="ครับ ")
+
+        return segments(), types.SimpleNamespace(language=language or "lo")
+
+
+class Loader:
+    def __init__(self, cuda_load_fails=False, cuda_run_fails=False, delay=0.0):
+        self.cuda_load_fails, self.cuda_run_fails, self.delay = cuda_load_fails, cuda_run_fails, delay
+        self.loads: list[tuple[str, str]] = []
+        self.models: list[FakeModel] = []
+
+    def __call__(self, path, device, compute_type):
+        self.loads.append((device, compute_type))
+        if device == "cuda" and self.cuda_load_fails:
+            raise RuntimeError("Could not load library cudnn_ops64_9.dll")
+        m = FakeModel(device, fail=device == "cuda" and self.cuda_run_fails, delay=self.delay)
+        self.models.append(m)
+        return m
+
+
+def service(tmp_path, loader, free_vram=8 * GB, size="small"):
+    return WhisperService(tmp_path, size=lambda: size, free_vram_bytes=lambda: free_vram, loader=loader)
+
+
+def test_gpu_first_with_int8_float16_and_explicit_language(tmp_path):
+    downloaded(tmp_path)
+    loader = Loader()
+    svc = service(tmp_path, loader)
+    out = svc.transcribe("a.webm", "lo")
+    assert out == {"text": "ສະບາຍດີ ครับ", "language": "lo", "device": "cuda"}
+    assert loader.loads == [("cuda", "int8_float16")]
+    assert loader.models[0].calls == [{"language": "lo", "vad_filter": True}]
+    svc.transcribe("a.webm", "auto")
+    assert loader.models[0].calls[-1]["language"] is None  # only "auto" lets Whisper detect
+
+
+def test_falls_back_to_cpu_when_gpu_fails_to_load(tmp_path):
+    downloaded(tmp_path)
+    loader = Loader(cuda_load_fails=True)
+    svc = service(tmp_path, loader)
+    assert svc.transcribe("a.webm", "th")["device"] == "cpu"
+    assert loader.loads == [("cuda", "int8_float16"), ("cpu", "int8")]
+    assert svc.status()["fallback_reason"] == "CUDA_FAILED"
+    svc.unload()
+    svc.transcribe("a.webm", "th")
+    assert loader.loads[-1] == ("cpu", "int8")  # does not retry a GPU that already failed
+
+
+def test_falls_back_to_cpu_when_gpu_fails_while_running(tmp_path):
+    downloaded(tmp_path)
+    loader = Loader(cuda_run_fails=True)
+    out = service(tmp_path, loader).transcribe("a.webm", "en")
+    assert out["device"] == "cpu" and out["text"]
+    assert loader.loads == [("cuda", "int8_float16"), ("cpu", "int8")]
+
+
+def test_cpu_when_no_gpu_or_not_enough_vram(tmp_path):
+    downloaded(tmp_path)
+    no_gpu = service(tmp_path, Loader(), free_vram=None)
+    assert no_gpu.transcribe("a.webm", "lo")["device"] == "cpu"
+    assert no_gpu.status()["fallback_reason"] == "NO_NVIDIA_GPU"
+    low = service(tmp_path, Loader(), free_vram=200 * 1024**2)
+    assert low.transcribe("a.webm", "lo")["device"] == "cpu"
+    assert low.status()["fallback_reason"] == "VRAM_LOW"
+
+
+def test_model_must_be_downloaded_first(tmp_path):
+    with pytest.raises(AppError) as e:
+        service(tmp_path, Loader()).transcribe("a.webm", "lo")
+    assert e.value.code == "VOICE_MODEL_MISSING" and e.value.params == {"kind": "whisper", "size": "small"}
+
+
+def test_requests_are_serialised(tmp_path):
+    downloaded(tmp_path)
+    loader = Loader(delay=0.05)
+    svc = service(tmp_path, loader)
+    active, peak = [0], [0]
+    original = FakeModel.transcribe
+
+    def counting(self, *a, **k):
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        try:
+            segs, info = original(self, *a, **k)
+            return list(segs), info
+        finally:
+            active[0] -= 1
+
+    FakeModel.transcribe = counting
+    try:
+        threads = [threading.Thread(target=svc.transcribe, args=("a.webm", "lo")) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        FakeModel.transcribe = original
+    assert peak[0] == 1 and len(loader.loads) == 1
+
+
+def test_idle_unload(tmp_path):
+    downloaded(tmp_path)
+    svc = service(tmp_path, Loader())
+    svc.transcribe("a.webm", "lo")
+    assert svc.unload_if_idle(3600) is False
+    svc.last_used -= 7200
+    assert svc.unload_if_idle(3600) is True and svc.status()["loaded"] is False
+    assert svc.unload_if_idle(0) is False  # 0 = never unload
+
+
+def test_extra_missing(monkeypatch):
+    monkeypatch.setattr(deps.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(AppError) as e:
+        deps.require("faster_whisper")
+    assert e.value.code == "VOICE_EXTRA_MISSING" and e.value.params["command"] == deps.INSTALL_COMMAND
+
+
+# --- downloads --------------------------------------------------------------------------
+
+
+def test_download_refuses_when_disk_is_too_small(tmp_path, monkeypatch):
+    dl = models.Downloads(tmp_path)
+    monkeypatch.setattr(dl, "repo_size", lambda repo: 3 * GB)
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda p: types.SimpleNamespace(free=2 * GB))
+    monkeypatch.setattr(deps, "require", lambda *m: None)
+    with pytest.raises(AppError) as e:
+        dl.start("whisper", "large-v3")
+    assert e.value.code == "DISK_SPACE_LOW" and e.value.params["needed"] == 3 * GB
+
+
+def test_download_marks_complete(tmp_path, monkeypatch):
+    import sys
+
+    def fake_snapshot(repo_id, local_dir):
+        (local_dir / "model.bin").write_bytes(b"x" * 10)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_snapshot))
+    monkeypatch.setattr(deps, "require", lambda *m: None)
+    dl = models.Downloads(tmp_path)
+    monkeypatch.setattr(dl, "repo_size", lambda repo: 10)
+    job = dl.start("whisper", "tiny")
+    for _ in range(100):
+        if job.state != "running":
+            break
+        time.sleep(0.01)
+    assert job.state == "done"
+    assert models.is_downloaded(models.model_dir(tmp_path, "whisper", "tiny"))
+    assert dl.status("whisper", "tiny")["state"] == "done"
+    assert models.repo_for("whisper", "tiny") == "Systran/faster-whisper-tiny"
+
+
+# --- routes -----------------------------------------------------------------------------
+
+
+def test_transcribe_route(client, tmp_path):
+    calls = []
+
+    class FakeService:
+        def transcribe(self, path, lang):
+            calls.append(lang)
+            return {"text": "ສະບາຍດີ", "language": lang, "device": "cpu"}
+
+    client.app.state.whisper = FakeService()
+    r = client.post("/api/voice/transcribe?lang=lo", content=b"\x1aE\xdf\xa3 fake webm")
+    assert r.json() == {"text": "ສະບາຍດີ", "language": "lo", "device": "cpu"} and calls == ["lo"]
+    assert client.post("/api/voice/transcribe", content=b"").json()["error"]["code"] == "AUDIO_EMPTY"
+
+
+def test_voice_status_without_models(client):
+    data = client.get("/api/voice/status").json()
+    assert data["whisper"]["loaded"] is False and data["whisper"]["downloaded"] is False
+    assert data["downloads"]["whisper"]["state"] == "missing"
+
+
+def test_voice_settings_validation(client):
+    assert client.patch("/api/settings", json={"voice.whisper_model": "small"}).status_code == 200
+    assert (
+        client.patch("/api/settings", json={"voice.whisper_model": "huge"}).json()["error"]["code"] == "INVALID_SETTING"
+    )
+    assert (
+        client.patch("/api/settings", json={"voice.idle_unload_minutes": False}).json()["error"]["code"]
+        == "INVALID_SETTING"
+    )
+    assert client.patch("/api/settings", json={"voice.idle_unload_minutes": 0}).status_code == 200
+    assert client.patch("/api/settings", json={"voice.language": "lo"}).status_code == 200

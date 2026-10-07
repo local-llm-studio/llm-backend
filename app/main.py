@@ -1,6 +1,7 @@
 """FastAPI app factory and the `python -m app.main` entry point."""
 
 import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,13 +13,28 @@ from fastapi.staticfiles import StaticFiles
 from .config import Settings, settings
 from .db import init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
-from .routers import chats, health, io, providers
+from .routers import chats, health, io, providers, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
-from .system import SystemCache
+from .system import SystemCache, free_vram_bytes
+from .voice.models import Downloads
+from .voice.stt import WhisperService
 
 log = logging.getLogger("llm_studio")
+
+# Model downloads are explicit; never send usage telemetry to Hugging Face.
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+
+def _setting(key: str):
+    from sqlmodel import Session
+
+    from .db import get_engine
+    from .routers.settings import read_all
+
+    with Session(get_engine()) as s:
+        return read_all(s)[key]
 
 
 def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
@@ -37,6 +53,12 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.port = port or cfg.port
     app.state.cfg = cfg
     app.state.system_cache = SystemCache()
+    models_root = cfg.data_dir / "models"
+    app.state.downloads = Downloads(models_root)
+    app.state.whisper = WhisperService(
+        models_root, size=lambda: _setting("voice.whisper_model"), free_vram_bytes=free_vram_bytes
+    )
+    app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
     app.include_router(health.router)
@@ -45,6 +67,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(chats.router)
     app.include_router(io.router)
     app.include_router(system_router.router)
+    app.include_router(voice.router)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str):

@@ -1,0 +1,142 @@
+"""Voice model files under DATA_DIR/models, downloaded only when the user asks.
+
+A model counts as present only after a download finished (a `.complete` marker), so a partial
+download is never loaded. Loading never contacts the network.
+"""
+
+import logging
+import shutil
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..errors import AppError
+from . import deps
+
+log = logging.getLogger(__name__)
+
+WHISPER_SIZES = ("tiny", "base", "small", "medium", "large-v3")
+TTS_REPO = "facebook/mms-tts-lao"
+MARKER = ".complete"
+# Keep this much free after the download (bytes), so the disk is not filled to the brim.
+DISK_HEADROOM = 1024**3
+
+
+def repo_for(kind: str, size: str | None = None) -> str:
+    if kind == "whisper":
+        if size not in WHISPER_SIZES:
+            raise AppError("INVALID_SETTING", key="voice.whisper_model")
+        # CTranslate2 conversions used by faster-whisper's own model download.
+        return f"Systran/faster-whisper-{size}"
+    if kind == "tts":
+        return TTS_REPO
+    raise AppError("INVALID_SETTING", key="kind")
+
+
+def model_dir(models_root: Path, kind: str, size: str | None = None) -> Path:
+    return models_root / "whisper" / size if kind == "whisper" else models_root / "tts" / "mms-tts-lao"  # type: ignore[operator]
+
+
+def is_downloaded(path: Path) -> bool:
+    return (path / MARKER).exists()
+
+
+def _dir_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+@dataclass
+class Job:
+    kind: str
+    size: str | None
+    state: str = "running"  # running | done | error
+    total_bytes: int | None = None
+    path: Path = field(default_factory=Path)
+    error_code: str | None = None
+
+    def as_dict(self) -> dict:
+        done = _dir_bytes(self.path) if self.state == "running" else (self.total_bytes or 0)
+        return {
+            "kind": self.kind,
+            "size": self.size,
+            "state": self.state,
+            "total_bytes": self.total_bytes,
+            "done_bytes": min(done, self.total_bytes) if self.total_bytes else done,
+            "error_code": self.error_code,
+        }
+
+
+class Downloads:
+    """One download at a time per model, in a background thread."""
+
+    def __init__(self, models_root: Path):
+        self.root = models_root
+        self.jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def key(kind: str, size: str | None) -> str:
+        return f"{kind}:{size or ''}"
+
+    def repo_size(self, repo: str) -> int:
+        from huggingface_hub import HfApi
+
+        info = HfApi().model_info(repo, files_metadata=True)
+        return sum((s.size or 0) for s in info.siblings or [])
+
+    def start(self, kind: str, size: str | None) -> Job:
+        deps.require(*deps.DOWNLOAD_MODULES)
+        repo = repo_for(kind, size)
+        path = model_dir(self.root, kind, size)
+        key = self.key(kind, size)
+        with self._lock:
+            job = self.jobs.get(key)
+            if job and job.state == "running":
+                return job
+            if is_downloaded(path):
+                job = Job(kind, size, "done", _dir_bytes(path), path)
+                self.jobs[key] = job
+                return job
+            try:
+                total = self.repo_size(repo)
+            except Exception as e:
+                log.warning("Could not read size of %s: %s", repo, e)
+                raise AppError("DOWNLOAD_FAILED", 502, repo=repo) from e
+            path.mkdir(parents=True, exist_ok=True)
+            free = shutil.disk_usage(path).free
+            if free < total + DISK_HEADROOM:
+                raise AppError("DISK_SPACE_LOW", 507, needed=total, free=free, path=str(path))
+            job = Job(kind, size, "running", total, path)
+            self.jobs[key] = job
+        threading.Thread(target=self._run, args=(job, repo), daemon=True).start()
+        return job
+
+    def _run(self, job: Job, repo: str) -> None:
+        from huggingface_hub import snapshot_download
+
+        try:
+            log.info("Downloading %s into %s", repo, job.path)
+            snapshot_download(repo_id=repo, local_dir=job.path)
+            (job.path / MARKER).write_text("ok", encoding="utf-8")
+            job.state = "done"
+            log.info("Downloaded %s", repo)
+        except Exception as e:
+            log.exception("Download of %s failed", repo)
+            job.state, job.error_code = "error", "DOWNLOAD_FAILED"
+            del e
+
+    def status(self, kind: str, size: str | None) -> dict:
+        path = model_dir(self.root, kind, size)
+        job = self.jobs.get(self.key(kind, size))
+        if job:
+            return job.as_dict()
+        return {
+            "kind": kind,
+            "size": size,
+            "state": "done" if is_downloaded(path) else "missing",
+            "total_bytes": None,
+            "done_bytes": _dir_bytes(path) if is_downloaded(path) else 0,
+            "error_code": None,
+        }
