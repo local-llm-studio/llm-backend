@@ -1,8 +1,11 @@
 import importlib.util
+import os
 
 from ..errors import AppError
 
-INSTALL_COMMAND = 'pip install -e ".[voice]"'
+# The command shown when the voice extra is missing. The desktop app sets VOICE_INSTALL_COMMAND
+# to the pip command for its own bundled Python.
+INSTALL_COMMAND = os.environ.get("VOICE_INSTALL_COMMAND") or 'pip install -e ".[voice]"'
 
 
 def missing(*modules: str) -> str | None:
