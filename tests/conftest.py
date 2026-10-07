@@ -11,7 +11,13 @@ PORT = 8765
 
 @pytest.fixture
 def cfg(tmp_path: Path) -> Settings:
-    return Settings(data_dir=tmp_path / "data", port=PORT, frontend_dist=tmp_path / "no-dist")
+    return Settings(
+        data_dir=tmp_path / "data",
+        data_dir_source="default",
+        location_file=tmp_path / "pointer" / "data-location.json",
+        port=PORT,
+        frontend_dist=tmp_path / "no-dist",
+    )
 
 
 @pytest.fixture

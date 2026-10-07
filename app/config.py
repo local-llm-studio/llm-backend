@@ -1,6 +1,6 @@
 """App configuration from environment variables and an optional .env file.
 
-All user data lives under DATA_DIR. No other paths are hard-coded.
+All user data lives under DATA_DIR (see data_location.py). No other paths are hard-coded.
 """
 
 import os
@@ -9,14 +9,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import data_location
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BACKEND_DIR / ".env")
-
-
-def _default_data_dir() -> Path:
-    appdata = os.environ.get("APPDATA")
-    base = Path(appdata) if appdata else Path.home() / ".local" / "share"
-    return base / "LocalLLMStudio"
 
 
 def _split(value: str) -> list[str]:
@@ -25,7 +21,11 @@ def _split(value: str) -> list[str]:
 
 @dataclass
 class Settings:
-    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("DATA_DIR") or _default_data_dir()))
+    # DATA_DIR env/.env, else the folder chosen in Settings, else %APPDATA%\LocalLLMStudio
+    data_dir: Path = field(default_factory=lambda: data_location.resolve()[0])
+    data_dir_source: str = field(default_factory=lambda: data_location.resolve()[1])
+    # Small file in the default folder that remembers the folder chosen in Settings.
+    location_file: Path = field(default_factory=data_location.pointer_file)
     port: int = int(os.environ.get("PORT", "8765"))
     # Extra provider hosts allowed besides localhost (comma separated). Empty by default.
     host_allowlist: list[str] = field(default_factory=lambda: _split(os.environ.get("HOST_ALLOWLIST", "")))

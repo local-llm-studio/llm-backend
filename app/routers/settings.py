@@ -1,12 +1,14 @@
 """App-wide settings stored as key -> JSON value. Unknown keys are rejected."""
 
 import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from .. import config
+from .. import config, data_location
 from ..errors import AppError
 from ..models import SettingRow
 from ..security import validate_base_url
@@ -84,3 +86,28 @@ def patch_settings(changes: dict[str, Any], request: Request, session: SessionDe
 
         chatlogs.sync_all(get_engine(), request.app.state.cfg.chat_logs_dir)
     return {"values": read_all(session), "data_dir": str(request.app.state.cfg.data_dir)}
+
+
+class DataDirBody(BaseModel):
+    path: str
+    move: bool = True
+
+
+@router.get("/api/data-location")
+def get_data_location(request: Request) -> dict:
+    cfg = request.app.state.cfg
+    pointer = data_location.read_pointer(cfg.location_file)
+    pending = pointer.get("data_dir") if pointer.get("data_dir") and Path(pointer["data_dir"]) != cfg.data_dir else None
+    return {
+        "current": str(cfg.data_dir),
+        "source": cfg.data_dir_source,
+        "pending": pending,
+        "moved_from": pointer.get("moved_from"),
+        "drives": data_location.drives(),
+    }
+
+
+@router.post("/api/data-location")
+def set_data_location(body: DataDirBody, request: Request) -> dict:
+    cfg = request.app.state.cfg
+    return data_location.choose(cfg.location_file, cfg.data_dir, cfg.data_dir_source, body.path, body.move)

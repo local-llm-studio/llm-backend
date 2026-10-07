@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import Settings, settings
+from .data_location import apply_pending_move
 from .db import init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
 from .routers import chats, health, io, providers, voice
@@ -66,6 +67,7 @@ def _setting(key: str):
 def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        apply_pending_move(cfg.location_file, cfg.data_dir)
         cfg.ensure_dirs()
         migrate(cfg.db_path, cfg.backups_dir)
         engine = init_engine(cfg.db_path)
@@ -127,6 +129,7 @@ def run() -> None:
 
     from .instance import AlreadyRunning, InstanceLock, choose_port, write_runtime_file
 
+    apply_pending_move(settings.location_file, settings.data_dir)
     settings.ensure_dirs()
     if sys.stdout is None or sys.stderr is None:
         # pythonw (hidden window) has no console; write output to DATA_DIR/app.log instead.
