@@ -1,0 +1,64 @@
+# Agent mode threat model
+
+Phase 6 lets the model act on this PC: open apps, URLs and searches, manage files inside
+chosen folders, and run commands. The model only proposes tool calls; the backend validates
+them and executes only what these rules allow or the user approves. This document was
+approved on 2026-10-08, before any agent code was written (PROMPT.md item 23).
+
+## 1. What is protected
+1. **Files outside the allowed folders ("roots").** The roots list is empty by default.
+2. **Files inside roots:** no change without the user's permission; deletes go only to the
+   Recycle Bin.
+3. **The app's own data:** DATA_DIR, the databases, corrections, knowledge and logs. Always off
+   limits, even when a root contains them.
+4. **The system:** Windows folders, Program Files, the registry, system settings, installed
+   software, credentials (browser passwords, cookies, SSH keys, `.env` files outside the roots).
+5. **Privacy:** chat content and file content never leave the PC. The only exceptions are the
+   optional `web_fetch` tool and URLs the user approves opening.
+6. **The user's accounts and other people:** no email, messages, purchases or payments.
+
+## 2. Trust boundaries
+| Source | Trust |
+|---|---|
+| User clicks in the app UI | Trusted for decisions, but only through backend-checked approval |
+| The model's output (text and tool calls) | **Untrusted proposals**, validated like user input from the internet |
+| Tool results: file text, command output, web pages, file names | **Untrusted data** |
+| Voice transcripts | Trusted intent, but possibly misheard, so treated more strictly |
+| Other local programs running as the same Windows user | Out of scope (see §5) |
+| Web pages in the user's browser | Untrusted. OriginGuard already blocks them from calling the API |
+
+## 3. Threats and mitigations
+| # | Threat | Mitigation |
+|---|---|---|
+| T-1 | **The model makes a mistake** (wrong file, wrong tool, invented path) | Deny by default. Fixed risk tiers in code. Every argument is validated against a strict JSON schema; unknown fields are rejected. T2 and T3 always ask. The dialog shows what the **backend** will run (resolved absolute path, final URL, exact command), not the model's description. Overwrites show a diff. Delete goes to the Recycle Bin, one path per call. |
+| T-2 | **Voice misrecognition** ("delete" heard instead of "list") | Turns that start from voice are flagged on the user message. In those turns, T1 always asks, even when "allow for this chat" is on. T0 auto-allow still applies, because reading cannot change anything. |
+| T-3 | **Prompt injection** from files, command output, web pages or file names | Every tool result is wrapped as `<untrusted_tool_result>` with a system instruction never to follow instructions found in it. **Taint rule:** once any tool result enters the turn, every later call in that turn asks, including T0 and "allow for this chat". No tool sends data off the machine except `web_fetch`, which is T3 and off by default. `open_url` and the searches return nothing to the model. Approval cannot come from model text (see T-9). |
+| T-4 | **Path traversal** (`..`, absolute paths outside roots, `C:` drive-relative paths) | A single `resolve_in_roots(path)` function: join to a root, `os.path.realpath` (strict), then check that the result is equal to or under a root, comparing with `os.path.normcase`. Applied on every call and again just before acting (re-check closes a time-of-check race). |
+| T-5 | **Symlinks and junctions** leaving the roots | `realpath` follows symlinks and junctions, and the result must still be inside a root. During `find_files` and `list_dir`, entries whose real path leaves the roots are skipped and not followed. Reparse points are detected with `os.lstat` and `st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT`. |
+| T-6 | **Special Windows paths** | Rejected: UNC paths (`\\server\…`), `\\?\` and `\\.\` prefixes, device names (CON, NUL, COM1–9, LPT1–9, with any extension), alternate data streams (`:` after the drive letter), trailing dots or spaces, and paths over 260 characters unless inside a root. Network drives are rejected by checking that `GetDriveTypeW` is fixed or removable. |
+| T-7 | **Command injection** | `run_command` is T3, off by default behind its own switch, and asks every time. It runs with `subprocess` and an **argument list, `shell=False`**. PowerShell runs only if the user picks it, with `-NoProfile -NonInteractive -Command`, and the dialog shows the exact string. The working directory must be inside a root. `open_app` takes **no arguments** from the model, only an allowlist id. URLs are built by the backend (`urllib.parse.quote`), http and https only. Apps and URLs open through `os.startfile` or `webbrowser`, never a shell string. |
+| T-8 | **Runaway loops** | At most 8 tool calls per turn (configurable 1–20). A timeout per tool. Commands default to 30 s, maximum 120 s. Output is capped at 20 KB. The turn stops after two identical calls (same tool and argument hash). Stop and the kill switch cancel pending approvals and kill the whole process tree (`psutil` children, then the parent). |
+| T-9 | **Forged or replayed approvals** | Approvals live only in backend memory and the `tool_calls` row. Each pending call has a random id and a SHA-256 of its canonical arguments. `POST /api/agent/calls/{id}/approve` must send that hash. The backend checks: the call is still pending, not expired (default 2 minutes), the hash matches, Agent mode is on for the chat, and the kill switch is off. Changed arguments create a new call and a new approval. An approval is used once. Nothing the model writes can reach this endpoint. The dialog's default focus is Deny, and Enter does not approve. |
+| T-10 | **Privilege escalation** | The app never requests elevation. If the process is elevated (`IsUserAnAdmin`, or the token elevation check), Agent mode cannot be turned on (`AGENT_ADMIN_REFUSED`) and the UI explains why. Commands inherit normal user rights only. The denylist (format, diskpart, `rd /s` of a drive root, reg, bcdedit, shutdown, vssadmin, cipher /w, takeown, icacls, net user, mimikatz-like names) is a last safety net, never a replacement for asking. |
+| T-11 | **Changing the agent's own rules** | The model has no tool that touches settings, DATA_DIR or the app's files. Agent settings (roots, allowlist, policies, switches) are changed only through dedicated `/api/agent/settings` routes with validation, not through the generic `/api/settings` route. A root cannot be DATA_DIR, inside it, or a parent of it. Drive roots and Windows or Program Files folders cannot be roots. |
+| T-12 | **Out-of-scope actions** | No tool exists for: mouse or keyboard, screenshots, credentials, installers, the registry, system settings, email or messages, payments. Requests for these get `PERMISSION_DENIED`. Unknown tool names are also denied. |
+| T-13 | **Leaking secrets into the log or the prompt** | Results are capped. `read_text_file` refuses binary files and files over 1 MB. Audit summaries are capped at 2 KB. Logs stay local until the user clears them. |
+
+## 4. Tiers (fixed in code)
+| Tier | Tools | Strongest policy allowed |
+|---|---|---|
+| T0 | list_dir, find_files, read_text_file | Auto-allow (asks once the turn is tainted) |
+| T1 | open_app, open_url, web_search, youtube_search | "Allow for this chat" (asks in voice turns and tainted turns) |
+| T2 | create_file, write_file, copy, move, rename | "Allow for this chat within one chosen folder" (diff still shown for overwrites) |
+| T3 | delete (Recycle Bin), run_command, web_fetch | Always ask, every time |
+
+## 5. Residual risks (accepted, stated plainly)
+- **Local programs:** another program running as the same Windows user could call the local API
+  and approve a pending call. Such a program can already do anything the user can, so the agent
+  adds no new power. The API binds to 127.0.0.1 only, and OriginGuard blocks browsers.
+- **A sloppy approval:** if the user approves a harmful call, it runs. The dialog makes the
+  effect explicit, and deletes are recoverable from the Recycle Bin.
+- **What the model writes in its text:** injection can still make the model **write**
+  misleading text. It cannot act without the rules above.
+- **Small local models:** they call tools unreliably. The agent is disabled for models that do
+  not report tool support.
