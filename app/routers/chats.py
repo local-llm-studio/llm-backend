@@ -13,7 +13,7 @@ from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
-from ..services import chat_tree
+from ..services import chat_tree, chatlogs
 from ..services import search as search_service
 from ..services.streaming import request_stop, stream_reply
 from . import settings as settings_router
@@ -76,7 +76,7 @@ def list_chats(session: SessionDep) -> list[dict]:
 
 
 @router.delete("/api/chats/{chat_id}")
-def delete_chat(chat_id: str, session: SessionDep) -> dict:
+def delete_chat(chat_id: str, request: Request, session: SessionDep) -> dict:
     chat = chat_tree.get_chat(session, chat_id)
     # Messages, tags links and tool calls go with it (ON DELETE CASCADE).
     chat.active_leaf_id = None
@@ -85,6 +85,8 @@ def delete_chat(chat_id: str, session: SessionDep) -> dict:
     session.delete(chat)
     chat_tree.prune_unused_tags(session)
     session.commit()
+    # The chat_logs copies go too, even when saving to files is switched off.
+    chatlogs.remove(_logs(request), chat_id)
     return {"deleted": chat_id}
 
 
@@ -152,10 +154,19 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
     if remembered:
         settings_router.write(session, remembered, request.app.state.cfg.host_allowlist)
     session.refresh(chat)
+    _sync_files(request, chat.id)
     return chat_detail(session, chat)
 
 
-def _start_reply(session: Session, chat: Chat, parent: Message) -> StreamingResponse:
+def _logs(request: Request):
+    return request.app.state.cfg.chat_logs_dir
+
+
+def _sync_files(request: Request, chat_id: str) -> None:
+    chatlogs.sync(get_engine(), _logs(request), chat_id)
+
+
+def _start_reply(request: Request, session: Session, chat: Chat, parent: Message) -> StreamingResponse:
     """Create the assistant message under `parent` and stream the provider's reply into it."""
     if not chat.provider or not chat.model:
         raise AppError("NO_MODEL_SELECTED")
@@ -184,12 +195,22 @@ def _start_reply(session: Session, chat: Chat, parent: Message) -> StreamingResp
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
-    gen = stream_reply(get_engine(), provider, chat.model, history, params, reply.id, start)
+    chat_id = chat.id
+    gen = stream_reply(
+        get_engine(),
+        provider,
+        chat.model,
+        history,
+        params,
+        reply.id,
+        start,
+        on_finish=lambda: _sync_files(request, chat_id),
+    )
     return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @router.post("/api/chats/{chat_id}/messages")
-def send_message(chat_id: str, body: NewMessage, session: SessionDep) -> StreamingResponse:
+def send_message(chat_id: str, body: NewMessage, request: Request, session: SessionDep) -> StreamingResponse:
     chat = chat_tree.get_chat(session, chat_id)
     if not chat.provider or not chat.model:
         raise AppError("NO_MODEL_SELECTED")
@@ -201,17 +222,17 @@ def send_message(chat_id: str, body: NewMessage, session: SessionDep) -> Streami
     if not chat.title:
         chat.title = " ".join(body.content.split())[:TITLE_LENGTH]
     session.flush()
-    return _start_reply(session, chat, user)
+    return _start_reply(request, session, chat, user)
 
 
 @router.post("/api/messages/{message_id}/regenerate")
-def regenerate(message_id: str, session: SessionDep) -> StreamingResponse:
+def regenerate(message_id: str, request: Request, session: SessionDep) -> StreamingResponse:
     """New version of an assistant reply: a sibling under the same user message."""
     msg = chat_tree.get_message(session, message_id)
     if msg.role != "assistant" or not msg.parent_id:
         raise AppError("CANNOT_REGENERATE", message_id=message_id)
     chat = chat_tree.get_chat(session, msg.chat_id)
-    return _start_reply(session, chat, chat_tree.get_message(session, msg.parent_id))
+    return _start_reply(request, session, chat, chat_tree.get_message(session, msg.parent_id))
 
 
 class EditBody(BaseModel):
@@ -219,7 +240,7 @@ class EditBody(BaseModel):
 
 
 @router.post("/api/messages/{message_id}/edit")
-def edit_and_resend(message_id: str, body: EditBody, session: SessionDep) -> StreamingResponse:
+def edit_and_resend(message_id: str, body: EditBody, request: Request, session: SessionDep) -> StreamingResponse:
     """New version of a user message: a sibling under the same parent, then a fresh reply."""
     original = chat_tree.get_message(session, message_id)
     if original.role != "user":
@@ -230,17 +251,18 @@ def edit_and_resend(message_id: str, body: EditBody, session: SessionDep) -> Str
     edited = Message(chat_id=chat.id, parent_id=original.parent_id, role="user", content=body.content)
     session.add(edited)
     session.flush()
-    return _start_reply(session, chat, edited)
+    return _start_reply(request, session, chat, edited)
 
 
 @router.post("/api/messages/{message_id}/activate")
-def activate(message_id: str, session: SessionDep) -> dict:
+def activate(message_id: str, request: Request, session: SessionDep) -> dict:
     """Show this version: the chat follows its newest branch down to a leaf."""
     msg = chat_tree.get_message(session, message_id)
     chat = chat_tree.get_chat(session, msg.chat_id)
     chat.active_leaf_id = chat_tree.latest_leaf(session, msg).id
     session.add(chat)
     session.commit()
+    _sync_files(request, chat.id)
     return chat_detail(session, chat)
 
 

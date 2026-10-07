@@ -62,5 +62,12 @@ def get_settings(request: Request, session: SessionDep) -> dict:
 
 @router.patch("/api/settings")
 def patch_settings(changes: dict[str, Any], request: Request, session: SessionDep) -> dict:
+    was_saving = read_all(session)["storage.save_to_files"]
     write(session, changes, request.app.state.cfg.host_allowlist)
+    if changes.get("storage.save_to_files") is True and not was_saving:
+        # Switched back on: bring chat_logs up to date with everything saved meanwhile.
+        from ..db import get_engine
+        from ..services import chatlogs
+
+        chatlogs.sync_all(get_engine(), request.app.state.cfg.chat_logs_dir)
     return {"values": read_all(session), "data_dir": str(request.app.state.cfg.data_dir)}
