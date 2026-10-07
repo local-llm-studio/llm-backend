@@ -15,7 +15,7 @@ from .config import Settings, settings
 from .data_location import apply_pending_move
 from .db import init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
-from .routers import chats, health, io, providers, voice
+from .routers import chats, health, io, providers, review, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
@@ -102,6 +102,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(providers.router)
     app.include_router(chats.router)
     app.include_router(io.router)
+    app.include_router(review.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

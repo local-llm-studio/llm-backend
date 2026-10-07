@@ -23,6 +23,24 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
   from a browser instead.
 - UI in English, Lao and Thai (Lao and Thai are AI-drafted), theme follows system or light/dark.
 
+## Review answers (teach the model your corrections)
+
+Local models do not learn from chats on their own. The **Review answers** page (✓ icon in the left
+rail) collects what you fix:
+
+1. Under any answer, press 👍 or 👎, or **Correct the answer** to write the right answer and pick
+   the problem (wrong answer, wrong translation, other).
+2. Answers marked 👎 wait on the Review page under **To correct** until you correct them or mark
+   them **Not wrong**.
+3. **Corrected answers** lists every correction: search, edit, switch off, or add one by hand.
+4. In each chat (right panel) **Use corrected answers** is on by default: when a new question is
+   similar to a corrected one, up to 3 corrections go into the system prompt, and the answer shows
+   "Used N corrections". This works with any model and costs some context.
+5. **Export for training** saves a JSONL file (one `{"messages": [...]}` per line) from the
+   corrections and/or the answers rated 👍, for fine-tuning tools such as Unsloth. Hiding emails,
+   phone numbers and ID numbers is best effort only: check the file before using or sharing it.
+   Fine-tuning itself happens outside this app.
+
 ## Layout
 
 | Folder | What |

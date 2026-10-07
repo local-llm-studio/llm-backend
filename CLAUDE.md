@@ -55,6 +55,14 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   synced from routers), `exporting.py`/`importing.py` (full-tree JSON; prototype ids become
   `uuid5`, so re-imports skip), `share.py` (HTML via markdown-it with HTML off, http/https/mailto
   links only, images as links, CSP meta), `redact.py`.
+- `app/services/corrections.py` + `app/routers/review.py` - answer review (Review page). Ratings
+  (`PUT /api/messages/{id}/rating`), corrections (question + corrected answer, text copied so they
+  outlive their chat). Models do not learn by themselves: in `_start_reply`, when
+  `chat.use_corrections` is on, `find_matches` picks up to 3 enabled corrections whose question is
+  similar to the new one (Dice over character trigrams, so Lao/Thai need no word splitting) and
+  `with_examples` appends them to the single system message. `messages.corrections_used` records
+  how many. `POST /api/dataset/export` writes JSONL (chat-message format) from corrections and/or
+  answers rated good, with optional redaction, for fine-tuning outside the app.
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
   reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
@@ -69,7 +77,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`.
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002` and `0003` (`corrections` table).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.

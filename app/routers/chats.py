@@ -13,7 +13,7 @@ from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
-from ..services import chat_tree, chatlogs
+from ..services import chat_tree, chatlogs, corrections
 from ..services import search as search_service
 from ..services.streaming import request_stop, stream_reply
 from . import settings as settings_router
@@ -31,6 +31,7 @@ class ChatPatch(BaseModel):
     model: str | None = None
     params: dict[str, Any] | None = None
     pinned: bool | None = None
+    use_corrections: bool | None = None
     active_leaf_id: str | None = None
 
 
@@ -172,6 +173,9 @@ def _start_reply(request: Request, session: Session, chat: Chat, parent: Message
         raise AppError("NO_MODEL_SELECTED")
     provider = get_provider(chat.provider, session)
     history = chat_tree.history_for_model(chat, chat_tree.path_to(session, parent.id))
+    # Corrected answers to similar questions go into the system prompt (Review page).
+    matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
+    history = corrections.with_examples(history, matches)
     reply = Message(
         chat_id=chat.id,
         parent_id=parent.id,
@@ -179,6 +183,7 @@ def _start_reply(request: Request, session: Session, chat: Chat, parent: Message
         status="streaming",
         provider=chat.provider,
         model=chat.model,
+        corrections_used=len(matches) or None,
     )
     session.add(reply)
     session.flush()

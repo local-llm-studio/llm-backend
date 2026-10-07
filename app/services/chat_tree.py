@@ -5,7 +5,7 @@ import json
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import Chat, ChatTag, Message, Tag
+from ..models import Chat, ChatTag, Correction, Message, Tag
 
 
 def get_chat(session: Session, chat_id: str) -> Chat:
@@ -79,11 +79,25 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "completion_tokens": m.completion_tokens,
         "rating": m.rating,
         "error_code": m.error_code,
+        "corrections_used": m.corrections_used,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:
         sibs = siblings(session, m)
         d["version"] = {"index": [s.id for s in sibs].index(m.id) + 1, "count": len(sibs), "ids": [s.id for s in sibs]}
+        if m.role == "assistant":
+            c = session.exec(select(Correction).where(Correction.message_id == m.id)).first()
+            d["correction"] = (
+                {
+                    "id": c.id,
+                    "corrected_answer": c.corrected_answer,
+                    "kind": c.kind,
+                    "note": c.note,
+                    "enabled": c.enabled,
+                }
+                if c
+                else None
+            )
     return d
 
 
@@ -98,6 +112,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "params": json.loads(c.params_json or "{}"),
         "active_leaf_id": c.active_leaf_id,
         "pinned": c.pinned,
+        "use_corrections": c.use_corrections,
         "tags": tags or [],
         "created_at": c.created_at.isoformat(),
         "updated_at": c.updated_at.isoformat(),

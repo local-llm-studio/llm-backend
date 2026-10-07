@@ -15,6 +15,7 @@ MESSAGE_STATUSES = ("streaming", "complete", "stopped", "error", "interrupted")
 TOOL_TIERS = ("T0", "T1", "T2", "T3")
 TOOL_STATUSES = ("pending", "approved", "denied", "expired", "running", "done", "failed", "cancelled")
 TOOL_DECISIONS = ("user", "policy")
+CORRECTION_KINDS = ("wrong_answer", "wrong_translation", "other")
 
 
 def new_id() -> str:
@@ -39,6 +40,7 @@ class Chat(SQLModel, table=True):
     parent_chat_id: str | None = Field(default=None, foreign_key="chats.id")
     branched_from_message_id: str | None = None
     pinned: bool = False
+    use_corrections: bool = True
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
@@ -60,7 +62,28 @@ class Message(SQLModel, table=True):
     rating: int | None = None
     error_code: str | None = None
     compare_group_id: str | None = None
+    corrections_used: int | None = None
     created_at: datetime = Field(default_factory=now)
+
+
+class Correction(SQLModel, table=True):
+    """A question with the answer the user says is right (Review page). Text is copied, so it
+    outlives its chat; enabled corrections are shown to the model for similar questions."""
+
+    __tablename__ = "corrections"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    message_id: str | None = Field(default=None, foreign_key="messages.id", ondelete="SET NULL")
+    chat_id: str | None = Field(default=None, foreign_key="chats.id", ondelete="SET NULL")
+    question: str
+    original_answer: str = ""
+    corrected_answer: str
+    kind: str = "wrong_answer"
+    note: str = ""
+    enabled: bool = True
+    model: str | None = None
+    provider: str | None = None
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
 
 
 class Tag(SQLModel, table=True):

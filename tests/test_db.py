@@ -2,7 +2,7 @@ from sqlalchemy import inspect, text
 
 from app.db import make_engine, migrate, recover_interrupted
 
-TABLES = {"chats", "messages", "tags", "chat_tags", "settings", "documents", "chunks", "tool_calls"}
+TABLES = {"chats", "messages", "tags", "chat_tags", "settings", "documents", "chunks", "tool_calls", "corrections"}
 
 
 def _setup(tmp_path):
@@ -99,3 +99,40 @@ def test_recover_interrupted(tmp_path):
     assert recover_interrupted(engine) == 1
     with engine.connect() as conn:
         assert conn.execute(text("SELECT status FROM messages WHERE id='a1'")).scalar() == "interrupted"
+
+
+def test_0003_upgrade_keeps_data_and_fts_and_downgrades(tmp_path):
+    from alembic import command
+
+    from app.db import alembic_config
+
+    db = tmp_path / "app.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0002")
+    engine = make_engine(db)
+    with engine.begin() as conn:
+        _chat(conn)
+        _msg(conn, "m1", "ข้อความก่อนอัปเกรด")
+    engine.dispose()
+
+    assert migrate(db, tmp_path / "backups")  # existing database: backed up first
+    engine = make_engine(db)
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT use_corrections FROM chats")).scalar() == 1
+        _msg(conn, "m2", "ข้อความหลังอัปเกรด")
+        assert _search(conn, '"ความหลัง"') == ["m2"]  # FTS triggers on messages still work
+        conn.execute(
+            text(
+                "INSERT INTO corrections (id, message_id, chat_id, question, corrected_answer, created_at, updated_at) "
+                "VALUES ('k1', 'm1', 'c1', 'q', 'a', '2026-01-01', '2026-01-01')"
+            )
+        )
+        conn.execute(text("UPDATE chats SET active_leaf_id = NULL"))
+        conn.execute(text("DELETE FROM chats WHERE id = 'c1'"))
+        assert conn.execute(text("SELECT message_id, chat_id FROM corrections")).one() == (None, None)
+    engine.dispose()
+
+    command.downgrade(cfg, "0002")
+    engine = make_engine(db)
+    assert "corrections" not in set(inspect(engine).get_table_names())
+    engine.dispose()
