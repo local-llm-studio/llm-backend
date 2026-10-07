@@ -30,7 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",
     "voice.auto_send": True,
-    # "press": click Speak, recording stops after 3 s of silence; "always": hands-free listening
+    # "press": click Speak to start, click again to send; "always": hands-free conversation
     "voice.mic_mode": "press",
     "voice.read_aloud": False,
 }
