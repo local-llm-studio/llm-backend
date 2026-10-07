@@ -113,6 +113,8 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "active_leaf_id": c.active_leaf_id,
         "pinned": c.pinned,
         "use_corrections": c.use_corrections,
+        "summary": c.summary,
+        "summary_upto_id": c.summary_upto_id,
         "parent_chat_id": c.parent_chat_id,
         "branched_from_message_id": c.branched_from_message_id,
         "tags": tags or [],

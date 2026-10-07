@@ -26,6 +26,10 @@ DEFAULTS: dict[str, Any] = {
     "chat.last_system_prompt": "",
     "chat.last_provider": "ollama",
     "chat.last_model": "",
+    # name new chats with the model after the first reply
+    "chat.auto_title": True,
+    # fold older messages into a summary when a chat nears the context limit
+    "chat.auto_summarize": True,
     "voice.whisper_model": config.settings.whisper_model,
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",

@@ -1,6 +1,8 @@
 """Chats and messages: create, read, update, send (SSE), regenerate (SSE) and stop."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -13,9 +15,9 @@ from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
-from ..services import chat_tree, chatlogs, corrections
+from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import search as search_service
-from ..services.streaming import request_stop, stream_reply
+from ..services.streaming import request_stop, sse, stream_reply
 from . import settings as settings_router
 from .deps import SessionDep
 
@@ -150,6 +152,8 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
         leaf = chat_tree.get_message(session, changes["active_leaf_id"])
         if leaf.chat_id != chat.id:
             raise AppError("MESSAGE_NOT_FOUND", 404, message_id=leaf.id)
+    if "title" in changes:
+        chat.title_auto = False  # a name the user gave is never replaced
     for key, value in changes.items():
         setattr(chat, key, value)
     chat.updated_at = now()
@@ -174,6 +178,43 @@ def _sync_files(request: Request, chat_id: str) -> None:
     chatlogs.sync(get_engine(), _logs(request), chat_id)
 
 
+def _snapshot(m: Message) -> SimpleNamespace:
+    keys = ("id", "role", "content", "status", "prompt_tokens", "completion_tokens")
+    return SimpleNamespace(**{k: getattr(m, k) for k in keys})
+
+
+async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespace | None:
+    """The message to fold up to, when the next request would fill most of the context."""
+    upto = summaries.fold_point(path)
+    if upto is None or upto.id == chat.summary_upto_id:
+        return None
+    limit = await summaries.context_limit(provider, model, params)
+    if not limit or summaries.estimate_tokens(path) < limit * summaries.SUMMARY_AT:
+        return None
+    upto.limit = limit
+    return upto
+
+
+async def _auto_title(engine, provider, model, chat_id, reply_id, question) -> str | None:
+    """Name a new chat after its first finished reply, unless the user renamed it meanwhile."""
+    with Session(engine) as s:
+        reply = s.get(Message, reply_id)
+        if reply is None or reply.status != "complete" or not reply.content:
+            return None
+        answer = reply.content
+    title = await summaries.make_title(provider, model, question, answer)
+    if not title:
+        return None
+    with Session(engine) as s:
+        chat = s.get(Chat, chat_id)
+        if chat is None or not chat.title_auto:
+            return None
+        chat.title = title
+        s.add(chat)
+        s.commit()
+    return title
+
+
 def _start_reply(
     request: Request,
     session: Session,
@@ -189,10 +230,24 @@ def _start_reply(
     if not provider_name or not model:
         raise AppError("NO_MODEL_SELECTED")
     provider = get_provider(provider_name, session)
-    history = chat_tree.history_for_model(chat, chat_tree.path_to(session, parent.id))
+    settings = settings_router.read_all(session)
+    path = chat_tree.path_to(session, parent.id)
+    # Plain copies: the database session is closed while the reply streams.
+    snap_path = [_snapshot(m) for m in path]
+    snap_chat = SimpleNamespace(
+        system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
+    )
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
-    history = corrections.with_examples(history, matches)
+
+    def build_history() -> list[dict]:
+        recent = summaries.history_with_summary(snap_chat, snap_path)
+        history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)
+        return corrections.with_examples(history, matches)
+
+    is_chat = chat.kind == "chat"
+    want_title = is_chat and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
+    want_summary = is_chat and settings["chat.auto_summarize"]
     reply = Message(
         chat_id=chat.id,
         parent_id=parent.id,
@@ -218,18 +273,47 @@ def _start_reply(
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
-    chat_id = chat.id
-    gen = stream_reply(
-        get_engine(),
-        provider,
-        model,
-        history,
-        params,
-        reply.id,
-        start,
-        on_finish=lambda: _sync_files(request, chat_id),
-    )
-    return StreamingResponse(gen, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    chat_id, reply_id, question = chat.id, reply.id, parent.content
+    engine = get_engine()
+
+    async def gen():
+        if want_summary:
+            try:
+                upto = await _summary_needed(provider, model, params, snap_chat, snap_path)
+                if upto is not None:
+                    yield sse("summarizing", {})
+                    text = await summaries.make_summary(provider, model, snap_chat, snap_path, upto, upto.limit)
+                    if text:
+                        with Session(engine) as s:
+                            summaries.save_summary(s, chat_id, text, upto.id)
+                        snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
+            except asyncio.CancelledError:
+                # Closed before the reply started: do not leave the row "streaming".
+                with Session(engine) as s:
+                    msg = s.get(Message, reply_id)
+                    if msg:
+                        msg.status = "stopped"
+                        s.add(msg)
+                        s.commit()
+                raise
+        async for chunk in stream_reply(
+            engine,
+            provider,
+            model,
+            build_history(),
+            params,
+            reply_id,
+            start,
+            on_finish=lambda: _sync_files(request, chat_id),
+        ):
+            yield chunk
+        if want_title:
+            title = await _auto_title(engine, provider, model, chat_id, reply_id, question)
+            if title:
+                _sync_files(request, chat_id)
+                yield sse("title", {"title": title})
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 @router.post("/api/chats/{chat_id}/messages")
@@ -350,3 +434,25 @@ BRANCH_COPY_FIELDS = (
     "corrections_used",
     "created_at",
 )
+
+
+@router.post("/api/chats/{chat_id}/summarize")
+async def summarize(chat_id: str, request: Request, session: SessionDep) -> dict:
+    """Fold older messages into the summary now (the button next to the context meter)."""
+    chat = chat_tree.get_chat(session, chat_id)
+    if not chat.provider or not chat.model:
+        raise AppError("NO_MODEL_SELECTED")
+    path = chat_tree.path_to(session, chat.active_leaf_id)
+    upto = summaries.fold_point(path)
+    if upto is None or upto.id == chat.summary_upto_id:
+        raise AppError("NOTHING_TO_SUMMARIZE")
+    provider = get_provider(chat.provider, session)
+    params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
+    limit = await summaries.context_limit(provider, chat.model, params)
+    text = await summaries.make_summary(provider, chat.model, chat, path, upto, limit)
+    if not text:
+        raise AppError("SUMMARY_FAILED", 502, provider=chat.provider)
+    summaries.save_summary(session, chat.id, text, upto.id)
+    session.refresh(chat)
+    _sync_files(request, chat.id)
+    return chat_detail(session, chat)

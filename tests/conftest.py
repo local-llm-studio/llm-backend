@@ -23,4 +23,6 @@ def cfg(tmp_path: Path) -> Settings:
 @pytest.fixture
 def client(cfg: Settings):
     with TestClient(create_app(cfg, PORT), base_url=f"http://127.0.0.1:{PORT}") as c:
+        # Most tests count provider calls exactly; auto-titles add one. test_summaries turns it on.
+        c.patch("/api/settings", json={"chat.auto_title": False})
         yield c

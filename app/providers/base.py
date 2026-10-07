@@ -4,6 +4,7 @@ Each provider takes a base URL (validated and saved in Settings) and talks only 
 Errors are raised as AppError codes; the frontend translates them.
 """
 
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,6 +16,7 @@ from ..errors import AppError
 # connect quickly, but allow a long wait for the first token while a model loads
 STREAM_TIMEOUT = httpx.Timeout(10.0, read=600.0)
 QUICK_TIMEOUT = httpx.Timeout(3.0)
+THINK_BLOCK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
 
 
 @dataclass
@@ -96,6 +98,15 @@ class Provider:
 
     def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
         raise NotImplementedError
+
+    async def complete(self, model: str, messages: list[dict], max_tokens: int | None = None) -> str:
+        """Whole answer as text (for titles and summaries). Reasoning is dropped, including
+        <think>…</think> blocks some models write into the answer itself."""
+        text = ""
+        params = ChatParams(temperature=0.2, max_tokens=max_tokens)
+        async for ev in self.stream_chat(model, messages, params):
+            text += ev.text
+        return THINK_BLOCK.sub("", text).strip()
 
     def pull(self, model: str) -> AsyncIterator[PullProgress]:
         raise AppError("NOT_SUPPORTED", provider=self.name, action="pull")

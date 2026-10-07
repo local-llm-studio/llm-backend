@@ -36,6 +36,8 @@ class Chat(SQLModel, table=True):
     model: str | None = None
     params_json: str = "{}"
     summary: str | None = None
+    summary_upto_id: str | None = None  # last message folded into `summary`
+    title_auto: bool = True  # False once the user renames the chat
     active_leaf_id: str | None = Field(default=None, foreign_key="messages.id")
     parent_chat_id: str | None = Field(default=None, foreign_key="chats.id")
     branched_from_message_id: str | None = None
