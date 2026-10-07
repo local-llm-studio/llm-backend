@@ -1,0 +1,67 @@
+"""App-wide settings stored as key -> JSON value. Unknown keys are rejected."""
+
+import json
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Request
+from sqlmodel import Session, select
+
+from ..db import get_session
+from ..errors import AppError
+from ..models import SettingRow
+from ..security import validate_base_url
+
+router = APIRouter()
+SessionDep = Annotated[Session, Depends(get_session)]
+
+DEFAULTS: dict[str, Any] = {
+    "ui.language": "en",
+    "ui.theme": "system",
+    "providers.ollama.base_url": "http://localhost:11434",
+    "providers.lmstudio.base_url": "http://localhost:1234",
+    "storage.save_to_files": True,
+    "chat.last_system_prompt": "",
+    "chat.last_provider": "ollama",
+    "chat.last_model": "",
+}
+
+CHOICES = {"ui.language": {"en", "lo", "th"}, "ui.theme": {"system", "light", "dark"}}
+
+
+def read_all(session: Session) -> dict[str, Any]:
+    values = dict(DEFAULTS)
+    for row in session.exec(select(SettingRow)):
+        if row.key in DEFAULTS:
+            values[row.key] = json.loads(row.value_json)
+    return values
+
+
+def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
+    if key not in DEFAULTS:
+        raise AppError("UNKNOWN_SETTING", key=key)
+    if key in CHOICES and value not in CHOICES[key]:
+        raise AppError("INVALID_SETTING", key=key)
+    if key.endswith(".base_url"):
+        return validate_base_url(str(value), host_allowlist)
+    if not isinstance(value, type(DEFAULTS[key])):
+        raise AppError("INVALID_SETTING", key=key)
+    return value
+
+
+def write(session: Session, changes: dict[str, Any], host_allowlist: list[str]) -> None:
+    # Validate everything first so a bad value does not leave a half-applied update.
+    cleaned = {k: _clean(k, v, host_allowlist) for k, v in changes.items()}
+    for key, value in cleaned.items():
+        session.merge(SettingRow(key=key, value_json=json.dumps(value, ensure_ascii=False)))
+    session.commit()
+
+
+@router.get("/api/settings")
+def get_settings(request: Request, session: SessionDep) -> dict:
+    return {"values": read_all(session), "data_dir": str(request.app.state.cfg.data_dir)}
+
+
+@router.patch("/api/settings")
+def patch_settings(changes: dict[str, Any], request: Request, session: SessionDep) -> dict:
+    write(session, changes, request.app.state.cfg.host_allowlist)
+    return {"values": read_all(session), "data_dir": str(request.app.state.cfg.data_dir)}

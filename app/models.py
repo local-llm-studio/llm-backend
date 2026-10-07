@@ -1,0 +1,113 @@
+"""SQLModel tables for every phase. Alembic migrations are the source of truth for the
+schema (including CHECK constraints, FTS tables and triggers); these classes mirror it.
+
+Messages form a tree: parent_id points to the previous message, siblings share a parent.
+"""
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlmodel import Field, SQLModel
+
+CHAT_KINDS = ("chat", "compare")
+ROLES = ("system", "user", "assistant", "tool")
+MESSAGE_STATUSES = ("streaming", "complete", "stopped", "error", "interrupted")
+TOOL_TIERS = ("T0", "T1", "T2", "T3")
+TOOL_STATUSES = ("pending", "approved", "denied", "expired", "running", "done", "failed", "cancelled")
+TOOL_DECISIONS = ("user", "policy")
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Chat(SQLModel, table=True):
+    __tablename__ = "chats"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    kind: str = "chat"
+    title: str = ""
+    system_prompt: str = ""
+    provider: str | None = None
+    model: str | None = None
+    params_json: str = "{}"
+    summary: str | None = None
+    active_leaf_id: str | None = Field(default=None, foreign_key="messages.id")
+    parent_chat_id: str | None = Field(default=None, foreign_key="chats.id")
+    branched_from_message_id: str | None = None
+    pinned: bool = False
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Message(SQLModel, table=True):
+    __tablename__ = "messages"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    chat_id: str = Field(foreign_key="chats.id", ondelete="CASCADE", index=True)
+    parent_id: str | None = Field(default=None, foreign_key="messages.id")
+    role: str
+    content: str = ""
+    status: str = "complete"
+    model: str | None = None
+    provider: str | None = None
+    duration_ms: int | None = None
+    tokens_per_sec: float | None = None
+    rating: int | None = None
+    error_code: str | None = None
+    compare_group_id: str | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
+class Tag(SQLModel, table=True):
+    __tablename__ = "tags"
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(unique=True)
+
+
+class ChatTag(SQLModel, table=True):
+    __tablename__ = "chat_tags"
+    chat_id: str = Field(foreign_key="chats.id", primary_key=True, ondelete="CASCADE")
+    tag_id: int = Field(foreign_key="tags.id", primary_key=True, ondelete="CASCADE")
+
+
+class SettingRow(SQLModel, table=True):
+    __tablename__ = "settings"
+    key: str = Field(primary_key=True)
+    value_json: str
+
+
+# Phase 5 (RAG). Vectors go in a separate store chosen in that phase.
+class Document(SQLModel, table=True):
+    __tablename__ = "documents"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    path: str
+    created_at: datetime = Field(default_factory=now)
+
+
+class Chunk(SQLModel, table=True):
+    __tablename__ = "chunks"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    document_id: str = Field(foreign_key="documents.id", ondelete="CASCADE", index=True)
+    ordinal: int
+    text: str
+
+
+# Phase 6 (agent). Audit log of every tool call.
+class ToolCall(SQLModel, table=True):
+    __tablename__ = "tool_calls"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    chat_id: str = Field(foreign_key="chats.id", ondelete="CASCADE", index=True)
+    message_id: str | None = Field(default=None, foreign_key="messages.id")
+    tool: str
+    args_json: str = "{}"
+    tier: str
+    status: str = "pending"
+    decision: str | None = None
+    decided_at: datetime | None = None
+    result_summary: str | None = None
+    duration_ms: int | None = None
+    created_at: datetime = Field(default_factory=now)

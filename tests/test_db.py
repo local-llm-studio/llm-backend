@@ -1,0 +1,101 @@
+from sqlalchemy import inspect, text
+
+from app.db import make_engine, migrate, recover_interrupted
+
+TABLES = {"chats", "messages", "tags", "chat_tags", "settings", "documents", "chunks", "tool_calls"}
+
+
+def _setup(tmp_path):
+    db = tmp_path / "app.db"
+    migrate(db, tmp_path / "backups")
+    return db, make_engine(db)
+
+
+def _chat(conn, cid="c1", title="Test chat"):
+    conn.execute(
+        text("INSERT INTO chats (id, title, created_at, updated_at) VALUES (:id, :t, '2026-01-01', '2026-01-01')"),
+        {"id": cid, "t": title},
+    )
+
+
+def _msg(conn, mid, content, status="complete", parent=None, chat="c1", role="user"):
+    conn.execute(
+        text(
+            "INSERT INTO messages (id, chat_id, parent_id, role, content, status, created_at) "
+            "VALUES (:id, :c, :p, :r, :t, :s, '2026-01-01')"
+        ),
+        {"id": mid, "c": chat, "p": parent, "r": role, "t": content, "s": status},
+    )
+
+
+def _search(conn, q):
+    rows = conn.execute(text("SELECT message_id FROM messages_fts WHERE messages_fts MATCH :q"), {"q": q})
+    return [r[0] for r in rows]
+
+
+def test_migration_creates_schema(tmp_path):
+    _, engine = _setup(tmp_path)
+    names = set(inspect(engine).get_table_names())
+    assert TABLES <= names
+    assert {"messages_fts", "chats_fts"} <= names
+
+
+def test_fresh_db_needs_no_backup_and_rerun_is_noop(tmp_path):
+    db = tmp_path / "app.db"
+    assert migrate(db, tmp_path / "backups") is None
+    assert migrate(db, tmp_path / "backups") is None
+
+
+def test_backup_before_migrating_existing_db(tmp_path):
+    db = tmp_path / "app.db"
+    db.write_bytes(b"")  # an existing (empty, unversioned) database is behind head
+    backup = migrate(db, tmp_path / "backups")
+    assert backup and (tmp_path / "backups").exists()
+
+
+def test_fts_thai_and_lao_substrings(tmp_path):
+    _, engine = _setup(tmp_path)
+    with engine.begin() as conn:
+        _chat(conn)
+        _msg(conn, "m1", "ทดสอบภาษาไทยในข้อความ")
+        _msg(conn, "m2", "ສະບາຍດີ ພາສາລາວ")
+        _msg(conn, "m3", "hello world")
+        assert _search(conn, '"ภาษาไทย"') == ["m1"]
+        assert _search(conn, '"ພາສາ"') == ["m2"]
+        assert _search(conn, '"llo wor"') == ["m3"]
+
+
+def test_fts_skips_streaming_until_complete(tmp_path):
+    _, engine = _setup(tmp_path)
+    with engine.begin() as conn:
+        _chat(conn)
+        _msg(conn, "a1", "partial answer", status="streaming", role="assistant")
+        assert _search(conn, '"partial"') == []
+        conn.execute(text("UPDATE messages SET content='partial answer done', status='complete' WHERE id='a1'"))
+        assert _search(conn, '"answer done"') == ["a1"]
+        conn.execute(text("DELETE FROM messages WHERE id='a1'"))
+        assert _search(conn, '"answer"') == []
+
+
+def test_chat_title_fts_and_cascade(tmp_path):
+    _, engine = _setup(tmp_path)
+    with engine.begin() as conn:
+        _chat(conn, title="แปลจดหมายเป็นภาษาลาว")
+        _msg(conn, "m1", "root message")
+        _msg(conn, "m2", "child message", parent="m1", role="assistant")
+        rows = conn.execute(text("SELECT chat_id FROM chats_fts WHERE chats_fts MATCH '\"จดหมาย\"'")).all()
+        assert [r[0] for r in rows] == ["c1"]
+        conn.execute(text("DELETE FROM chats WHERE id='c1'"))
+        assert conn.execute(text("SELECT count(*) FROM messages")).scalar() == 0
+        assert conn.execute(text("SELECT count(*) FROM messages_fts")).scalar() == 0
+        assert conn.execute(text("SELECT count(*) FROM chats_fts")).scalar() == 0
+
+
+def test_recover_interrupted(tmp_path):
+    _, engine = _setup(tmp_path)
+    with engine.begin() as conn:
+        _chat(conn)
+        _msg(conn, "a1", "cut off", status="streaming", role="assistant")
+    assert recover_interrupted(engine) == 1
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT status FROM messages WHERE id='a1'")).scalar() == "interrupted"

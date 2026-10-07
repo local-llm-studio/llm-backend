@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-llm-studio"
+version = "0.1.0"
+description = "Private local chat app for Ollama and LM Studio"
+requires-python = ">=3.11"
+# Versions checked on PyPI on 2026-10-07; lower bounds only.
+dependencies = [
+  "fastapi>=0.142",
+  "uvicorn>=0.54",
+  "sqlmodel>=0.0.48",
+  "sqlalchemy>=2.1",
+  "alembic>=1.20",
+  "httpx>=0.28",
+  "psutil>=7.2",
+  "nvidia-ml-py>=13.0",
+  "markdown-it-py>=4.0",
+  "python-dotenv>=1.2",
+  "python-multipart>=0.0.32",
+]
+
+[project.optional-dependencies]
+# Phase 2. Not installed by default; the UI shows the install command when missing.
+voice = ["faster-whisper", "transformers", "torch", "numpy"]
+# Phase 5. Vector store choice is decided in that phase.
+rag = []
+dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"

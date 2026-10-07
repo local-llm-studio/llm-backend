@@ -1,0 +1,96 @@
+"""FastAPI app factory and the `python -m app.main` entry point."""
+
+import logging
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import Settings, settings
+from .db import init_engine, migrate, recover_interrupted
+from .errors import AppError, app_error_handler
+from .routers import health
+from .routers import settings as settings_router
+from .security import OriginGuard
+
+log = logging.getLogger("llm_studio")
+
+
+def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        cfg.ensure_dirs()
+        migrate(cfg.db_path, cfg.backups_dir)
+        engine = init_engine(cfg.db_path)
+        recovered = recover_interrupted(engine)
+        if recovered:
+            log.info("Marked %d unfinished replies as interrupted", recovered)
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.port = port or cfg.port
+    app.state.cfg = cfg
+    app.add_exception_handler(AppError, app_error_handler)
+    app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
+    app.include_router(health.router)
+    app.include_router(settings_router.router)
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    def api_not_found(rest: str):
+        return JSONResponse(AppError("NOT_FOUND", 404).body(), status_code=404)
+
+    _mount_frontend(app, cfg.frontend_dist)
+    return app
+
+
+def _mount_frontend(app: FastAPI, dist: Path) -> None:
+    """In production FastAPI serves the built frontend; unknown paths fall back to index.html."""
+    index = dist / "index.html"
+    if not index.exists():
+        return
+    if (dist / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        file = (dist / path).resolve()
+        if path and file.is_file() and file.is_relative_to(dist.resolve()):
+            return FileResponse(file)
+        return FileResponse(index)
+
+
+def run() -> None:
+    import uvicorn
+
+    from .instance import AlreadyRunning, InstanceLock, choose_port, write_runtime_file
+
+    settings.ensure_dirs()
+    if sys.stdout is None or sys.stderr is None:
+        # pythonw (hidden window) has no console; write output to DATA_DIR/app.log instead.
+        log_file = open(settings.data_dir / "app.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stderr = log_file
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    lock = InstanceLock(settings.data_dir)
+    try:
+        lock.acquire()
+    except AlreadyRunning:
+        log.error("Local LLM Studio is already running (lock: %s)", lock.path)
+        raise SystemExit(1) from None
+    try:
+        port = choose_port(settings.port)
+        if port != settings.port:
+            log.warning("Port %d is busy, using %d instead", settings.port, port)
+        write_runtime_file(settings.data_dir, port)
+        log.info("Data folder: %s", settings.data_dir)
+        log.info("Open http://127.0.0.1:%d", port)
+        uvicorn.run(create_app(settings, port), host="127.0.0.1", port=port, log_level="warning")
+    finally:
+        lock.release()
+
+
+if __name__ == "__main__":
+    run()
