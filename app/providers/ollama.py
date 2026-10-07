@@ -9,7 +9,17 @@ from collections.abc import AsyncIterator
 import httpx
 
 from ..errors import AppError
-from .base import QUICK_TIMEOUT, STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
+from .base import (
+    EMBED_TIMEOUT,
+    QUICK_TIMEOUT,
+    STREAM_TIMEOUT,
+    Capabilities,
+    ChatEvent,
+    ChatParams,
+    ModelInfo,
+    Provider,
+    PullProgress,
+)
 
 
 class OllamaProvider(Provider):
@@ -130,6 +140,19 @@ class OllamaProvider(Provider):
             raise self.unreachable() from e
         if r.status_code != 200:
             raise self._error(r.status_code, r.text, model)
+
+    async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
+        try:
+            async with self.client(EMBED_TIMEOUT) as c:
+                r = await c.post("/api/embed", json={"model": model, "input": texts})
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code != 200:
+            err = self._error(r.status_code, r.text, model)
+            if err.code == "MODEL_NOT_FOUND":
+                raise err
+            raise AppError("EMBED_FAILED", 502, provider=self.name, model=model, detail=r.text[:300])
+        return self._embed_result(r.json().get("embeddings"), len(texts), model)
 
     async def delete_model(self, model: str) -> None:
         await self._send("DELETE", "/api/delete", {"model": model}, model)

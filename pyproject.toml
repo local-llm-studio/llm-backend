@@ -31,8 +31,13 @@ voice = [
   "numpy>=1.26",
   "huggingface-hub>=0.23",    # explicit model downloads into DATA_DIR/models
 ]
-# Phase 5. Vector store choice is decided in that phase.
-rag = []
+# Phase 5 (Knowledge page). sqlite-vec instead of ChromaDB: one small wheel, no server, no
+# telemetry; vectors live in DATA_DIR/knowledge/vectors.db.
+rag = [
+  "sqlite-vec>=0.1.6",        # 0.1.9 on PyPI 2026-10-08; vec0 with text primary keys and cosine distance
+  "pypdf>=5.0",               # PDF text
+  "defusedxml>=0.7",          # DOCX XML without entity-expansion attacks
+]
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]

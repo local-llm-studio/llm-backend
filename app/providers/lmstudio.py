@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from ..errors import AppError
-from .base import STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
+from .base import EMBED_TIMEOUT, STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
 
 POLL_SECONDS = 1.0
 
@@ -105,6 +105,27 @@ class LMStudioProvider(Provider):
             job = r.json()
             total = job.get("total_size_bytes") or total
             status = job.get("status")
+
+    async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
+        """OpenAI-compatible POST /v1/embeddings."""
+        try:
+            async with self.client(EMBED_TIMEOUT) as c:
+                r = await c.post("/v1/embeddings", json={"model": model, "input": texts})
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code != 200:
+            err = self._error(r.status_code, r.text, model)
+            if err.code == "MODEL_NOT_FOUND":
+                raise err
+            raise AppError("EMBED_FAILED", 502, provider=self.name, model=model, detail=r.text[:300])
+        data = sorted(r.json().get("data") or [], key=lambda d: d.get("index", 0))
+        return self._embed_result([d.get("embedding") for d in data], len(texts), model)
+
+    async def list_embedding_models(self) -> list[ModelInfo]:
+        native = await self._native_models()
+        if native is None:  # before 0.4.0 there is no type: offer everything
+            return await self.list_models()
+        return [ModelInfo(m["key"], m.get("size_bytes")) for m in native if m.get("type") == "embedding"]
 
     async def unload(self, model: str) -> None:
         native = await self._native_models()

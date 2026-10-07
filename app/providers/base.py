@@ -15,6 +15,8 @@ from ..errors import AppError
 
 # connect quickly, but allow a long wait for the first token while a model loads
 STREAM_TIMEOUT = httpx.Timeout(10.0, read=600.0)
+# Embedding a batch can wait for the model to load.
+EMBED_TIMEOUT = httpx.Timeout(10.0, read=300.0)
 QUICK_TIMEOUT = httpx.Timeout(3.0)
 THINK_BLOCK = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
 
@@ -107,6 +109,20 @@ class Provider:
         async for ev in self.stream_chat(model, messages, params):
             text += ev.text
         return THINK_BLOCK.sub("", text).strip()
+
+    async def embed(self, model: str, texts: list[str]) -> list[list[float]]:
+        """One vector per text (Knowledge page)."""
+        raise AppError("NOT_SUPPORTED", provider=self.name, action="embed")
+
+    async def list_embedding_models(self) -> list[ModelInfo]:
+        """Models that can make embeddings, as far as the provider tells."""
+        return await self.list_models()
+
+    def _embed_result(self, vectors: object, count: int, model: str) -> list[list[float]]:
+        ok = isinstance(vectors, list) and len(vectors) == count and all(isinstance(v, list) and v for v in vectors)
+        if not ok:
+            raise AppError("EMBED_FAILED", 502, provider=self.name, model=model)
+        return vectors  # type: ignore[return-value]
 
     def pull(self, model: str) -> AsyncIterator[PullProgress]:
         raise AppError("NOT_SUPPORTED", provider=self.name, action="pull")
