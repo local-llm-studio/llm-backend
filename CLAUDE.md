@@ -87,6 +87,25 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
 - Backend tests are required for providers (mocked HTTP), tree operations, streaming persistence,
   search (Thai/Lao), import/export without duplicates, share escaping and redaction, migrations.
 
+## Open issues (postponed by the user; do later)
+
+- **Lao speech recognition does not work yet** (PROMPT.md Phase 2 item 8). Tested 2026-10-08 with
+  a 5 s Lao clip made by our MMS-TTS (`/api/voice/tts`), sent to `/api/voice/transcribe?lang=lo`.
+  The test ran on the dev PC (GTX 1650 Ti 4 GB, so Whisper was on CPU because of `VRAM_LOW`).
+  - large-v3, `language="lo"`, no prompt: right words but in **Thai script**, e.g.
+    "สบายดี คอยสื่อ…" instead of "ສະບາຍດີ ຂ້ອຍຊື່…" (30 s for 5 s of audio).
+  - small, with the Lao-script `initial_prompt` (`stt.SCRIPT_PROMPTS["lo"]`): **garbage** Lao
+    letters mixed with words like "driver"/"orang"/"solamente", and 77–105 s. small cannot do Lao.
+  - Not tested yet: large-v3 *with* the Lao prompt; real (human) Lao speech.
+  - Options to evaluate:
+    1. large-v3 with the prompt.
+    2. Convert Thai script to Lao script after transcription (lossy).
+    3. A Whisper model fine-tuned for Lao. Find it and check the licence first; do not guess a
+       repo name.
+    4. If nothing works, warn in the UI that Lao recognition needs large-v3 and may come out in
+       Thai script.
+  - The synthetic TTS voice is a harder test than real speech; confirm with a real recording.
+
 ## Git and workflow
 
 - One git repo at `D:\local-llm-studio` (root holds only `PROMPT.md` and `ui-mockup.html`). Each
