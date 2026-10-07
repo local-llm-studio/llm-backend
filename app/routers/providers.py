@@ -65,3 +65,8 @@ async def unload(name: str, body: ModelBody, session: SessionDep) -> dict:
     model = check_model_name(body.model)
     await get_provider(name, session).unload(model)
     return {"unloaded": model}
+
+
+@router.get("/api/providers/{name}/embedding-models")
+async def list_embedding_models(name: str, session: SessionDep) -> list[dict]:
+    return [asdict(m) for m in await get_provider(name, session).list_embedding_models()]

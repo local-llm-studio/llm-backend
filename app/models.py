@@ -43,6 +43,7 @@ class Chat(SQLModel, table=True):
     branched_from_message_id: str | None = None
     pinned: bool = False
     use_corrections: bool = True
+    use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
@@ -65,6 +66,7 @@ class Message(SQLModel, table=True):
     error_code: str | None = None
     compare_group_id: str | None = None
     corrections_used: int | None = None
+    sources_json: str | None = None  # document excerpts given to the model for this reply
     created_at: datetime = Field(default_factory=now)
 
 
@@ -106,12 +108,20 @@ class SettingRow(SQLModel, table=True):
     value_json: str
 
 
-# Phase 5 (RAG). Vectors go in a separate store chosen in that phase.
+# Phase 5 (Knowledge page). Vectors live in DATA_DIR/knowledge/vectors.db (sqlite-vec).
 class Document(SQLModel, table=True):
     __tablename__ = "documents"
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
     path: str
+    status: str = "indexing"  # indexing | ready | error
+    error_json: str | None = None  # {"code", "params"} when status is error
+    size_bytes: int | None = None
+    mime: str | None = None
+    chunk_count: int = 0
+    embed_provider: str | None = None
+    embed_model: str | None = None
+    dims: int | None = None
     created_at: datetime = Field(default_factory=now)
 
 

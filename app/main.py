@@ -13,9 +13,11 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import Settings, settings
 from .data_location import apply_pending_move
-from .db import init_engine, migrate, recover_interrupted
+from .db import get_engine, init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
-from .routers import chats, compare, health, io, providers, review, voice
+from .rag.indexer import Indexer, mark_interrupted
+from .rag.store import VectorStore
+from .routers import chats, compare, health, io, knowledge, providers, review, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
@@ -78,12 +80,14 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         migrate(cfg.db_path, cfg.backups_dir)
         engine = init_engine(cfg.db_path)
         recovered = recover_interrupted(engine)
+        mark_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
         yield
         idle_task.cancel()
         app.state.pulls.shutdown()
+        app.state.indexer.shutdown()
         engine.dispose()
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -91,6 +95,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.cfg = cfg
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
+    app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)
     app.state.whisper = WhisperService(
@@ -107,6 +112,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(io.router)
     app.include_router(review.router)
     app.include_router(compare.router)
+    app.include_router(knowledge.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

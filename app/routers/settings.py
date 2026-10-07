@@ -30,6 +30,10 @@ DEFAULTS: dict[str, Any] = {
     "chat.auto_title": True,
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
+    # Knowledge page: one embedding model for all documents
+    "rag.embed_provider": "ollama",
+    "rag.embed_model": "",
+    "rag.top_k": 4,
     "voice.whisper_model": config.settings.whisper_model,
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",
@@ -49,6 +53,8 @@ CHOICES = {
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},
     "voice.mic_sensitivity": {"low", "medium", "high"},
+    "rag.embed_provider": {"ollama", "lmstudio"},
+    "rag.top_k": {2, 4, 6, 8},
 }
 
 
