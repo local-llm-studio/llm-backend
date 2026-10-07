@@ -12,7 +12,6 @@ chatting arrives in the next steps.
 |---|---|
 | `llm-backend/` | This folder. FastAPI + SQLite (SQLModel, Alembic). Serves the built frontend in production. Start scripts live here. |
 | `../llm-frontend/` | React + TypeScript + Vite, Tailwind CSS, shadcn/ui-style components, react-i18next. See its README. |
-| `../prototype/` | The original prototype (reference only). |
 | `../ui-mockup.html`, `../PROMPT.md` | Visual design reference and project specification. |
 
 ## Prerequisites
