@@ -29,7 +29,9 @@ DEFAULTS: dict[str, Any] = {
     "voice.whisper_model": config.settings.whisper_model,
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",
-    "voice.auto_send": False,
+    "voice.auto_send": True,
+    # "press": click Speak, recording stops after 3 s of silence; "always": hands-free listening
+    "voice.mic_mode": "press",
     "voice.read_aloud": False,
 }
 
@@ -39,6 +41,7 @@ CHOICES = {
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
+    "voice.mic_mode": {"press", "always"},
 }
 
 
