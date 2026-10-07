@@ -219,3 +219,32 @@ async def test_client_disconnect_keeps_partial_text(client):
         pass
     row = _row(engine, mid)
     assert (row.status, row.content) == ("stopped", "a")
+
+
+class ThinkingProvider(Provider):
+    """Thinks for a while (reasoning tokens), then answers quickly, like Gemma 4."""
+
+    name = "fake"
+
+    def __init__(self):
+        super().__init__("http://localhost:1")
+
+    async def stream_chat(self, model, messages, params):
+        for _ in range(5):
+            await asyncio.sleep(0.05)
+            yield ChatEvent(reasoning="...")
+        yield ChatEvent(text="Hi")
+        yield ChatEvent(done=True, completion_tokens=10)
+
+
+async def test_reasoning_counts_toward_tokens_per_sec_and_is_not_saved(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    out = [c async for c in streaming.stream_reply(engine, ThinkingProvider(), "m", [], ChatParams(), mid, {})]
+    assert sum(c.startswith("event: thinking") for c in out) == 1
+    row = _row(engine, mid)
+    assert row.content == "Hi"
+    # 10 tokens over ~0.25 s of generation, not over the instant the answer arrived
+    assert row.tokens_per_sec is not None and row.tokens_per_sec < 100

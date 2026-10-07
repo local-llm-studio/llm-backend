@@ -66,9 +66,11 @@ class OllamaProvider(Provider):
                     data = json.loads(line)
                     if "error" in data:
                         raise self._error(500, str(data["error"]), model)
-                    text = (data.get("message") or {}).get("content") or ""
-                    if text:
-                        yield ChatEvent(text=text)
+                    message = data.get("message") or {}
+                    if message.get("thinking"):
+                        yield ChatEvent(reasoning=message["thinking"])
+                    if message.get("content"):
+                        yield ChatEvent(text=message["content"])
                     if data.get("done"):
                         count, duration = data.get("eval_count"), data.get("eval_duration")
                         tps = count / (duration / 1e9) if count and duration else None

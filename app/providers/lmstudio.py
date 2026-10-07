@@ -92,9 +92,11 @@ class LMStudioProvider(Provider):
                         raise self._error(500, json.dumps(data["error"]), model)
                     usage = data.get("usage") or usage
                     for choice in data.get("choices") or []:
-                        text = (choice.get("delta") or {}).get("content") or ""
-                        if text:
-                            yield ChatEvent(text=text)
+                        delta = choice.get("delta") or {}
+                        if delta.get("reasoning_content"):
+                            yield ChatEvent(reasoning=delta["reasoning_content"])
+                        if delta.get("content"):
+                            yield ChatEvent(text=delta["content"])
         except httpx.HTTPError as e:
             raise self.unreachable() from e
         yield ChatEvent(

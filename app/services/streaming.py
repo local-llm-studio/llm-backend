@@ -90,6 +90,7 @@ async def stream_reply(
     _stops[assistant_id] = stop
     started = time.monotonic()
     first_token_at: float | None = None
+    thinking_sent = False
     content = ""
     unsaved = 0
     last_flush = started
@@ -108,6 +109,11 @@ async def stream_reply(
                 continue
             if first_token_at is None:
                 first_token_at = time.monotonic()
+            if ev.reasoning:
+                if not thinking_sent:
+                    thinking_sent = True
+                    yield sse("thinking", {})
+                continue
             content += ev.text
             unsaved += len(ev.text)
             if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:

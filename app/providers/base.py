@@ -47,9 +47,14 @@ class ChatParams:
 
 @dataclass
 class ChatEvent:
-    """Either a text delta, or (once, at the end) usage numbers from the provider."""
+    """A text delta, a reasoning ("thinking") delta, or (once, at the end) usage numbers.
+
+    Reasoning text is not shown or saved; it only marks that the model is working and
+    starts the tokens/sec clock, since providers count reasoning tokens as completion tokens.
+    """
 
     text: str = ""
+    reasoning: str = ""
     done: bool = False
     prompt_tokens: int | None = None
     completion_tokens: int | None = None

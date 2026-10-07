@@ -162,3 +162,28 @@ async def test_provider_http_error_keeps_status_and_detail():
     with pytest.raises(AppError) as e:
         await LMStudioProvider(LMS).list_models()
     assert e.value.params == {"provider": "lmstudio", "http_status": 503, "detail": "busy"}
+
+
+@respx.mock
+async def test_reasoning_deltas_are_separate_from_content():
+    sse = (
+        'data: {"choices":[{"delta":{"role":"assistant","reasoning_content":"Let me think"}}]}\n\n'
+        'data: {"choices":[{"delta":{"reasoning_content":"..."}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"Hi!"}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    respx.post(f"{LMS}/v1/chat/completions").respond(text=sse)
+    events = await collect(LMStudioProvider(LMS).stream_chat("m", [], ChatParams()))
+    assert [e.reasoning for e in events if e.reasoning] == ["Let me think", "..."]
+    assert "".join(e.text for e in events) == "Hi!"
+
+    respx.post(f"{OLLAMA}/api/chat").respond(
+        text=ndjson(
+            {"message": {"thinking": "hmm", "content": ""}, "done": False},
+            {"message": {"content": "Hello"}, "done": False},
+            {"done": True},
+        )
+    )
+    events = await collect(OllamaProvider(OLLAMA).stream_chat("m", [], ChatParams()))
+    assert [e.reasoning for e in events if e.reasoning] == ["hmm"]
+    assert "".join(e.text for e in events) == "Hello"
