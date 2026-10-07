@@ -3,7 +3,7 @@
 A private chat app for local LLMs (Ollama and LM Studio) that runs entirely on your Windows PC.
 Every chat is saved locally. No chat content or system information leaves the machine.
 
-Status: **Phase 1 (core) complete**, waiting for review. Voice and system info are Phase 2.
+Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (core) is done.
 
 ## What works (Phase 1)
 
@@ -52,12 +52,45 @@ pnpm install
 pnpm build
 ```
 
-Optional extras (later phases; the core app runs without them):
+Optional extras (the core app runs without them, and the UI shows the install command when needed):
 
 ```bat
 cd llm-backend
-.venv\Scripts\python -m pip install -e ".[voice]"   :: speech recognition and Lao read-aloud (Phase 2)
+.venv\Scripts\python -m pip install -e ".[voice]"   :: speech recognition and Lao read-aloud
 ```
+
+## Voice (the `voice` extra)
+
+- **Speech recognition** uses faster-whisper. Choose the size in Settings > Voice (tiny, base, small,
+  medium, large-v3; the default comes from `WHISPER_MODEL`). Bigger sizes are more accurate but
+  slower, and they need more memory.
+- **Models download only when you press Download** (Settings > Voice, or the banner shown when you
+  press Speak). They come from Hugging Face (`Systran/faster-whisper-<size>`,
+  `facebook/mms-tts-lao`) and go into `DATA_DIR\models`. Nothing else is sent, and Hugging Face
+  telemetry is switched off. The free disk space is checked first.
+- **Lao always gets an explicit language code** when you pick Lao, Thai or English. "Auto" lets
+  Whisper guess, and it often confuses Lao and Thai.
+- **Read aloud**: Lao uses Meta MMS-TTS on the CPU. Thai and English use the Windows voices
+  through the browser, preferring voices installed on the PC.
+- **Unload after idle** frees the Whisper and TTS memory (and VRAM) after 5, 15 or 60 minutes.
+- **GPU and CPU**: speech recognition tries the NVIDIA GPU first (CUDA, `int8_float16`). It uses
+  the CPU (`int8`) instead when there is no NVIDIA GPU, when too little VRAM is free next to the
+  chat model, or when CUDA fails, either at load time or while running. The VRAM needed is checked
+  against a rough estimate per size, then the real amount is measured after loading. Settings >
+  Voice and the status bar show which device is in use and why.
+
+### CUDA libraries for faster-whisper
+
+faster-whisper runs on CTranslate2. According to the faster-whisper documentation, GPU use needs
+**cuBLAS for CUDA 12** and **cuDNN 9 for CUDA 12** on the PATH. These are not part of the NVIDIA
+driver. One way to get them is to install them with pip into the venv:
+
+```bat
+.venv\Scripts\python -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+```
+
+Check the faster-whisper README for the current advice before installing. Without these
+libraries, speech recognition still works on the CPU, and the UI says "Voice: CPU".
 
 ## Run
 
@@ -139,4 +172,16 @@ The review workflow is built in Phase 3.
   2026-10-07.
 - **Reasoning models (e.g. Gemma 4) show "Thinking…" for a while** before the answer: the model
   reasons first. The reasoning text is not shown or saved; tokens/sec counts it.
+- **GPU fallback ("Voice: CPU")**: Settings > Voice shows the reason.
+  - "No NVIDIA GPU": the CPU is used; nothing to fix.
+  - "Not enough free VRAM": unload the chat model, or pick a smaller recognition size.
+  - "The GPU could not run speech recognition": usually missing cuBLAS/cuDNN (see above), or a GPU
+    that the installed CTranslate2 does not support yet. For a new GPU such as the RTX 50 series
+    (Blackwell), upgrade to a CTranslate2/faster-whisper release that lists support for it.
+    Until then, CPU mode works.
+  - `DATA_DIRpp.log` (hidden-window mode) or the console shows the exact error.
+- **No Thai voice installed**: reading Thai aloud uses Windows voices. Add one in Windows Settings >
+  Time & language > Speech (or Language & region > Thai > Speech), then restart the app window.
+- **"The Lao voice needs the uroman package"**: run `.venv\Scripts\python -m pip install uroman`,
+  then restart.
 - **Embedding models do not appear in the model list**: they cannot chat, so they are hidden.

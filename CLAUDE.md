@@ -55,6 +55,18 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   synced from routers), `exporting.py`/`importing.py` (full-tree JSON; prototype ids become
   `uuid5`, so re-imports skip), `share.py` (HTML via markdown-it with HTML off, http/https/mailto
   links only, images as links, CSP meta), `redact.py`.
+- `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
+  GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
+  reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
+- `app/voice/` - the optional `voice` extra; never import faster-whisper/transformers/torch at module
+  level (`deps.require` raises `VOICE_EXTRA_MISSING`).
+  - `models.py`: explicit downloads only, into `DATA_DIR/models`. A `.complete` marker means a model
+    is present, and loading never touches the network.
+  - `stt.WhisperService`: lazy, locked, GPU int8_float16 first, CPU int8 fallback at load and run
+    time, explicit lo/th/en.
+  - `tts.LaoTTS`: MMS-TTS on CPU, ~200-char chunks into one WAV.
+  - `main.unload_idle_voice` frees both after the idle time.
+  - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
   `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`.
