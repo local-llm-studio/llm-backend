@@ -4,6 +4,7 @@ import json
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..db import get_engine
 from ..errors import AppError
@@ -56,8 +57,9 @@ async def import_chats(request: Request, session: SessionDep) -> dict:
         data = json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
         raise AppError("IMPORT_INVALID") from e
-    result = importing.import_data(session, data)
-    chatlogs.sync_all(get_engine(), request.app.state.cfg.chat_logs_dir)
+    # Importing many chats is slow, synchronous database work: keep it off the event loop.
+    result = await run_in_threadpool(importing.import_data, session, data)
+    await run_in_threadpool(chatlogs.sync_all, get_engine(), request.app.state.cfg.chat_logs_dir)
     return result
 
 

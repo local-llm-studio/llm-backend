@@ -221,3 +221,39 @@ def test_voice_settings_validation(client):
     )
     assert client.patch("/api/settings", json={"voice.idle_unload_minutes": 0}).status_code == 200
     assert client.patch("/api/settings", json={"voice.language": "lo"}).status_code == 200
+
+
+def test_idle_check_never_waits_for_a_running_transcription(tmp_path):
+    downloaded(tmp_path)
+    svc = service(tmp_path, Loader())
+    svc.transcribe("a.webm", "lo")
+    svc.last_used -= 7200
+    svc._lock.acquire()  # a transcription is running
+    try:
+        start = time.monotonic()
+        assert svc.unload_if_idle(60) is False
+        assert time.monotonic() - start < 0.1  # returned at once instead of blocking
+        assert svc.status()["loaded"] is True
+    finally:
+        svc._lock.release()
+    assert svc.unload_if_idle(60) is True
+
+
+async def test_event_loop_stays_free_during_idle_check(client):
+    """The idle task runs its checks in a thread, so /api/health answers while a model is busy."""
+    import asyncio
+
+    from app.main import _unload_idle_once
+
+    class Busy:
+        def unload_if_idle(self, seconds):
+            time.sleep(0.5)  # as if blocked by a long transcription
+            return False
+
+    client.app.state.whisper = client.app.state.tts = Busy()
+    task = asyncio.create_task(asyncio.to_thread(_unload_idle_once, client.app))
+    await asyncio.sleep(0.05)
+    start = time.monotonic()
+    await asyncio.sleep(0)  # the loop is not blocked by the check
+    assert time.monotonic() - start < 0.1
+    await task

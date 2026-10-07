@@ -140,7 +140,10 @@ class LaoTTS:
             return to_wav(samples, self._rate)
 
     def unload_if_idle(self, idle_seconds: float) -> bool:
-        with self._lock:
+        # Never wait for the lock: if speech is being made, the model is not idle.
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
             if self._synth is None or self.last_used is None or idle_seconds <= 0:
                 return False
             if time.monotonic() - self.last_used < idle_seconds:
@@ -148,6 +151,8 @@ class LaoTTS:
             self._synth = None
             log.info("Lao TTS unloaded after idle time")
             return True
+        finally:
+            self._lock.release()
 
     def status(self) -> dict:
         return {

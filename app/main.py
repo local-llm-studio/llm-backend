@@ -35,13 +35,18 @@ async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
     while True:
         await asyncio.sleep(every)
         try:
-            minutes = _setting("voice.idle_unload_minutes")
-            if minutes:
-                for service in (app.state.whisper, app.state.tts):
-                    if service.unload_if_idle(minutes * 60):
-                        _free_cuda_memory()
+            # In a worker thread: nothing here may block the event loop (it serves every request).
+            await asyncio.to_thread(_unload_idle_once, app)
         except Exception:
             log.exception("Idle unload check failed")
+
+
+def _unload_idle_once(app: FastAPI) -> None:
+    minutes = _setting("voice.idle_unload_minutes")
+    if minutes:
+        for service in (app.state.whisper, app.state.tts):
+            if service.unload_if_idle(minutes * 60):
+                _free_cuda_memory()
 
 
 def _free_cuda_memory() -> None:

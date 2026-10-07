@@ -142,13 +142,18 @@ class WhisperService:
         raise AppError("TRANSCRIBE_FAILED", 500)
 
     def unload_if_idle(self, idle_seconds: float) -> bool:
-        with self._lock:
+        # Never wait for the lock: if a transcription is running, the model is not idle.
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
             if self.model is None or self.last_used is None or idle_seconds <= 0:
                 return False
             if time.monotonic() - self.last_used < idle_seconds:
                 return False
             self._unload_locked()
             return True
+        finally:
+            self._lock.release()
 
     def status(self) -> dict:
         size = self._size()
