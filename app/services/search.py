@@ -48,7 +48,7 @@ def search(session: Session, q: str, limit: int = LIMIT) -> list[dict]:
         titles = session.exec(
             text(
                 "SELECT c.id, c.title, c.updated_at FROM chats_fts f JOIN chats c ON c.id = f.chat_id "
-                "WHERE chats_fts MATCH :q ORDER BY rank LIMIT :limit"
+                "WHERE chats_fts MATCH :q AND c.kind = 'chat' ORDER BY rank LIMIT :limit"
             ).bindparams(q=_phrase(q), limit=limit)
         ).all()
         messages = session.exec(
@@ -56,14 +56,14 @@ def search(session: Session, q: str, limit: int = LIMIT) -> list[dict]:
                 "SELECT c.id, c.title, c.updated_at, m.id, m.role, "
                 "snippet(messages_fts, 0, :ms, :me, '…', 16) "
                 "FROM messages_fts f JOIN messages m ON m.id = f.message_id JOIN chats c ON c.id = m.chat_id "
-                "WHERE messages_fts MATCH :q ORDER BY rank LIMIT :limit"
+                "WHERE messages_fts MATCH :q AND c.kind = 'chat' ORDER BY rank LIMIT :limit"
             ).bindparams(q=_phrase(q), ms=MARK_START, me=MARK_END, limit=limit)
         ).all()
     else:
         like = _like(q)
         titles = session.exec(
             text(
-                "SELECT id, title, updated_at FROM chats WHERE title LIKE :like ESCAPE '\\' "
+                "SELECT id, title, updated_at FROM chats WHERE kind = 'chat' AND title LIKE :like ESCAPE '\\' "
                 "ORDER BY updated_at DESC LIMIT :limit"
             ).bindparams(like=like, limit=limit)
         ).all()
@@ -71,7 +71,7 @@ def search(session: Session, q: str, limit: int = LIMIT) -> list[dict]:
             text(
                 "SELECT c.id, c.title, c.updated_at, m.id, m.role, m.content FROM messages m "
                 "JOIN chats c ON c.id = m.chat_id WHERE m.content LIKE :like ESCAPE '\\' "
-                "AND m.role IN ('user','assistant') AND m.status != 'streaming' "
+                "AND m.role IN ('user','assistant') AND m.status != 'streaming' AND c.kind = 'chat' "
                 "ORDER BY m.created_at DESC LIMIT :limit"
             ).bindparams(like=like, limit=limit)
         ).all()

@@ -66,7 +66,7 @@ def sync(engine: Engine, logs_dir: Path, chat_id: str) -> None:
             if not enabled(s):
                 return
             chat = s.get(Chat, chat_id)
-            if chat is None:
+            if chat is None or chat.kind != "chat":  # Compare runs are not chats
                 remove(logs_dir, chat_id)
             else:
                 write(logs_dir, s, chat)

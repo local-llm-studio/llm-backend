@@ -76,7 +76,9 @@ def chat_detail(session: Session, chat: Chat) -> dict:
 
 @router.get("/api/chats")
 def list_chats(session: SessionDep) -> list[dict]:
-    chats = list(session.exec(select(Chat).order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc())))
+    # Compare runs have their own page.
+    query = select(Chat).where(Chat.kind == "chat")
+    chats = list(session.exec(query.order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc())))
     tags = chat_tree.tags_by_chat(session)
     return [chat_tree.chat_dict(c, tags.get(c.id)) for c in chats]
 
@@ -172,11 +174,21 @@ def _sync_files(request: Request, chat_id: str) -> None:
     chatlogs.sync(get_engine(), _logs(request), chat_id)
 
 
-def _start_reply(request: Request, session: Session, chat: Chat, parent: Message) -> StreamingResponse:
-    """Create the assistant message under `parent` and stream the provider's reply into it."""
-    if not chat.provider or not chat.model:
+def _start_reply(
+    request: Request,
+    session: Session,
+    chat: Chat,
+    parent: Message,
+    target: tuple[str, str] | None = None,
+) -> StreamingResponse:
+    """Create the assistant message under `parent` and stream the provider's reply into it.
+
+    `target` (provider, model) overrides the chat's own choice; Compare uses it.
+    """
+    provider_name, model = target or (chat.provider, chat.model)
+    if not provider_name or not model:
         raise AppError("NO_MODEL_SELECTED")
-    provider = get_provider(chat.provider, session)
+    provider = get_provider(provider_name, session)
     history = chat_tree.history_for_model(chat, chat_tree.path_to(session, parent.id))
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
@@ -186,9 +198,10 @@ def _start_reply(request: Request, session: Session, chat: Chat, parent: Message
         parent_id=parent.id,
         role="assistant",
         status="streaming",
-        provider=chat.provider,
-        model=chat.model,
+        provider=provider_name,
+        model=model,
         corrections_used=len(matches) or None,
+        compare_group_id=chat.id if chat.kind == "compare" else None,
     )
     session.add(reply)
     session.flush()
@@ -209,7 +222,7 @@ def _start_reply(request: Request, session: Session, chat: Chat, parent: Message
     gen = stream_reply(
         get_engine(),
         provider,
-        chat.model,
+        model,
         history,
         params,
         reply.id,
@@ -296,8 +309,9 @@ def branch(message_id: str, request: Request, session: SessionDep) -> dict:
         # A Compare answer continues with the model that wrote it.
         provider=msg.provider if compare and msg.provider else source.provider,
         model=msg.model if compare and msg.model else source.model,
-        params_json=source.params_json,
-        use_corrections=source.use_corrections,
+        # Compare keeps its model list in params; a normal chat only has model settings.
+        params_json=json.dumps({k: v for k, v in json.loads(source.params_json or "{}").items() if k != "targets"}),
+        use_corrections=True if compare else source.use_corrections,
         parent_chat_id=source.id,
         branched_from_message_id=msg.id,
     )
