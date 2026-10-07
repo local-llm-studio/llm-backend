@@ -180,3 +180,24 @@ def test_chat_uses_documents_only_when_switched_on(client):
     events = sse_events(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "again?"}).text)
     assert events[-1][0] == "done"
     assert events[0][1]["assistant_message"]["sources"] == {"items": [], "error": "PROVIDER_UNREACHABLE"}
+
+
+@respx.mock
+def test_embedding_failures_are_retried_one_request_at_a_time(client, monkeypatch):
+    from app.rag import indexer
+
+    monkeypatch.setattr(indexer, "EMBED_RETRY_SECONDS", 0)
+    setup_model(client)
+    calls = {"n": 0}
+
+    def respond(request):
+        calls["n"] += 1
+        if calls["n"] <= 2:  # the model is still loading
+            return httpx.Response(500, text="Internal Server Error")
+        texts = json.loads(request.content)["input"]
+        return httpx.Response(200, json={"embeddings": [fake_vector(t) for t in texts]})
+
+    respx.post(f"{OLLAMA}/api/embed").mock(side_effect=respond)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        upload(client, name, b"rice")
+    assert {d["status"] for d in wait_ready(client)} == {"ready"}

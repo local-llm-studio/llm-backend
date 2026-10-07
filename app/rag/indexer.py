@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 
 BATCH = 16
 MAX_CHUNKS = 20_000  # about 20 MB of text per document
+# LM Studio answers 500 to embedding requests that arrive together while it loads the model, so
+# requests go one at a time, and a failed one is tried again after a pause.
+EMBED_RETRIES = 2
+EMBED_RETRY_SECONDS = 2.0
 
 
 def embed_settings(session: Session) -> tuple[str, str]:
@@ -49,6 +53,18 @@ class Indexer:
         self.store = store
         self.progress: dict[str, tuple[int, int]] = {}  # document id -> (chunks done, chunks total)
         self._tasks: dict[str, asyncio.Task] = {}
+        self._embed_lock = asyncio.Lock()
+
+    async def _embed(self, provider, model: str, texts: list[str]) -> list[list[float]]:
+        for attempt in range(EMBED_RETRIES + 1):
+            try:
+                async with self._embed_lock:
+                    return await provider.embed(model, texts)
+            except AppError as e:
+                if e.code != "EMBED_FAILED" or attempt == EMBED_RETRIES:
+                    raise
+                await asyncio.sleep(EMBED_RETRY_SECONDS)
+        raise AssertionError("unreachable")
 
     def start(self, document_id: str) -> None:
         self.cancel(document_id)
@@ -112,7 +128,7 @@ class Indexer:
             self.progress[document_id] = (0, len(ids))
             dims = None
             for i in range(0, len(ids), BATCH):
-                vectors = await provider.embed(model, pieces[i : i + BATCH])
+                vectors = await self._embed(provider, model, pieces[i : i + BATCH])
                 dims = len(vectors[0])
                 await asyncio.to_thread(self.store.add, ids[i : i + BATCH], vectors)
                 self.progress[document_id] = (min(i + BATCH, len(ids)), len(ids))
@@ -143,7 +159,7 @@ class Indexer:
         if not model:
             raise AppError("EMBED_MODEL_NOT_SET")
         provider = get_provider(provider_name, session)
-        vector = (await provider.embed(model, [question]))[0]
+        vector = (await self._embed(provider, model, [question]))[0]
         hits = await asyncio.to_thread(self.store.search, vector, k * 3)  # extra, for filtered-out ones
         if not hits:
             return []
