@@ -3,8 +3,25 @@
 A private chat app for local LLMs (Ollama and LM Studio) that runs entirely on your Windows PC.
 Every chat is saved locally. No chat content or system information leaves the machine.
 
-Status: **Phase 1, step 1 (scaffold)**. The app shell, settings, database and health endpoint work;
-chatting arrives in the next steps.
+Status: **Phase 1 (core) complete**, waiting for review. Voice and system info are Phase 2.
+
+## What works (Phase 1)
+
+- Chat with Ollama or LM Studio, chosen per chat, with streaming replies, Stop, tokens/sec,
+  and clear errors (provider not reachable, model not installed, reply interrupted).
+- Per chat: system prompt (new chats inherit the last one), temperature, max tokens, context length
+  (Ollama only; LM Studio sets it when the model is loaded) and a context meter that warns at 80%.
+- Markdown and code blocks with Copy; Regenerate; Edit and resend; a version switcher (2/3).
+- Chat list: pin, rename, tags, delete; full-text search, including Thai and Lao substrings.
+- Every chat is saved to SQLite and, unless switched off in Settings, to `DATA_DIR\chat_logs\`
+  as `.json` + `.md` (same format as the old logger).
+- Export one chat (JSON/Markdown) or all chats (JSON); import this app's JSON or the old logger's
+  JSON without duplicates.
+- Share a chat as a self-contained HTML page or Markdown file, with optional best-effort hiding of
+  emails, phone numbers and Thai ID numbers. **The hiding is not guaranteed: check the file before
+  you send it.** PDF is not offered: it would need heavy extra software; print the HTML page to PDF
+  from a browser instead.
+- UI in English, Lao and Thai (Lao and Thai are AI-drafted), theme follows system or light/dark.
 
 ## Layout
 
@@ -115,3 +132,11 @@ The review workflow is built in Phase 3.
 - **"Already running"**: another instance holds `DATA_DIR\app.lock`. Close it first.
 - **Hidden-window mode shows nothing**: check `DATA_DIR\app.log`.
 - **SQLite trigram unavailable** (SQLite older than 3.34): install a newer Python from python.org.
+- **Ollama 0.40.0 on Windows: "untrusted mount point"** when running a model. Ollama 0.40 stores
+  manifests as symbolic links (`manifests-v2`), and Windows refused to follow them on the
+  development PC, both on C: and E:. `ollama list` stays empty. Not caused by this app. Options:
+  use LM Studio, or install Ollama 0.35.1 from GitHub Releases. Not reported upstream as of
+  2026-10-07.
+- **Reasoning models (e.g. Gemma 4) show "Thinking…" for a while** before the answer: the model
+  reasons first. The reasoning text is not shown or saved; tokens/sec counts it.
+- **Embedding models do not appear in the model list**: they cannot chat, so they are hidden.
