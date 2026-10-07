@@ -46,7 +46,11 @@ class LMStudioProvider(Provider):
         self.native_api = native is not None
         if native is not None:
             # Embedding models cannot chat, so they are not offered here.
-            return [ModelInfo(m["key"], m.get("size_bytes")) for m in native if m.get("type", "llm") == "llm"]
+            return [
+                ModelInfo(m["key"], m.get("size_bytes"), _context_length(m))
+                for m in native
+                if m.get("type", "llm") == "llm"
+            ]
         try:
             async with self.client() as c:
                 r = await c.get("/v1/models")
@@ -110,3 +114,11 @@ class LMStudioProvider(Provider):
         if status == 404 or ("model" in low and ("not found" in low or "no models loaded" in low)):
             return AppError("MODEL_NOT_FOUND", 404, provider=self.name, model=model)
         return self.http_error(status, text)
+
+
+def _context_length(model: dict) -> int | None:
+    for inst in model.get("loaded_instances") or []:
+        length = (inst.get("config") or {}).get("context_length")
+        if length:
+            return length
+    return model.get("max_context_length")

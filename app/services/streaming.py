@@ -155,13 +155,10 @@ def _finish(engine, assistant_id, content, status, error, usage, started, first_
         "duration_ms": duration_ms,
         "tokens_per_sec": round(tps, 1) if tps else None,
         "error_code": error.code if error else None,
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
     }
     _save(engine, assistant_id, **fields)
     if on_finish:
         on_finish()
-    return {
-        "id": assistant_id,
-        **fields,
-        "prompt_tokens": usage.prompt_tokens,
-        "completion_tokens": usage.completion_tokens,
-    }
+    return {"id": assistant_id, **fields}

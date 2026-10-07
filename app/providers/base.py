@@ -21,6 +21,8 @@ QUICK_TIMEOUT = httpx.Timeout(3.0)
 class ModelInfo:
     name: str
     size_bytes: int | None = None
+    # Context window in tokens: the loaded instance's setting if loaded, else the model maximum.
+    context_length: int | None = None
 
 
 @dataclass

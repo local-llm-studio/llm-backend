@@ -57,15 +57,49 @@ def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+class TagsBody(BaseModel):
+    names: list[str] = Field(max_length=50)
+
+
 def chat_detail(session: Session, chat: Chat) -> dict:
     path = chat_tree.path_to(session, chat.active_leaf_id)
-    return {**chat_tree.chat_dict(chat), "messages": [chat_tree.message_dict(m, session) for m in path]}
+    tags = chat_tree.tags_by_chat(session, [chat.id]).get(chat.id, [])
+    return {**chat_tree.chat_dict(chat, tags), "messages": [chat_tree.message_dict(m, session) for m in path]}
 
 
 @router.get("/api/chats")
 def list_chats(session: SessionDep) -> list[dict]:
-    chats = session.exec(select(Chat).order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc()))
-    return [chat_tree.chat_dict(c) for c in chats]
+    chats = list(session.exec(select(Chat).order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc())))
+    tags = chat_tree.tags_by_chat(session)
+    return [chat_tree.chat_dict(c, tags.get(c.id)) for c in chats]
+
+
+@router.delete("/api/chats/{chat_id}")
+def delete_chat(chat_id: str, session: SessionDep) -> dict:
+    chat = chat_tree.get_chat(session, chat_id)
+    # Messages, tags links and tool calls go with it (ON DELETE CASCADE).
+    chat.active_leaf_id = None
+    session.add(chat)
+    session.flush()
+    session.delete(chat)
+    chat_tree.prune_unused_tags(session)
+    session.commit()
+    return {"deleted": chat_id}
+
+
+@router.get("/api/tags")
+def list_tags(session: SessionDep) -> list[str]:
+    return sorted({n for names in chat_tree.tags_by_chat(session).values() for n in names})
+
+
+@router.put("/api/chats/{chat_id}/tags")
+def put_tags(chat_id: str, body: TagsBody, session: SessionDep) -> dict:
+    chat = chat_tree.get_chat(session, chat_id)
+    if any(len(n) > 40 for n in body.names):
+        raise AppError("INVALID_TAG")
+    chat_tree.set_tags(session, chat, body.names)
+    session.commit()
+    return chat_detail(session, chat)
 
 
 @router.post("/api/chats")

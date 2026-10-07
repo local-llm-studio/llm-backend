@@ -5,7 +5,7 @@ import json
 from sqlmodel import Session, select
 
 from ..errors import AppError
-from ..models import Chat, Message
+from ..models import Chat, ChatTag, Message, Tag
 
 
 def get_chat(session: Session, chat_id: str) -> Chat:
@@ -63,6 +63,8 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "provider": m.provider,
         "duration_ms": m.duration_ms,
         "tokens_per_sec": m.tokens_per_sec,
+        "prompt_tokens": m.prompt_tokens,
+        "completion_tokens": m.completion_tokens,
         "rating": m.rating,
         "error_code": m.error_code,
         "created_at": m.created_at.isoformat(),
@@ -73,7 +75,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
     return d
 
 
-def chat_dict(c: Chat) -> dict:
+def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
     return {
         "id": c.id,
         "kind": c.kind,
@@ -84,6 +86,40 @@ def chat_dict(c: Chat) -> dict:
         "params": json.loads(c.params_json or "{}"),
         "active_leaf_id": c.active_leaf_id,
         "pinned": c.pinned,
+        "tags": tags or [],
         "created_at": c.created_at.isoformat(),
         "updated_at": c.updated_at.isoformat(),
     }
+
+
+def tags_by_chat(session: Session, chat_ids: list[str] | None = None) -> dict[str, list[str]]:
+    query = select(ChatTag.chat_id, Tag.name).join(Tag, Tag.id == ChatTag.tag_id)  # type: ignore[arg-type]
+    if chat_ids is not None:
+        query = query.where(ChatTag.chat_id.in_(chat_ids))  # type: ignore[attr-defined]
+    out: dict[str, list[str]] = {}
+    for chat_id, name in session.exec(query.order_by(Tag.name)):
+        out.setdefault(chat_id, []).append(name)
+    return out
+
+
+def set_tags(session: Session, chat: Chat, names: list[str]) -> None:
+    """Replace the chat's tags. Names are trimmed, lower-cased and de-duplicated."""
+    clean = sorted({" ".join(n.split()).lower() for n in names if n.strip()})
+    for link in session.exec(select(ChatTag).where(ChatTag.chat_id == chat.id)):
+        session.delete(link)
+    for name in clean:
+        tag = session.exec(select(Tag).where(Tag.name == name)).first()
+        if tag is None:
+            tag = Tag(name=name)
+            session.add(tag)
+            session.flush()
+        session.add(ChatTag(chat_id=chat.id, tag_id=tag.id))
+    prune_unused_tags(session)
+
+
+def prune_unused_tags(session: Session) -> None:
+    """Tags no longer used by any chat are removed."""
+    session.flush()
+    for tag in session.exec(select(Tag)):
+        if not session.exec(select(ChatTag).where(ChatTag.tag_id == tag.id)).first():
+            session.delete(tag)
