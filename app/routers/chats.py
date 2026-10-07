@@ -14,6 +14,7 @@ from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..services import chat_tree
+from ..services import search as search_service
 from ..services.streaming import request_stop, stream_reply
 from . import settings as settings_router
 from .deps import SessionDep
@@ -85,6 +86,11 @@ def delete_chat(chat_id: str, session: SessionDep) -> dict:
     chat_tree.prune_unused_tags(session)
     session.commit()
     return {"deleted": chat_id}
+
+
+@router.get("/api/search")
+def search(q: str, session: SessionDep) -> list[dict]:
+    return search_service.search(session, q[:200])
 
 
 @router.get("/api/tags")
