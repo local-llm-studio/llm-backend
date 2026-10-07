@@ -44,6 +44,8 @@ class Chat(SQLModel, table=True):
     pinned: bool = False
     use_corrections: bool = True
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
+    agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
+    agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
@@ -67,6 +69,7 @@ class Message(SQLModel, table=True):
     compare_group_id: str | None = None
     corrections_used: int | None = None
     sources_json: str | None = None  # document excerpts given to the model for this reply
+    input_source: str = "text"  # 'voice' when the user message came from speech
     created_at: datetime = Field(default_factory=now)
 
 
@@ -147,4 +150,10 @@ class ToolCall(SQLModel, table=True):
     decided_at: datetime | None = None
     result_summary: str | None = None
     duration_ms: int | None = None
+    args_hash: str | None = None  # SHA-256 of the canonical arguments; an approval must name it
+    preview_json: str | None = None  # what the confirmation dialog showed (resolved paths, URL, command)
+    error_json: str | None = None
+    expires_at: datetime | None = None
+    tainted: bool = False  # untrusted content was already in the turn when this call was proposed
+    source: str = "text"  # 'voice' when the turn started from speech
     created_at: datetime = Field(default_factory=now)

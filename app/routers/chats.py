@@ -3,13 +3,18 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
+from ..agent import admin as agent_admin
+from ..agent import config as agent_config
+from ..agent import loop as agent_loop
+from ..agent import policy as agent_policy
+from ..agent import tools as agent_tools
 from ..db import get_engine
 from ..errors import AppError
 from ..models import Chat, Message, now
@@ -36,12 +41,14 @@ class ChatPatch(BaseModel):
     pinned: bool | None = None
     use_corrections: bool | None = None
     use_knowledge: bool | None = None
+    agent_mode: bool | None = None
     active_leaf_id: str | None = None
 
 
 class NewMessage(BaseModel):
     content: str = Field(min_length=1)
     parent_id: str | None = None  # default: the chat's active leaf
+    source: Literal["text", "voice"] = "text"  # voice turns are treated more strictly in Agent mode
 
 
 def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -156,6 +163,14 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
             raise AppError("MESSAGE_NOT_FOUND", 404, message_id=leaf.id)
     if "title" in changes:
         chat.title_auto = False  # a name the user gave is never replaced
+    if changes.get("agent_mode"):
+        blocked = agent_policy.gate(agent_config.read(session), True, agent_admin.is_elevated())
+        if blocked:
+            raise AppError(blocked, 403)
+    elif changes.get("agent_mode") is False:
+        # Turning it off also cancels waiting approvals and stops a running turn.
+        agent_loop.stop_all(request.app.state.approvals, chat.id)
+        chat.agent_grants_json = None
     for key, value in changes.items():
         setattr(chat, key, value)
     chat.updated_at = now()
@@ -231,6 +246,30 @@ async def _auto_title(engine, provider, model, chat_id, reply_id, question) -> s
     return title
 
 
+async def _agent_state(session: Session, chat: Chat, provider, model: str) -> dict:
+    """Whether this chat's next reply can use tools, and if not, why (for the toggle and the reply)."""
+    cfg = agent_config.read(session)
+    reason = agent_policy.gate(cfg, True, agent_admin.is_elevated())
+    if reason is None and chat.kind != "chat":
+        reason = "AGENT_DISABLED"
+    if reason is None:
+        try:
+            if not await provider.supports_tools(model):
+                reason = "TOOL_CALLING_UNSUPPORTED"
+        except AppError as e:
+            reason = e.code
+    return {"available": reason is None, "reason": reason, "enabled": cfg.enabled}
+
+
+@router.get("/api/chats/{chat_id}/agent")
+async def agent_state(chat_id: str, session: SessionDep) -> dict:
+    chat = chat_tree.get_chat(session, chat_id)
+    if not chat.provider or not chat.model:
+        cfg = agent_config.read(session)
+        return {"available": False, "reason": "NO_MODEL_SELECTED", "enabled": cfg.enabled}
+    return await _agent_state(session, chat, get_provider(chat.provider, session), chat.model)
+
+
 def _start_reply(
     request: Request,
     session: Session,
@@ -268,6 +307,9 @@ def _start_reply(
     want_knowledge = is_chat and chat.use_knowledge
     top_k = settings["rag.top_k"]
     sources: dict = {"items": [], "error": None}
+    want_agent = is_chat and chat.agent_mode
+    agent: dict = {"available": False, "reason": None}
+    voice = parent.input_source == "voice"
     reply = Message(
         chat_id=chat.id,
         parent_id=parent.id,
@@ -316,6 +358,12 @@ def _start_reply(
                     s.add(msg)
                     s.commit()
             start["assistant_message"]["sources"] = sources
+        if want_agent:
+            with Session(engine) as s:
+                c = s.get(Chat, chat_id)
+                if c is not None:
+                    agent.update(await _agent_state(s, c, provider, model))
+            start["agent"] = agent
 
     async def gen():
         try:
@@ -330,16 +378,36 @@ def _start_reply(
                     s.add(msg)
                     s.commit()
             raise
-        async for chunk in stream_reply(
-            engine,
-            provider,
-            model,
-            build_history(),
-            params,
-            reply_id,
-            start,
-            on_finish=lambda: _sync_files(request, chat_id),
-        ):
+        if agent["available"]:
+            with Session(engine) as s:
+                cfg = agent_config.read(s)
+            run = agent_loop.AgentRun(
+                engine=engine,
+                provider=provider,
+                model=model,
+                params=params,
+                chat_id=chat_id,
+                reply_id=reply_id,
+                tools=agent_tools.available(cfg),
+                approvals=request.app.state.approvals,
+                protected=request.app.state.agent_protected,
+                voice=voice,
+                tainted=bool(sources["items"]),  # document excerpts are untrusted content too
+            )
+            history = agent_loop.with_instruction(build_history(), cfg)
+            replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))
+        else:
+            replies = stream_reply(
+                engine,
+                provider,
+                model,
+                build_history(),
+                params,
+                reply_id,
+                start,
+                on_finish=lambda: _sync_files(request, chat_id),
+            )
+        async for chunk in replies:
             yield chunk
         if want_title:
             title = await _auto_title(engine, provider, model, chat_id, reply_id, question)
@@ -358,7 +426,7 @@ def send_message(chat_id: str, body: NewMessage, request: Request, session: Sess
     parent_id = body.parent_id if body.parent_id is not None else chat.active_leaf_id
     if parent_id and chat_tree.get_message(session, parent_id).chat_id != chat.id:
         raise AppError("MESSAGE_NOT_FOUND", 404, message_id=parent_id)
-    user = Message(chat_id=chat.id, parent_id=parent_id, role="user", content=body.content)
+    user = Message(chat_id=chat.id, parent_id=parent_id, role="user", content=body.content, input_source=body.source)
     session.add(user)
     if not chat.title:
         chat.title = " ".join(body.content.split())[:TITLE_LENGTH]
@@ -468,6 +536,7 @@ BRANCH_COPY_FIELDS = (
     "error_code",
     "corrections_used",
     "sources_json",
+    "input_source",
     "created_at",
 )
 

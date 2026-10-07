@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from ..errors import AppError
+from ..models import new_id
 from .base import (
     EMBED_TIMEOUT,
     QUICK_TIMEOUT,
@@ -19,6 +20,8 @@ from .base import (
     ModelInfo,
     Provider,
     PullProgress,
+    ToolCallRequest,
+    parse_arguments,
 )
 
 
@@ -27,7 +30,8 @@ class OllamaProvider(Provider):
 
     def capabilities(self) -> Capabilities:
         # pull: POST /api/pull, delete: DELETE /api/delete, loaded: GET /api/ps,
-        # unload: request with keep_alive=0, context: options.num_ctx, embeddings: /api/embed
+        # unload: request with keep_alive=0, context: options.num_ctx, embeddings: /api/embed,
+        # tools: /api/chat "tools" (per model: /api/show capabilities)
         return Capabilities(
             can_pull=True,
             can_delete=True,
@@ -36,6 +40,7 @@ class OllamaProvider(Provider):
             can_cancel_pull=True,  # Ollama stops when the request closes; the next pull resumes
             context_per_request=True,
             embeddings=True,
+            tool_calling=True,
         )
 
     async def _get(self, path: str) -> dict:
@@ -56,7 +61,9 @@ class OllamaProvider(Provider):
         data = await self._get("/api/ps")
         return [m["name"] for m in data.get("models", [])]
 
-    async def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
+    async def stream_chat(
+        self, model: str, messages: list[dict], params: ChatParams, tools: list[dict] | None = None
+    ) -> AsyncIterator[ChatEvent]:
         options = {
             k: v
             for k, v in {
@@ -66,9 +73,11 @@ class OllamaProvider(Provider):
             }.items()
             if v is not None
         }
-        body = {"model": model, "messages": messages, "stream": True}
+        body: dict = {"model": model, "messages": messages, "stream": True}
         if options:
             body["options"] = options
+        if tools:
+            body["tools"] = tools
         try:
             async with self.client(STREAM_TIMEOUT) as c, c.stream("POST", "/api/chat", json=body) as r:
                 if r.status_code != 200:
@@ -85,6 +94,9 @@ class OllamaProvider(Provider):
                         yield ChatEvent(reasoning=message["thinking"])
                     if message.get("content"):
                         yield ChatEvent(text=message["content"])
+                    if message.get("tool_calls"):
+                        # Ollama sends each call whole, with arguments as an object.
+                        yield ChatEvent(tool_calls=[_tool_call(tc) for tc in message["tool_calls"]])
                     if data.get("done"):
                         count, duration = data.get("eval_count"), data.get("eval_duration")
                         tps = count / (duration / 1e9) if count and duration else None
@@ -96,6 +108,27 @@ class OllamaProvider(Provider):
                         )
         except httpx.HTTPError as e:
             raise self.unreachable() from e
+
+    async def supports_tools(self, model: str) -> bool:
+        """POST /api/show lists the model's capabilities; "tools" means it was made for tool calls."""
+        try:
+            async with self.client() as c:
+                r = await c.post("/api/show", json={"model": model})
+        except httpx.HTTPError as e:
+            raise self.unreachable() from e
+        if r.status_code != 200:
+            raise self._error(r.status_code, r.text, model)
+        return "tools" in (r.json().get("capabilities") or [])
+
+    def assistant_tool_message(self, text: str, calls: list[ToolCallRequest]) -> dict:
+        return {
+            "role": "assistant",
+            "content": text,
+            "tool_calls": [{"function": {"name": c.name, "arguments": c.arguments or {}}} for c in calls],
+        }
+
+    def tool_result_message(self, call: ToolCallRequest, content: str) -> dict:
+        return {"role": "tool", "content": content, "tool_name": call.name}
 
     async def pull(self, model: str) -> AsyncIterator[PullProgress]:
         """Progress comes per layer (digest); the totals are summed over the layers seen so far."""
@@ -165,3 +198,14 @@ class OllamaProvider(Provider):
         if status == 404 or "not found" in text.lower():
             return AppError("MODEL_NOT_FOUND", 404, provider=self.name, model=model)
         return self.http_error(status, text)
+
+
+def _tool_call(tc: dict) -> ToolCallRequest:
+    fn = tc.get("function") or {}
+    raw = fn.get("arguments")
+    return ToolCallRequest(
+        id=tc.get("id") or f"call_{new_id()}",
+        name=str(fn.get("name") or ""),
+        arguments=parse_arguments(raw),
+        raw=raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False),
+    )

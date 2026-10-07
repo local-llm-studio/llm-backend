@@ -4,6 +4,7 @@ Each provider takes a base URL (validated and saved in Settings) and talks only 
 Errors are raised as AppError codes; the frontend translates them.
 """
 
+import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -38,7 +39,7 @@ class Capabilities:
     can_cancel_pull: bool = False  # stopping our request also stops the provider's download
     context_per_request: bool = False
     embeddings: bool = False
-    tool_calling: bool = False  # verified per model in Phase 6; false until then
+    tool_calling: bool = False  # the chat API accepts tools; each model is checked by supports_tools()
 
 
 @dataclass
@@ -76,7 +77,31 @@ class ChatEvent:
     completion_tokens: int | None = None
     # tokens/sec measured by the provider itself, when it reports generation time
     tokens_per_sec: float | None = None
+    # Tool calls the model asks for (Agent mode). Sent once each, after their arguments are complete.
+    tool_calls: list["ToolCallRequest"] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ToolCallRequest:
+    """A tool call proposed by the model. `arguments` is None when they were not valid JSON."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] | None
+    raw: str = ""
+
+
+def parse_arguments(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    try:
+        value = json.loads(raw or "{}")
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 class Provider:
@@ -98,8 +123,33 @@ class Provider:
     async def list_loaded(self) -> list[str]:
         raise AppError("NOT_SUPPORTED", provider=self.name, action="list_loaded")
 
-    def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
+    def stream_chat(
+        self, model: str, messages: list[dict], params: ChatParams, tools: list[dict] | None = None
+    ) -> AsyncIterator[ChatEvent]:
+        """`tools` are OpenAI-style function definitions (Agent mode); both providers accept them."""
         raise NotImplementedError
+
+    async def supports_tools(self, model: str) -> bool:
+        """Whether this model is known to handle tool calls. False when unsure."""
+        return False
+
+    def assistant_tool_message(self, text: str, calls: list[ToolCallRequest]) -> dict:
+        """The model's turn that asked for tools, as sent back in the next request (OpenAI format)."""
+        return {
+            "role": "assistant",
+            "content": text,
+            "tool_calls": [
+                {
+                    "id": c.id,
+                    "type": "function",
+                    "function": {"name": c.name, "arguments": json.dumps(c.arguments or {}, ensure_ascii=False)},
+                }
+                for c in calls
+            ],
+        }
+
+    def tool_result_message(self, call: ToolCallRequest, content: str) -> dict:
+        return {"role": "tool", "tool_call_id": call.id, "content": content}
 
     async def complete(self, model: str, messages: list[dict], max_tokens: int | None = None) -> str:
         """Whole answer as text (for titles and summaries). Reasoning is dropped, including

@@ -5,7 +5,7 @@ import json
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import Chat, ChatTag, Correction, Message, Tag
+from ..models import Chat, ChatTag, Correction, Message, Tag, ToolCall
 
 
 def get_chat(session: Session, chat_id: str) -> Chat:
@@ -81,12 +81,14 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "error_code": m.error_code,
         "corrections_used": m.corrections_used,
         "sources": json.loads(m.sources_json) if m.sources_json else None,
+        "input_source": m.input_source,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:
         sibs = siblings(session, m)
         d["version"] = {"index": [s.id for s in sibs].index(m.id) + 1, "count": len(sibs), "ids": [s.id for s in sibs]}
         if m.role == "assistant":
+            d["tool_calls"] = _tool_calls(session, m.id)
             c = session.exec(select(Correction).where(Correction.message_id == m.id)).first()
             d["correction"] = (
                 {
@@ -115,6 +117,8 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "pinned": c.pinned,
         "use_corrections": c.use_corrections,
         "use_knowledge": c.use_knowledge,
+        "agent_mode": c.agent_mode,
+        "agent_grants": json.loads(c.agent_grants_json) if c.agent_grants_json else None,
         "summary": c.summary,
         "summary_upto_id": c.summary_upto_id,
         "parent_chat_id": c.parent_chat_id,
@@ -156,3 +160,10 @@ def prune_unused_tags(session: Session) -> None:
     for tag in session.exec(select(Tag)):
         if not session.exec(select(ChatTag).where(ChatTag.tag_id == tag.id)).first():
             session.delete(tag)
+
+
+def _tool_calls(session: Session, message_id: str) -> list[dict]:
+    from ..agent.audit import to_dict
+
+    rows = session.exec(select(ToolCall).where(ToolCall.message_id == message_id).order_by(col(ToolCall.created_at)))
+    return [to_dict(r) for r in rows]

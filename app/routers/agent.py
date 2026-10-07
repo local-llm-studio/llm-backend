@@ -1,0 +1,148 @@
+"""Agent mode: settings (with the kill switch), approvals, and the Activity log.
+
+Approve and deny are async routes on purpose: they resolve a future the reply's stream is
+waiting on, which must happen on the event loop, not in a worker thread.
+"""
+
+import json
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlmodel import col, delete, select
+
+from ..agent import admin, audit, loop, policy
+from ..agent import config as agent_config
+from ..agent.approvals import APPROVAL_SECONDS
+from ..agent.tools import REGISTRY
+from ..errors import AppError
+from ..models import Chat, ToolCall
+from .deps import SessionDep
+
+router = APIRouter()
+
+STATUSES = {"pending", "approved", "denied", "expired", "running", "done", "failed", "cancelled"}
+TIERS = {"T0", "T1", "T2", "T3"}
+
+
+def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
+    return {
+        "elevated": admin.is_elevated(),
+        "settings": cfg.to_dict(),
+        "protected": request.app.state.agent_protected,
+        "approval_seconds": APPROVAL_SECONDS,
+        "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],
+    }
+
+
+@router.get("/api/agent")
+def get_agent(request: Request, session: SessionDep) -> dict:
+    return _status(request, agent_config.read(session))
+
+
+@router.put("/api/agent/settings")
+def put_settings(changes: dict[str, Any], request: Request, session: SessionDep) -> dict:
+    cfg_app = request.app.state.cfg
+    cfg = agent_config.write(session, changes, request.app.state.agent_protected, cfg_app.data_dir, admin.is_elevated())
+    if not cfg.enabled:
+        loop.stop_all(request.app.state.approvals)  # the kill switch
+    return _status(request, cfg)
+
+
+class ApproveBody(BaseModel):
+    args_hash: str = Field(min_length=64, max_length=64)
+    remember: bool = False  # "allow for this chat" (only where the policy offers it)
+
+
+def _check_still_allowed(session, call_id: str) -> ToolCall:
+    row = session.get(ToolCall, call_id)
+    if row is None or row.status != "pending":
+        raise AppError("APPROVAL_NOT_FOUND", 404, call_id=call_id)
+    chat = session.get(Chat, row.chat_id)
+    blocked = policy.gate(agent_config.read(session), bool(chat and chat.agent_mode), admin.is_elevated())
+    if blocked:
+        raise AppError(blocked, 403)
+    return row
+
+
+@router.post("/api/agent/calls/{call_id}/approve")
+async def approve(call_id: str, body: ApproveBody, request: Request, session: SessionDep) -> dict:
+    _check_still_allowed(session, call_id)
+    request.app.state.approvals.approve(call_id, body.args_hash, body.remember)
+    return {"approved": call_id}
+
+
+@router.post("/api/agent/calls/{call_id}/deny")
+async def deny(call_id: str, request: Request) -> dict:
+    # Denying is always possible, even with the agent switched off.
+    request.app.state.approvals.deny(call_id)
+    return {"denied": call_id}
+
+
+def _filtered(chat_id, tool, status, tier, date_from, date_to):
+    query = select(ToolCall)
+    if chat_id:
+        query = query.where(ToolCall.chat_id == chat_id)
+    if tool:
+        query = query.where(ToolCall.tool == tool)
+    if status:
+        if status not in STATUSES:
+            raise AppError("INVALID_PARAM", key="status")
+        query = query.where(ToolCall.status == status)
+    if tier:
+        if tier not in TIERS:
+            raise AppError("INVALID_PARAM", key="tier")
+        query = query.where(ToolCall.tier == tier)
+    if date_from:
+        query = query.where(ToolCall.created_at >= date_from)
+    if date_to:
+        query = query.where(ToolCall.created_at <= date_to)
+    return query
+
+
+@router.get("/api/agent/calls")
+def list_calls(
+    session: SessionDep,
+    chat_id: str | None = None,
+    tool: str | None = None,
+    status: str | None = None,
+    tier: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
+    query = _filtered(chat_id, tool, status, tier, date_from, date_to)
+    total = session.exec(select(func.count()).select_from(query.subquery())).one()
+    rows = session.exec(
+        query.order_by(col(ToolCall.created_at).desc()).offset(max(offset, 0)).limit(min(max(limit, 1), 500))
+    )
+    titles = {c.id: c.title for c in session.exec(select(Chat))}
+    items = [{**audit.to_dict(r), "chat_title": titles.get(r.chat_id, "")} for r in rows]
+    return {"items": items, "total": total}
+
+
+@router.get("/api/agent/calls/export")
+def export_calls(
+    session: SessionDep,
+    chat_id: str | None = None,
+    tool: str | None = None,
+    status: str | None = None,
+    tier: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> dict:
+    query = _filtered(chat_id, tool, status, tier, date_from, date_to)
+    rows = session.exec(query.order_by(col(ToolCall.created_at)))
+    text = "".join(json.dumps(audit.to_dict(r), ensure_ascii=False) + "\n" for r in rows)
+    return {"filename": "local-llm-studio-agent-activity.jsonl", "mime": "application/jsonl", "content": text}
+
+
+@router.delete("/api/agent/calls")
+def clear_calls(session: SessionDep) -> dict:
+    """Clear the log. Calls still waiting or running stay (their turn is not over)."""
+    result = session.exec(delete(ToolCall).where(col(ToolCall.status).not_in(["pending", "running"])))  # type: ignore[call-overload]
+    session.commit()
+    return {"deleted": result.rowcount or 0}

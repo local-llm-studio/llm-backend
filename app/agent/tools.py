@@ -1,0 +1,58 @@
+"""The tool registry. A tool's tier is fixed here, in code; nothing the model sends can change it.
+
+Each tool has:
+- `parameters`: the JSON schema sent to the model and enforced by schema.validate().
+- `preview(args, ctx)`: what the backend will actually do (resolved paths, final URL, exact
+  command), shown in the confirmation dialog. It raises AppError for anything not allowed.
+  For T2 it also names the target `folder` and whether it would `overwrite`.
+- `run(args, ctx)`: does it and returns text for the model (treated as untrusted data).
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from .config import AgentConfig
+
+TIERS = ("T0", "T1", "T2", "T3")
+
+
+@dataclass
+class ToolContext:
+    config: AgentConfig
+    protected: list[str]
+    chat_id: str
+
+
+@dataclass
+class Tool:
+    name: str
+    tier: str
+    description: str
+    parameters: dict
+    run: Callable[[dict, ToolContext], Awaitable[str]]
+    preview: Callable[[dict, ToolContext], dict] = field(default=lambda args, ctx: {})
+    timeout: float = 30.0
+    # Some tools are behind their own switch in Settings (run_command, web_fetch).
+    enabled: Callable[[AgentConfig], bool] = field(default=lambda cfg: True)
+
+    def __post_init__(self) -> None:
+        assert self.tier in TIERS, self.tier
+        assert self.parameters.get("type") == "object"
+
+    def spec(self) -> dict:
+        return {
+            "type": "function",
+            "function": {"name": self.name, "description": self.description, "parameters": self.parameters},
+        }
+
+
+REGISTRY: dict[str, Tool] = {}
+
+
+def register(tool: Tool) -> Tool:
+    REGISTRY[tool.name] = tool
+    return tool
+
+
+def available(config: AgentConfig, registry: dict[str, Tool] | None = None) -> dict[str, Tool]:
+    return {name: t for name, t in (REGISTRY if registry is None else registry).items() if t.enabled(config)}

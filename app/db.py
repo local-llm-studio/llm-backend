@@ -84,4 +84,11 @@ def recover_interrupted(engine: Engine) -> int:
     """Replies still marked 'streaming' after a restart were cut off; mark them 'interrupted'."""
     with engine.begin() as conn:
         result = conn.execute(text("UPDATE messages SET status='interrupted' WHERE status='streaming'"))
+        # Agent calls cut off by the restart: their approvals lived in memory and are gone.
+        conn.execute(
+            text(
+                'UPDATE tool_calls SET status=\'cancelled\', error_json=\'{"code": "APP_RESTARTED", "params": {}}\' '
+                "WHERE status IN ('pending','approved','running')"
+            )
+        )
         return result.rowcount or 0

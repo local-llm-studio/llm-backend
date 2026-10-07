@@ -13,7 +13,18 @@ from collections.abc import AsyncIterator
 import httpx
 
 from ..errors import AppError
-from .base import EMBED_TIMEOUT, STREAM_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo, Provider, PullProgress
+from .base import (
+    EMBED_TIMEOUT,
+    STREAM_TIMEOUT,
+    Capabilities,
+    ChatEvent,
+    ChatParams,
+    ModelInfo,
+    Provider,
+    PullProgress,
+    ToolCallRequest,
+    parse_arguments,
+)
 
 POLL_SECONDS = 1.0
 
@@ -29,8 +40,19 @@ class LMStudioProvider(Provider):
         # The v1 REST API documents download (+ status), load and unload, but no delete endpoint
         # and no way to cancel a download.
         # Context length is set when a model is loaded, not per request.
+        # Tools: OpenAI-compatible "tools" on /v1/chat/completions (per model: supports_tools).
         native = bool(self.native_api)
-        return Capabilities(can_pull=native, can_list_loaded=native, can_unload=native, embeddings=True)
+        return Capabilities(
+            can_pull=native, can_list_loaded=native, can_unload=native, embeddings=True, tool_calling=True
+        )
+
+    async def supports_tools(self, model: str) -> bool:
+        """Only models LM Studio marks as trained for tool use. Older versions do not say: False."""
+        native = await self._native_models()
+        for m in native or []:
+            if m.get("key") == model:
+                return bool((m.get("capabilities") or {}).get("trained_for_tool_use"))
+        return False
 
     async def _native_models(self) -> list[dict] | None:
         """Models from /api/v1/models, or None if this LM Studio version does not have it."""
@@ -136,7 +158,9 @@ class LMStudioProvider(Provider):
                 for inst in m.get("loaded_instances") or []:
                     await self._post("/api/v1/models/unload", {"instance_id": inst["id"]})
 
-    async def stream_chat(self, model: str, messages: list[dict], params: ChatParams) -> AsyncIterator[ChatEvent]:
+    async def stream_chat(
+        self, model: str, messages: list[dict], params: ChatParams, tools: list[dict] | None = None
+    ) -> AsyncIterator[ChatEvent]:
         body: dict = {
             "model": model,
             "messages": messages,
@@ -148,7 +172,11 @@ class LMStudioProvider(Provider):
             body["temperature"] = params.temperature
         if params.max_tokens is not None:
             body["max_tokens"] = params.max_tokens
+        if tools:
+            body["tools"] = tools
         usage = None
+        # Tool calls arrive in pieces (name first, then argument text), joined by their index.
+        calls: dict[int, dict] = {}
         try:
             async with self.client(STREAM_TIMEOUT) as c, c.stream("POST", "/v1/chat/completions", json=body) as r:
                 if r.status_code != 200:
@@ -171,8 +199,23 @@ class LMStudioProvider(Provider):
                             yield ChatEvent(reasoning=delta["reasoning_content"])
                         if delta.get("content"):
                             yield ChatEvent(text=delta["content"])
+                        for part in delta.get("tool_calls") or []:
+                            call = calls.setdefault(part.get("index", len(calls)), {"id": "", "name": "", "args": ""})
+                            fn = part.get("function") or {}
+                            call["id"] = part.get("id") or call["id"]
+                            call["name"] += fn.get("name") or ""
+                            call["args"] += fn.get("arguments") or ""
         except httpx.HTTPError as e:
             raise self.unreachable() from e
+        if calls:
+            yield ChatEvent(
+                tool_calls=[
+                    ToolCallRequest(
+                        id=c["id"] or f"call_{i}", name=c["name"], arguments=parse_arguments(c["args"]), raw=c["args"]
+                    )
+                    for i, c in sorted(calls.items())
+                ]
+            )
         yield ChatEvent(
             done=True,
             prompt_tokens=(usage or {}).get("prompt_tokens"),

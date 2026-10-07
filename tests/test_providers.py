@@ -147,7 +147,8 @@ def test_capabilities_are_honest():
     o, lms = OllamaProvider(OLLAMA).capabilities(), LMStudioProvider(LMS).capabilities()
     assert o.can_pull and o.can_list_loaded and o.can_unload and o.context_per_request
     assert not (lms.can_pull or lms.can_delete or lms.can_list_loaded or lms.can_unload or lms.context_per_request)
-    assert not o.tool_calling and not lms.tool_calling
+    # Both chat APIs accept tools; whether a model can use them is checked per model (supports_tools).
+    assert o.tool_calling and lms.tool_calling
 
 
 @respx.mock

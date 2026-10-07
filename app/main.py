@@ -11,13 +11,15 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .agent.approvals import Approvals
+from .agent.paths import protected_folders
 from .config import Settings, settings
 from .data_location import apply_pending_move
 from .db import get_engine, init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
 from .rag.indexer import Indexer, mark_interrupted
 from .rag.store import VectorStore
-from .routers import chats, compare, health, io, knowledge, providers, review, voice
+from .routers import agent, chats, compare, health, io, knowledge, providers, review, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
@@ -86,6 +88,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         idle_task = asyncio.create_task(unload_idle_voice(app))
         yield
         idle_task.cancel()
+        app.state.approvals.cancel()
         app.state.pulls.shutdown()
         app.state.indexer.shutdown()
         engine.dispose()
@@ -95,6 +98,8 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.cfg = cfg
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
+    app.state.approvals = Approvals()
+    app.state.agent_protected = protected_folders(cfg.data_dir)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)
@@ -113,6 +118,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(review.router)
     app.include_router(compare.router)
     app.include_router(knowledge.router)
+    app.include_router(agent.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 
