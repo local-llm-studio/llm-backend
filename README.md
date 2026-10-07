@@ -15,8 +15,9 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
 - Chat list: pin, rename, tags, delete; full-text search, including Thai and Lao substrings.
 - Every chat is saved to SQLite and, unless switched off in Settings, to `DATA_DIR\chat_logs\`
   as `.json` + `.md` (same format as the old logger).
-- Export one chat (JSON/Markdown) or all chats (JSON); import this app's JSON or the old logger's
-  JSON without duplicates.
+- Export one chat (JSON/Markdown) or all chats (JSON); import this app's JSON, Markdown or Share
+  HTML files, or the old logger's JSON, without duplicates. Markdown and HTML keep only the
+  version that was exported, and HTML is turned back into Markdown text.
 - Share a chat as a self-contained HTML page or Markdown file, with optional best-effort hiding of
   emails, phone numbers and Thai ID numbers. **The hiding is not guaranteed: check the file before
   you send it.** PDF is not offered: it would need heavy extra software; print the HTML page to PDF

@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..db import get_engine
 from ..errors import AppError
-from ..services import chat_tree, chatlogs, exporting, importing, share
+from ..services import chat_tree, chatlogs, exporting, importing, share, text_import
 from .deps import SessionDep
 
 router = APIRouter()
@@ -49,14 +49,21 @@ def export_all(session: SessionDep) -> dict:
 
 
 @router.post("/api/import")
-async def import_chats(request: Request, session: SessionDep) -> dict:
+async def import_chats(request: Request, session: SessionDep, filename: str = "") -> dict:
+    """JSON (this app or the old logger), or this app's Markdown / HTML files."""
     body = await request.body()
     if len(body) > MAX_IMPORT_BYTES:
         raise AppError("IMPORT_TOO_LARGE", limit=MAX_IMPORT_BYTES)
     try:
-        data = json.loads(body.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
         raise AppError("IMPORT_INVALID") from e
+    data = await run_in_threadpool(text_import.parse, text, filename[:300])
+    if data is None:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as e:
+            raise AppError("IMPORT_INVALID") from e
     # Importing many chats is slow, synchronous database work: keep it off the event loop.
     result = await run_in_threadpool(importing.import_data, session, data)
     await run_in_threadpool(chatlogs.sync_all, get_engine(), request.app.state.cfg.chat_logs_dir)

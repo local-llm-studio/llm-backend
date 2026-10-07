@@ -124,8 +124,10 @@ def test_export_all_and_reimport_into_fresh_app(client, tmp_path):
 
 
 def test_import_rejects_garbage(client):
-    for body in (b"not json", b'{"hello": 1}', b"[1, 2]", b'{"format": "local-llm-studio", "chats": "x"}'):
+    for body in (b'{"hello": 1}', b"[1, 2]", b'{"format": "local-llm-studio", "chats": "x"}', b"{bad json"):
         assert client.post("/api/import", content=body).json()["error"]["code"] == "IMPORT_INVALID"
+    # Text that is not JSON is read as Markdown; plain notes are not a chat.
+    assert client.post("/api/import", content=b"just some notes").json()["error"]["code"] == "IMPORT_NOT_A_CHAT"
 
 
 @respx.mock
