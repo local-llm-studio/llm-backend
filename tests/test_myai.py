@@ -1,0 +1,154 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from app.agent import admin
+from app.errors import AppError
+from app.services import myai as service
+
+FINETUNE = {"name": "Lao helper", "method": "finetune", "base_provider": "ollama", "base_model": "qwen3:4b",
+            "system_prompt": "Answer in Lao.", "params": {"temperature": 0.3}, "use_knowledge": True}
+
+
+@pytest.fixture(autouse=True)
+def _not_admin(monkeypatch):
+    monkeypatch.setattr(admin, "is_elevated", lambda: False)
+
+
+def _create(client, **over):
+    r = client.post("/api/myai", json={**FINETUNE, **over})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_create_makes_a_folder_a_manifest_and_version_1(client, tmp_path):
+    ai = _create(client, name="ຜູ້ຊ່ວຍ ລາວ")  # a Lao name never becomes a path
+    folder = Path(ai["folder"])
+    assert folder.parent == tmp_path / "myai-root"
+    assert ai["slug"].startswith("ai-") and folder.name == ai["slug"]
+    assert {p.name for p in folder.iterdir()} >= {"ai.json", "datasets", "training", "versions"}
+    manifest = json.loads((folder / "ai.json").read_text(encoding="utf-8"))
+    assert manifest["id"] == ai["id"] and manifest["name"] == "ຜູ້ຊ່ວຍ ລາວ" and manifest["versions"][0]["version"] == 1
+    assert ai["version"] == 1 and ai["unusable_reason"] is None
+    assert client.get("/api/myai").json()["items"][0]["id"] == ai["id"]
+
+
+def test_method_rules(client):
+    def code(**over):
+        return client.post("/api/myai", json={**FINETUNE, **over}).json()["error"]
+    assert code(base_model="")["params"] == {"field": "base_model"}
+    assert code(method="distill")["params"] == {"field": "teacher_model"}
+    assert code(method="distill", teacher_provider="myai", teacher_model="nope")["params"] == {"field": "teacher_model"}
+    teacher = _create(client, name="Teacher")
+    student = _create(client, method="distill", teacher_provider="myai", teacher_model=teacher["id"])
+    assert student["teacher_model"] == teacher["id"]
+    # from scratch needs no base model, but cannot chat until it is trained
+    scratch = _create(client, method="scratch", base_provider=None, base_model=None)
+    assert scratch["unusable_reason"] == "AI_NOT_TRAINED"
+
+
+def test_edit_is_a_new_version_and_old_chats_keep_theirs(client):
+    ai = _create(client)
+    chat = client.post("/api/chats").json()
+    used = client.patch(f"/api/chats/{chat['id']}", json={"ai_id": ai["id"]}).json()
+    assert (used["provider"], used["model"], used["system_prompt"]) == ("ollama", "qwen3:4b", "Answer in Lao.")
+    assert used["params"] == {"temperature": 0.3} and used["use_knowledge"] is True
+    v1 = used["ai_version_id"]
+
+    edited = client.put(f"/api/myai/{ai['id']}", json={**FINETUNE, "system_prompt": "Answer in Thai."}).json()
+    assert edited["version"] == 2 and [v["version"] for v in edited["versions"]] == [1, 2]
+    old = client.get(f"/api/chats/{chat['id']}").json()
+    assert old["system_prompt"] == "Answer in Lao." and old["ai_version_id"] == v1
+    # the method is fixed once created
+    r = client.put(f"/api/myai/{ai['id']}", json={**FINETUNE, "method": "scratch"})
+    assert r.json()["error"]["params"] == {"field": "method"}
+
+
+def test_chat_settings_are_locked_while_the_ai_is_set(client):
+    ai = _create(client)
+    chat = client.post("/api/chats").json()["id"]
+    client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
+    for change in ({"system_prompt": "x"}, {"model": "other"}, {"params": {"temperature": 1}}, {"use_memory": False}):
+        assert client.patch(f"/api/chats/{chat}", json=change).json()["error"]["code"] == "AI_LOCKED"
+    assert client.patch(f"/api/chats/{chat}", json={"title": "ok"}).status_code == 200
+    assert client.patch(f"/api/chats/{chat}", json={"agent_mode": False}).status_code == 200  # off is always allowed
+    # back to a plain chat: settings stay, the lock goes
+    plain = client.patch(f"/api/chats/{chat}", json={"ai_id": None, "provider": "lmstudio"}).json()
+    assert plain["ai_id"] is None and plain["provider"] == "lmstudio" and plain["system_prompt"] == "Answer in Lao."
+
+
+def test_unusable_ais_are_refused_in_chat(client):
+    chat = client.post("/api/chats").json()["id"]
+    scratch = _create(client, method="scratch", base_provider=None, base_model=None)
+    assert client.patch(f"/api/chats/{chat}", json={"ai_id": scratch["id"]}).json()["error"]["code"] == "AI_NOT_TRAINED"
+    ai = _create(client)
+    client.post(f"/api/myai/{ai['id']}/status", json={"status": "archived"})
+    assert client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()["error"]["code"] == "AI_ARCHIVED"
+    assert client.patch(f"/api/chats/{chat}", json={"ai_id": "nope"}).status_code == 404
+
+
+def test_a_profile_cannot_raise_agent_permissions(client):
+    # Agent mode is off in Settings: a profile cannot ask for it
+    r = client.post("/api/myai", json={**FINETUNE, "agent_mode": True})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "PROFILE_PERMISSION_EXCEEDED"
+    # allowed while the master switch is on, but a chat still gets it only while it is allowed
+    client.put("/api/agent/settings", json={"enabled": True, "roots": []})
+    ai = _create(client, agent_mode=True)
+    client.put("/api/agent/settings", json={"enabled": False, "roots": []})
+    chat = client.post("/api/chats").json()["id"]
+    assert client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()["agent_mode"] is False
+
+
+def test_import_is_untrusted_and_export_has_no_paths(client):
+    client.put("/api/agent/settings", json={"enabled": True, "roots": []})
+    _create(client, agent_mode=True)
+    exported = client.get("/api/myai/export").json()
+    assert "folder" not in exported["ais"][0] and "id" not in exported["ais"][0]
+    bad = {**exported["ais"][0], "folder": "C:/Windows", "method": "nope"}
+    r = client.post("/api/myai/import", json={"format": exported["format"], "ais": [exported["ais"][0], bad]}).json()
+    assert r == {"imported": 1, "skipped": 1}
+    newest = client.get("/api/myai").json()["items"][0]
+    assert newest["agent_mode"] is False and newest["status"] == "draft"
+    assert client.post("/api/myai/import", json={"format": "other", "ais": []}).json()["error"]["code"] == "PROFILE_INVALID"
+
+
+def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
+    ai = _create(client)
+    chat = client.post("/api/chats").json()["id"]
+    client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
+    preview = client.get(f"/api/myai/{ai['id']}/delete-preview").json()
+    assert preview["chats"] == 1 and preview["files"] == 1 and preview["exists"]
+    # a folder whose ai.json names another AI is never deleted
+    folder = Path(ai["folder"])
+    (folder / "ai.json").write_text(json.dumps({"id": "someone-else"}), encoding="utf-8")
+    assert client.delete(f"/api/myai/{ai['id']}?delete_files=true").json()["error"]["code"] == "MYAI_FOLDER_NOT_OWNED"
+    (folder / "ai.json").write_text(json.dumps({"id": ai["id"]}), encoding="utf-8")
+    assert client.delete(f"/api/myai/{ai['id']}?delete_files=true").json() == {"deleted": ai["id"], "files_deleted": True}
+    assert not folder.exists()
+    kept = client.get(f"/api/chats/{chat}").json()
+    assert kept["ai_id"] is None and kept["system_prompt"] == "Answer in Lao."
+
+
+def test_paths_cannot_leave_the_ai_folder(tmp_path):
+    root = tmp_path / "root"
+    with pytest.raises(AppError) as e:
+        service.create_folder(root, "../escape")
+    assert e.value.code == "PROFILE_INVALID"
+    folder = service.create_folder(root, "ok-1234")
+    profile = type("P", (), {"folder": str(folder)})()
+    assert service.file_in(profile, "datasets/train.jsonl").parent.name == "datasets"
+    for bad in ("../other/ai.json", "..\\..\\x", "C:/Windows/x"):
+        with pytest.raises(AppError) as e:
+            service.file_in(profile, bad)
+        assert e.value.code == "MYAI_PATH_OUTSIDE"
+
+
+def test_folder_setting_must_be_an_existing_absolute_folder(client, tmp_path):
+    assert client.patch("/api/settings", json={"myai.folder": "relative/x"}).json()["error"]["code"] == "INVALID_SETTING"
+    target = tmp_path / "E-drive"
+    target.mkdir()
+    assert client.patch("/api/settings", json={"myai.folder": str(target)}).status_code == 200
+    ai = _create(client)
+    assert Path(ai["folder"]).parent == target
+    assert client.get("/api/myai").json()["root"] == str(target)

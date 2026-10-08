@@ -12,8 +12,8 @@ allowed) the Agent badge:
 
 - **Chat** (Alt+1): conversations, and what chats use: Memory, Knowledge, Review answers,
   Models.
-- **Create & Train** (Alt+2): Overview (this computer's GPU, VRAM, RAM and disk), Compare,
-  Evaluate models, Usage stats. Training is not built yet.
+- **Create & Train** (Alt+2): Overview (this computer's GPU, VRAM, RAM and disk), **My AI**,
+  Compare, Evaluate models, Usage stats. Training is not built yet.
 - The app comes back to the last mode and page after a restart.
 - **Settings** (one page, in tabs): General, Providers, Voice, System, Agent (with the Activity
   log), Data and backup, Updates and about.
@@ -136,6 +136,16 @@ how. In short:
   choose, keeping the newest N. **Restore** shows a preview first, backs up the current data,
   runs `PRAGMA integrity_check`, refuses a backup from a newer version and migrates an older one.
   No password protection (by choice: keep the zip somewhere safe).
+- **My AI** (your own models, PHASE9.md): **Create AI** asks for a name and how the model is
+  made: *learn from a downloaded model* (fine-tune a model you have in Ollama or LM Studio),
+  *learn with a teacher AI* (another model or one of your AIs helps make the data), or *from zero*
+  (experiments only on a normal PC; cannot chat until trained). Each AI gets its own folder
+  (default: LM Studio's models folder + `my-ai/<name-id>/`, with `ai.json`, `datasets/`,
+  `training/`, `versions/`; changeable on the page), and every saved change is a new version. In
+  chat, the provider **My AI** lists your AIs; while one is chosen its settings are locked (edit
+  them in My AI) and the chat keeps the version it started with. An AI can never turn on Agent
+  mode beyond Settings; an imported AI starts as a draft with Agent mode off. Training is not
+  built yet.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
   this?" card under the answer: Accept, Edit or Reject); passwords, keys and ID numbers trigger
   a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within

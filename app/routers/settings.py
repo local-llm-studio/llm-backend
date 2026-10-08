@@ -55,6 +55,8 @@ DEFAULTS: dict[str, Any] = {
     # Long-term memory: the model may suggest facts to remember (the user still decides). Off by
     # default: it adds a note to every system prompt, and small models rarely use it.
     "memory.propose": False,
+    # My AI: where each AI's folder goes ("" = LM Studio's models folder/my-ai, else DATA_DIR/ais)
+    "myai.folder": "",
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",
@@ -82,7 +84,7 @@ CHOICES = {
     "ui.theme": {"system", "light", "dark"},
     "ui.mode": {"chat", "studio"},
     "ui.page.chat": {"chat", "memory", "knowledge", "review", "models"},
-    "ui.page.studio": {"overview", "compare", "evals", "stats"},
+    "ui.page.studio": {"overview", "myai", "compare", "evals", "stats"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
@@ -119,7 +121,7 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         if not isinstance(value, str) or not SHORTCUT.match(value):
             raise AppError("INVALID_SETTING", key=key)
         return value
-    if key == "backup.folder" and value:
+    if key in ("backup.folder", "myai.folder") and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():
             raise AppError("INVALID_SETTING", key=key)

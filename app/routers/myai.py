@@ -1,0 +1,247 @@
+"""My AI (PHASE9.md): list, create, edit (a new version each time), duplicate, archive, delete,
+import and export of the user's own models. Training is not built yet: a profile records how
+the model is to be made, and chats use its base model with its settings."""
+
+import json
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+from sqlmodel import Session, col, select
+
+from ..errors import AppError
+from ..models import AIProfile, Chat, new_id
+from ..services import myai as service
+from . import settings as settings_router
+from .chats import _clean_params
+from .deps import SessionDep
+
+router = APIRouter()
+
+MAX_IMPORT = 100
+EXPORT_FORMAT = "local-llm-studio.ai-export/1"
+Method = Literal["scratch", "finetune", "distill"]
+
+
+class ProfileBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    method: Method
+    base_provider: Literal["ollama", "lmstudio"] | None = None
+    base_model: str | None = Field(default=None, max_length=300)
+    teacher_provider: Literal["ollama", "lmstudio", "myai"] | None = None
+    teacher_model: str | None = Field(default=None, max_length=300)
+    system_prompt: str = Field(default="", max_length=20_000)
+    params: dict[str, Any] = Field(default_factory=dict)
+    use_knowledge: bool = False
+    use_memory: bool = True
+    agent_mode: bool = False
+    pivot_lang: Literal["", "en", "th"] = ""
+    license_note: str = Field(default="", max_length=2000)
+
+
+class StatusBody(BaseModel):
+    status: Literal["draft", "ready", "archived"]
+
+
+class ImportBody(BaseModel):
+    format: str
+    ais: list[dict[str, Any]] = Field(max_length=MAX_IMPORT)
+
+
+def _root(request: Request, session: Session) -> Path:
+    return service.root(settings_router.read_all(session), request.app.state.cfg.data_dir)
+
+
+def _get(session: Session, ai_id: str) -> AIProfile:
+    profile = session.get(AIProfile, ai_id)
+    if profile is None:
+        raise AppError("AI_NOT_FOUND", 404, ai_id=ai_id)
+    return profile
+
+
+def _check(session: Session, body: ProfileBody, self_id: str | None = None) -> dict[str, Any]:
+    """Rules per method, and no permission beyond what Settings allow."""
+    base = bool(body.base_provider and (body.base_model or "").strip())
+    teacher = bool(body.teacher_provider and (body.teacher_model or "").strip())
+    if body.method in ("finetune", "distill") and not base:
+        raise AppError("PROFILE_INVALID", field="base_model")
+    if body.method == "distill" and not teacher:
+        raise AppError("PROFILE_INVALID", field="teacher_model")
+    if body.teacher_provider == "myai" and teacher:
+        if body.teacher_model == self_id or session.get(AIProfile, body.teacher_model) is None:
+            raise AppError("PROFILE_INVALID", field="teacher_model")
+    if body.agent_mode and service.agent_blocked(session):
+        raise AppError("PROFILE_PERMISSION_EXCEEDED", 403, field="agent_mode")
+    fields = body.model_dump(exclude={"params"})
+    fields["params_json"] = json.dumps(_clean_params(body.params))
+    if body.method == "scratch" and not base:
+        fields["base_provider"] = fields["base_model"] = None
+    if body.method != "distill":
+        fields["teacher_provider"] = fields["teacher_model"] = None
+    for key in ("base_model", "teacher_model"):
+        fields[key] = (fields[key] or "").strip() or None
+    fields["name"] = body.name.strip()
+    return fields
+
+
+def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict[str, Any]:
+    last = service.latest(session, p.id)
+    out: dict[str, Any] = {
+        "id": p.id,
+        "name": p.name,
+        "slug": p.slug,
+        "method": p.method,
+        "base_provider": p.base_provider,
+        "base_model": p.base_model,
+        "teacher_provider": p.teacher_provider,
+        "teacher_model": p.teacher_model,
+        "system_prompt": p.system_prompt,
+        "params": json.loads(p.params_json or "{}"),
+        "use_knowledge": p.use_knowledge,
+        "use_memory": p.use_memory,
+        "agent_mode": p.agent_mode,
+        "pivot_lang": p.pivot_lang,
+        "license_note": p.license_note,
+        "status": p.status,
+        "folder": p.folder,
+        "version": last.version if last else 0,
+        "trained": bool(last and last.kind in service.TRAINED_KINDS),
+        "unusable_reason": service.unusable_reason(session, p),
+        "created_at": p.created_at.isoformat(),
+        "updated_at": p.updated_at.isoformat(),
+    }
+    if with_versions:
+        out["versions"] = [
+            {"id": v.id, "version": v.version, "kind": v.kind, "notes": v.notes, "sha256": v.sha256, "created_at": v.created_at.isoformat()}
+            for v in service.versions(session, p.id)
+        ]
+    return out
+
+
+def _create(request: Request, session: Session, fields: dict[str, Any], notes: str = "") -> AIProfile:
+    ai_id = new_id()
+    slug = service.make_slug(fields["name"], ai_id)
+    folder = service.create_folder(_root(request, session), slug)
+    profile = AIProfile(id=ai_id, slug=slug, folder=str(folder), **fields)
+    session.add(profile)
+    session.flush()
+    service.new_version(session, profile, notes)
+    session.commit()
+    service.write_manifest(session, profile)
+    session.refresh(profile)
+    return profile
+
+
+@router.get("/api/myai")
+def list_ais(request: Request, session: SessionDep) -> dict:
+    items = session.exec(select(AIProfile).order_by(col(AIProfile.updated_at).desc()))
+    return {"root": str(_root(request, session)), "items": [to_dict(session, p) for p in items]}
+
+
+@router.post("/api/myai")
+def create_ai(body: ProfileBody, request: Request, session: SessionDep) -> dict:
+    return to_dict(session, _create(request, session, _check(session, body)), with_versions=True)
+
+
+@router.get("/api/myai/export")
+def export_ais(session: SessionDep) -> dict:
+    """Profiles only: no folders, paths, datasets or model files."""
+    keep = ("name", "method", "base_provider", "base_model", "teacher_provider", "teacher_model", "system_prompt",
+            "use_knowledge", "use_memory", "agent_mode", "pivot_lang", "license_note")
+    ais = []
+    for p in session.exec(select(AIProfile).order_by(col(AIProfile.created_at))):
+        item = {k: getattr(p, k) for k in keep}
+        item["params"] = json.loads(p.params_json or "{}")
+        if item["teacher_provider"] == "myai":
+            item["teacher_provider"] = item["teacher_model"] = None  # an id means nothing elsewhere
+        ais.append(item)
+    return {"format": EXPORT_FORMAT, "ais": ais}
+
+
+@router.post("/api/myai/import")
+def import_ais(body: ImportBody, request: Request, session: SessionDep) -> dict:
+    """An imported file is untrusted: each AI starts as a draft with Agent mode off, and gets a
+    new id and folder (paths in the file are ignored)."""
+    if body.format != EXPORT_FORMAT:
+        raise AppError("PROFILE_INVALID", field="format")
+    imported, skipped = 0, 0
+    for raw in body.ais:
+        try:
+            item = ProfileBody.model_validate({**raw, "agent_mode": False})
+            if item.teacher_provider == "myai":
+                item.teacher_provider = item.teacher_model = None
+            fields = _check(session, item)
+        except (ValueError, AppError):
+            skipped += 1
+            continue
+        _create(request, session, fields, notes="imported")
+        imported += 1
+    return {"imported": imported, "skipped": skipped}
+
+
+@router.get("/api/myai/{ai_id}")
+def get_ai(ai_id: str, session: SessionDep) -> dict:
+    return to_dict(session, _get(session, ai_id), with_versions=True)
+
+
+@router.put("/api/myai/{ai_id}")
+def update_ai(ai_id: str, body: ProfileBody, session: SessionDep) -> dict:
+    """Saving creates a new version. Chats keep the version they started with. The method is
+    fixed once created (it decides what the folder will hold)."""
+    profile = _get(session, ai_id)
+    if body.method != profile.method:
+        raise AppError("PROFILE_INVALID", field="method")
+    for key, value in _check(session, body, self_id=ai_id).items():
+        setattr(profile, key, value)
+    service.touch(profile)
+    session.add(profile)
+    service.new_version(session, profile)
+    session.commit()
+    service.write_manifest(session, profile)
+    return to_dict(session, profile, with_versions=True)
+
+
+@router.post("/api/myai/{ai_id}/duplicate")
+def duplicate_ai(ai_id: str, request: Request, session: SessionDep) -> dict:
+    src = _get(session, ai_id)
+    fields = {k: getattr(src, k) for k in service.CONFIG_FIELDS}
+    fields.update(name=f"{src.name} (2)"[:80], license_note=src.license_note)
+    if fields["agent_mode"] and service.agent_blocked(session):
+        fields["agent_mode"] = False
+    return to_dict(session, _create(request, session, fields, notes=f"copy of {src.name}"), with_versions=True)
+
+
+@router.post("/api/myai/{ai_id}/status")
+def set_status(ai_id: str, body: StatusBody, session: SessionDep) -> dict:
+    profile = _get(session, ai_id)
+    profile.status = body.status
+    service.touch(profile)
+    session.add(profile)
+    session.commit()
+    service.write_manifest(session, profile)
+    return to_dict(session, profile)
+
+
+@router.get("/api/myai/{ai_id}/delete-preview")
+def delete_preview(ai_id: str, session: SessionDep) -> dict:
+    profile = _get(session, ai_id)
+    chats = session.exec(select(Chat.id).where(Chat.ai_id == ai_id)).all()
+    return {**service.folder_contents(profile), "chats": len(chats)}
+
+
+@router.delete("/api/myai/{ai_id}")
+def delete_ai(ai_id: str, session: SessionDep, delete_files: bool = False) -> dict:
+    """Chats that used it keep their messages and settings (they just stop being locked).
+    Its folder is removed only when asked, and only if it is that AI's own folder."""
+    profile = _get(session, ai_id)
+    removed = service.delete_folder(profile) if delete_files else False
+    for chat in session.exec(select(Chat).where(Chat.ai_id == ai_id)):
+        chat.ai_id = chat.ai_version_id = None
+        session.add(chat)
+    for other in session.exec(select(AIProfile).where(AIProfile.teacher_provider == "myai", AIProfile.teacher_model == ai_id)):
+        other.teacher_model = None  # a teacher that is gone; the profile shows it as missing
+        session.add(other)
+    session.delete(profile)
+    session.commit()
+    return {"deleted": ai_id, "files_deleted": removed}

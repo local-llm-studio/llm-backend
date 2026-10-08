@@ -17,7 +17,7 @@ from ..agent import policy as agent_policy
 from ..agent import tools as agent_tools
 from ..db import get_engine
 from ..errors import AppError
-from ..models import Chat, Message, now
+from ..models import AIProfile, Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
@@ -35,6 +35,8 @@ from .deps import SessionDep
 router = APIRouter()
 
 TITLE_LENGTH = 40
+# What a chat gets from its AI (My AI) and cannot change while the AI is set
+LOCKED_BY_AI = {"system_prompt", "provider", "model", "params", "use_knowledge", "use_memory", "agent_mode", "pivot_lang"}
 
 
 class ChatPatch(BaseModel):
@@ -50,6 +52,7 @@ class ChatPatch(BaseModel):
     use_memory: bool | None = None
     pivot_lang: Literal["", "en", "th"] | None = None
     active_leaf_id: str | None = None
+    ai_id: str | None = None  # My AI: use this AI (its latest version); null = back to a plain chat
 
 
 class NewMessage(BaseModel):
@@ -161,6 +164,27 @@ def get_chat(chat_id: str, session: SessionDep) -> dict:
 def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: SessionDep) -> dict:
     chat = chat_tree.get_chat(session, chat_id)
     changes = patch.model_dump(exclude_unset=True)
+    if "ai_id" in changes:
+        ai_id = changes.pop("ai_id")
+        if ai_id:
+            from ..services import myai as myai_service
+
+            profile = session.get(AIProfile, ai_id)
+            if profile is None:
+                raise AppError("AI_NOT_FOUND", 404, ai_id=ai_id)
+            if changes.keys() & LOCKED_BY_AI:
+                raise AppError("AI_LOCKED", 409)
+            agent_was_on = chat.agent_mode
+            myai_service.apply_to_chat(session, chat, profile)
+            if agent_was_on and not chat.agent_mode:
+                agent_loop.stop_all(request.app.state.approvals, chat.id)
+                chat.agent_grants_json = None
+        else:
+            chat.ai_id = chat.ai_version_id = None
+    elif chat.ai_id and any(k in LOCKED_BY_AI and not (k == "agent_mode" and v is False) for k, v in changes.items()):
+        # The AI's settings are edited in My AI (a new version), not per chat. Turning Agent
+        # mode off is always allowed.
+        raise AppError("AI_LOCKED", 409)
     if "provider" in changes and changes["provider"] not in PROVIDERS:
         raise AppError("UNKNOWN_PROVIDER", provider=changes["provider"] or "")
     if "params" in changes:
@@ -620,6 +644,10 @@ def branch(message_id: str, request: Request, session: SessionDep) -> dict:
         parent_chat_id=source.id,
         branched_from_message_id=msg.id,
     )
+    if source.ai_id and not compare:
+        # A branch of a My AI chat keeps the same AI version and its settings.
+        chat.ai_id, chat.ai_version_id = source.ai_id, source.ai_version_id
+        chat.use_memory, chat.pivot_lang = source.use_memory, source.pivot_lang
     session.add(chat)
     session.flush()
     parent_id = None

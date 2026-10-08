@@ -20,6 +20,14 @@ def cfg(tmp_path: Path) -> Settings:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_real_model_folders(tmp_path: Path, monkeypatch):
+    # My AI folders default to LM Studio's real models folder; tests must never write there.
+    from app.services import myai
+
+    monkeypatch.setattr(myai, "default_root", lambda data_dir: tmp_path / "myai-root")
+
+
 @pytest.fixture
 def client(cfg: Settings):
     with TestClient(create_app(cfg, PORT), base_url=f"http://127.0.0.1:{PORT}") as c:

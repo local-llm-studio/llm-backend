@@ -48,6 +48,9 @@ class Chat(SQLModel, table=True):
     use_memory: bool = True  # Phase 7: enabled memories go into the system prompt
     pivot_lang: str = ""  # Phase 7: '' off, 'en' or 'th': Lao goes through this language
     agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
+    # My AI: the AI and the version this chat uses; while set, its settings are locked
+    ai_id: str | None = None
+    ai_version_id: str | None = None
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
@@ -160,6 +163,49 @@ class ToolCall(SQLModel, table=True):
     expires_at: datetime | None = None
     tainted: bool = False  # untrusted content was already in the turn when this call was proposed
     source: str = "text"  # 'voice' when the turn started from speech
+    created_at: datetime = Field(default_factory=now)
+
+
+class AIProfile(SQLModel, table=True):
+    """My AI (PHASE9.md): one of the user's own models. `method` is how it is made: 'scratch'
+    (trained from zero), 'finetune' (from a downloaded base model) or 'distill' (a teacher AI
+    helps). `folder` is its own folder (absolute), named by `slug`."""
+
+    __tablename__ = "ai_profiles"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    slug: str = Field(unique=True)
+    method: str
+    base_provider: str | None = None
+    base_model: str | None = None
+    teacher_provider: str | None = None  # 'ollama', 'lmstudio' or 'myai' (then teacher_model is an AI id)
+    teacher_model: str | None = None
+    system_prompt: str = ""
+    params_json: str = "{}"
+    use_knowledge: bool = False
+    use_memory: bool = True
+    agent_mode: bool = False  # applied to a chat only while Agent mode is allowed
+    pivot_lang: str = ""
+    license_note: str = ""  # what the user wrote about the base / teacher licenses
+    status: str = "draft"  # draft | ready | archived
+    folder: str
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class AIVersion(SQLModel, table=True):
+    """An immutable snapshot. kind 'config' = settings only; 'adapter' / 'merged' come from
+    training (Phase 9) with the file and its hash."""
+
+    __tablename__ = "ai_versions"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    ai_id: str = Field(foreign_key="ai_profiles.id", ondelete="CASCADE", index=True)
+    version: int
+    kind: str = "config"
+    config_json: str
+    artifact_path: str | None = None
+    sha256: str | None = None
+    notes: str = ""
     created_at: datetime = Field(default_factory=now)
 
 

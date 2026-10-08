@@ -110,6 +110,11 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - `routers/stats.py` (SQL aggregates of `messages`, days on the PC's clock), `services/backup.py`
     + `routers/backup.py` (SQLite backup API, safe zip extraction, `inspect` before `restore`,
     hourly `scheduled_backups` task; restore disposes and re-inits the engine).
+  - `routers/myai.py` + `services/myai.py`: the user's own models. One folder per AI under a root
+    (setting `myai.folder`, else LM Studio's models folder/my-ai, else DATA_DIR/ais; tests patch
+    `default_root`), `ai.json` written atomically, deletion only when `ai.json` names the AI.
+    `PATCH /api/chats/{id}` with `ai_id` copies the latest version's settings into the chat
+    (streaming is unchanged) and `LOCKED_BY_AI` fields are refused while it is set.
   - `routers/memories.py` + `services/memory.py` (`<remember>` tags are moved out of the saved
     answer into `messages.memory_proposals`; nothing is saved without the user).
   - `services/attachments.py` + `routers/attachments.py`: magic-byte typing, files per sha256,
@@ -143,7 +148,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge), `0006` (agent), then Phase 7: `0007` templates, `0008` memories, `0009` attachments, `0010` evals, `0011` pivot, `0012` (template flags) and `0013` (drops `prompt_templates`: the prompt library was removed).
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge), `0006` (agent), then Phase 7: `0007` templates, `0008` memories, `0009` attachments, `0010` evals, `0011` pivot, `0012` (template flags), `0013` (drops `prompt_templates`: the prompt library was removed), `0014` (My AI: `ai_profiles`, `ai_versions`, `chats.ai_id` / `ai_version_id` without FK so they can be dropped).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.
