@@ -168,8 +168,16 @@ def test_import_is_untrusted_and_export_has_no_paths(client):
     )
 
 
+@respx.mock
 def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
+    # its model is loaded in LM Studio: it is unloaded before the folder goes
+    loaded = {"type": "llm", "publisher": "my-ai", "key": "", "loaded_instances": [{"id": "inst-1"}]}
+    respx.get("http://localhost:1234/api/v1/models").mock(
+        side_effect=lambda req: __import__("httpx").Response(200, json={"models": [loaded]})
+    )
+    unload = respx.post("http://localhost:1234/api/v1/models/unload").respond(json={})
     ai = _create(client)
+    loaded["key"] = ai["slug"]
     _train(ai["id"])
     chat = client.post("/api/chats").json()["id"]
     client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
@@ -184,9 +192,10 @@ def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
         "deleted": ai["id"],
         "files_deleted": True,
     }
-    assert not folder.exists()
+    assert not folder.exists() and unload.called
     kept = client.get(f"/api/chats/{chat}").json()
     assert kept["ai_id"] is None and kept["system_prompt"] == "Answer in Lao."
+    assert kept["model"] is None  # its trained model was deleted with the folder
 
 
 def test_paths_cannot_leave_the_ai_folder(tmp_path):

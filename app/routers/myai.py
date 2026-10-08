@@ -267,13 +267,30 @@ def delete_preview(ai_id: str, session: SessionDep) -> dict:
 
 
 @router.delete("/api/myai/{ai_id}")
-def delete_ai(ai_id: str, session: SessionDep, delete_files: bool = False) -> dict:
+async def delete_ai(ai_id: str, session: SessionDep, delete_files: bool = False) -> dict:
     """Chats that used it keep their messages and settings (they just stop being locked).
-    Its folder is removed only when asked, and only if it is that AI's own folder."""
+    Its folder is removed only when asked, and only if it is that AI's own folder; its models are
+    unloaded from LM Studio first (a loaded file cannot be deleted)."""
     profile = _get(session, ai_id)
-    removed = service.delete_folder(profile) if delete_files else False
+    trained = {
+        json.loads(v.config_json or "{}").get("deploy_model")
+        for v in service.versions(session, ai_id)
+        if v.kind in service.TRAINED_KINDS
+    } - {None}
+    if delete_files:
+        try:
+            lmstudio = get_provider("lmstudio", session)
+            slug = Path(profile.folder).name
+            for key in await lmstudio.list_loaded():
+                if slug in key:
+                    await lmstudio.unload(key)
+        except AppError:
+            pass  # not running: nothing holds the files
+    removed = await asyncio.to_thread(service.delete_folder, profile) if delete_files else False
     for chat in session.exec(select(Chat).where(Chat.ai_id == ai_id)):
         chat.ai_id = chat.ai_version_id = None
+        if removed and chat.model in trained:
+            chat.model = None  # its trained model was deleted with the folder: the user picks one
         session.add(chat)
     for other in session.exec(
         select(AIProfile).where(AIProfile.teacher_provider == "myai", AIProfile.teacher_model == ai_id)

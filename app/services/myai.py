@@ -223,7 +223,10 @@ def delete_folder(profile: AIProfile) -> bool:
         owner = None
     if owner != profile.id or folder.resolve() == Path(folder.anchor).resolve():
         raise AppError("MYAI_FOLDER_NOT_OWNED", path=str(folder))
-    shutil.rmtree(folder)
+    try:
+        shutil.rmtree(folder)
+    except PermissionError as e:  # a GGUF still loaded in LM Studio / Ollama
+        raise AppError("MYAI_FILE_IN_USE", 409, path=str(e.filename or folder)) from e
     return True
 
 
