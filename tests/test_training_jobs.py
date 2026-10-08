@@ -261,3 +261,30 @@ def test_tools_live_in_the_data_folder_and_an_old_install_is_still_found(monkeyp
     # web and desktop: the same place
     monkeypatch.setenv("LLS_DESKTOP", "1")
     assert service.venv_dir() == data / ".venv-train" and service.llama_cpp_folder() == data / ".llama.cpp"
+
+
+def test_an_interrupted_move_leaves_the_source_whole_and_starts_again(tmp_path, monkeypatch):
+    import shutil
+
+    from training import move_tools
+
+    src, dst = tmp_path / "code", tmp_path / "data"
+    (src / ".venv-train" / "Scripts").mkdir(parents=True)
+    (src / ".venv-train" / "Scripts" / "python.exe").write_bytes(b"x")
+    dst.mkdir()
+    real_copy = shutil.copytree
+
+    def cut_off(a, b, **kw):
+        Path(b).mkdir(parents=True)
+        (Path(b) / "half").write_bytes(b"")
+        raise OSError("the app was closed")
+
+    monkeypatch.setattr(shutil, "copytree", cut_off)
+    with pytest.raises(OSError):
+        move_tools.main(["--to", str(dst), "--from", str(src)])
+    assert (src / ".venv-train" / "Scripts" / "python.exe").is_file()  # the source is whole
+    assert not (dst / ".venv-train").exists()  # nothing that looks installed
+    monkeypatch.setattr(shutil, "copytree", real_copy)
+    move_tools.main(["--to", str(dst), "--from", str(src)])  # starts again
+    assert (dst / ".venv-train" / "Scripts" / "python.exe").is_file() and not (src / ".venv-train").exists()
+    assert not (dst / ".venv-train.partial").exists()
