@@ -18,6 +18,7 @@ from .config import Settings, settings
 from .data_location import apply_pending_move
 from .db import get_engine, init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
+from .extras import Installer
 from .rag.indexer import Indexer, mark_interrupted
 from .rag.store import VectorStore
 from .routers import (
@@ -27,6 +28,7 @@ from .routers import (
     chats,
     compare,
     evals,
+    extras,
     health,
     io,
     knowledge,
@@ -40,7 +42,7 @@ from .routers import (
 )
 from .routers import settings as settings_router
 from .routers import system as system_router
-from .security import OriginGuard
+from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
@@ -135,9 +137,11 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     )
     app.state.tts = LaoTTS(models_root)
     app.state.translator = Translator(models_root)
+    app.state.installer = Installer()
     app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
+    app.add_middleware(SecurityHeaders)
     app.include_router(health.router)
     app.include_router(settings_router.router)
     app.include_router(providers.router)
@@ -154,6 +158,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(attachments.router)
     app.include_router(evals.router)
     app.include_router(translate.router)
+    app.include_router(extras.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

@@ -1,6 +1,7 @@
 """App-wide settings stored as key -> JSON value. Unknown keys are rejected."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,9 @@ from ..voice.models import WHISPER_SIZES
 from .deps import SessionDep
 
 router = APIRouter()
+
+# An Electron accelerator: one or more modifiers, then one key (e.g. Ctrl+Alt+M, Ctrl+Shift+F9).
+SHORTCUT = re.compile(r"^((Ctrl|Alt|Shift|Super)\+){1,3}([A-Z0-9]|F([1-9]|1[0-2])|Space)$")
 
 DEFAULTS: dict[str, Any] = {
     "ui.language": "en",
@@ -34,6 +38,12 @@ DEFAULTS: dict[str, Any] = {
     "rag.embed_provider": "ollama",
     "rag.embed_model": "",
     "rag.top_k": 4,
+    # Desktop app (Electron shell): tray, start with Windows, global mic shortcut ("" = off)
+    "desktop.close_to_tray": True,
+    "desktop.start_with_windows": False,
+    "desktop.mic_shortcut": "Ctrl+Alt+M",
+    # First-run setup wizard was completed or skipped
+    "app.setup_done": False,
     # Long-term memory: the model may suggest facts to remember (the user still decides)
     "memory.propose": True,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
@@ -89,6 +99,10 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         raise AppError("INVALID_SETTING", key=key)
     if key.endswith(".base_url"):
         return validate_base_url(str(value), host_allowlist)
+    if key == "desktop.mic_shortcut" and value:
+        if not isinstance(value, str) or not SHORTCUT.match(value):
+            raise AppError("INVALID_SETTING", key=key)
+        return value
     if key == "backup.folder" and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():
