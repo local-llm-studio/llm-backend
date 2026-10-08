@@ -1,0 +1,136 @@
+"""The training toolkit's pure parts (no GPU or training libraries needed)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from training import doctor, export, prepare
+from training.train_sft import Config, last_checkpoint
+
+
+def _jsonl(path: Path, rows: list) -> Path:
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def _ai(tmp_path: Path) -> Path:
+    folder = tmp_path / "ai-12345678"
+    (folder / "datasets").mkdir(parents=True)
+    (folder / "ai.json").write_text(json.dumps({"format": "local-llm-studio.ai/1", "id": "a1"}), encoding="utf-8")
+    return folder
+
+
+def test_accepted_shapes_become_chat_messages():
+    assert prepare.to_messages({"instruction": "Translate", "input": "ສະບາຍດີ", "output": "สวัสดี"}) == [
+        {"role": "user", "content": "Translate\n\nສະບາຍດີ"},
+        {"role": "assistant", "content": "สวัสดี"},
+    ]
+    assert prepare.to_messages({"prompt": "q", "response": "a"})[1] == {"role": "assistant", "content": "a"}
+    assert prepare.to_messages({"question": "q", "answer": "a"})[0]["role"] == "user"
+    assert prepare.to_messages({"other": 1}) is None
+
+
+def test_problems_are_found():
+    ok = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
+    assert prepare.problem(ok, 100) is None
+    assert prepare.problem([], 100) == "empty"
+    assert prepare.problem([{"role": "user", "content": "q"}], 100) == "no_final_answer"
+    assert prepare.problem([{"role": "bot", "content": "q"}], 100) == "bad_message"
+    assert (
+        prepare.problem([{"role": "user", "content": " "}, {"role": "assistant", "content": "a"}], 100)
+        == "empty_message"
+    )
+    assert prepare.problem(ok, 1) == "too_long"
+
+
+def test_prepare_dedupes_excludes_eval_items_and_splits_without_overlap(tmp_path):
+    rows = [{"prompt": f"question {i}", "response": f"answer {i}"} for i in range(40)]
+    rows += [{"prompt": "question 1", "response": "answer 1"}]  # duplicate
+    rows += [{"prompt": "question 1", "response": "another answer"}]  # same question: same split
+    rows += [{"prompt": "", "response": "x"}, "not a dict"]
+    data = _jsonl(tmp_path / "data.jsonl", rows)
+    evals = _jsonl(
+        tmp_path / "eval.jsonl", [{"prompt": "question 7", "reference": "answer 7"}, {"prompt": "question 8"}]
+    )
+    out = prepare.prepare([data], [evals], 0.1, 0.1, 3407, 8000)
+    assert out["problems"] == {"duplicate": 1, "in_excluded_set": 2, "empty_message": 1, "unrecognised": 1}
+    parts = out["parts"]
+    assert sum(len(p) for p in parts.values()) == 39
+    test_q = {r["question_hash"] for r in parts["test"]}
+    assert not test_q & {r["question_hash"] for r in parts["train"]} and parts["test"] and parts["val"]
+    same_q = [name for name, rs in parts.items() for r in rs if r["messages"][0]["content"] == "question 1"]
+    assert len(same_q) == 2 and len(set(same_q)) == 1
+    # the same input and seed give the same split
+    again = prepare.prepare([data], [evals], 0.1, 0.1, 3407, 8000)["parts"]
+    assert [r["hash"] for r in again["test"]] == [r["hash"] for r in parts["test"]]
+
+
+def test_prepare_cli_writes_the_splits_and_a_card(tmp_path, capsys):
+    folder = _ai(tmp_path)
+    data = _jsonl(
+        tmp_path / "d.jsonl",
+        [
+            {"messages": [{"role": "user", "content": f"ສະບາຍດີ {i}"}, {"role": "assistant", "content": f"สวัสดี {i}"}]}
+            for i in range(20)
+        ],
+    )
+    prepare.main(["--ai", str(folder), "--input", str(data)])
+    card = json.loads((folder / "datasets" / "card.json").read_text(encoding="utf-8"))
+    assert sum(card["counts"].values()) == 20 and card["languages_by_script"] == {"lo": 20, "th": 20}
+    assert (folder / "datasets" / "train.jsonl").read_text(encoding="utf-8").count("\n") == card["counts"]["train"]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["type"] == "prepared"
+
+
+def test_scripts_refuse_a_folder_that_is_not_an_ai(tmp_path):
+    data = _jsonl(tmp_path / "d.jsonl", [{"prompt": "q", "response": "a"}])
+    with pytest.raises(SystemExit):
+        prepare.main(["--ai", str(tmp_path), "--input", str(data)])
+
+
+def test_doctor_verdict():
+    base = {
+        "python": {"version": [3, 11, 2]},
+        "disk_free_bytes": 200 * 2**30,
+        "libraries": dict.fromkeys(doctor.LIBS, "1.0"),
+    }
+    ready = {
+        **base,
+        "torch_gpu": {"cuda_available": True, "capability": [7, 5], "bf16": False, "vram_total_bytes": 4 * 2**30},
+        "nvidia_smi": None,
+    }
+    assert [i["code"] for i in doctor.verdict(ready)] == ["NO_BF16", "LOW_VRAM"]  # warnings only
+    cpu = {
+        **base,
+        "torch_gpu": {"cuda_available": False},
+        "nvidia_smi": {"capability": [7, 5], "vram_total_bytes": 4 * 2**30},
+    }
+    assert {"level": "fail", "code": "TORCH_CPU_ONLY"} in doctor.verdict(cpu)
+    old = {**base, "python": {"version": [3, 13, 0]}, "torch_gpu": None, "nvidia_smi": {"capability": [6, 1]}}
+    codes = {i["code"] for i in doctor.verdict(old)}
+    assert {"PYTHON_VERSION", "GPU_TOO_OLD"} <= codes
+
+
+def test_training_config_is_checked(tmp_path):
+    good = {"ai_folder": str(tmp_path), "run": "run-001", "base_model": "unsloth/Qwen2.5-0.5B-Instruct"}
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(good), encoding="utf-8")
+    cfg = Config.load(path)
+    assert cfg.load_in_4bit and cfg.batch_size == 1 and cfg.max_seq_length == 512
+    for bad in ({"run": "../x"}, {"lora_r": 0}, {"surprise": 1}, {"responses_only": {"a": "b"}}):
+        path.write_text(json.dumps({**good, **bad}), encoding="utf-8")
+        with pytest.raises(SystemExit):
+            Config.load(path)
+
+
+def test_last_checkpoint_is_the_highest_step(tmp_path):
+    for step in (5, 50, 25):
+        (tmp_path / f"checkpoint-{step}").mkdir()
+    assert last_checkpoint(tmp_path).name == "checkpoint-50"
+    assert last_checkpoint(tmp_path / "none") is None
+
+
+def test_export_names_follow_lmstudio_and_ollama_layouts():
+    assert export.ollama_name("lao-helper-a1b2c3d4", "Run-001") == "my-ai-lao-helper-a1b2c3d4:run-001"
+    assert export.gguf_name("lao-a1", "run-001", "q4_k_m") == "lao-a1-run-001-Q4_K_M.gguf"
+    assert export.modelfile("lao-a1-run-001-Q4_K_M.gguf") == "FROM ../../lao-a1-run-001-Q4_K_M.gguf\n"

@@ -1,0 +1,210 @@
+"""Prepare a dataset the way fine-tuning is normally done: conversations in the chat
+"messages" format, cleaned, de-duplicated, and split into train / val / test with a fixed seed.
+The test split is kept for evaluation only and never shares a record with train.
+
+Input: JSONL files. Each line is one of
+  {"messages": [{"role": "user", "content": ...}, {"role": "assistant", "content": ...}, ...]}
+      (what Review answers > Export dataset writes)
+  {"instruction": ..., "input": ..., "output": ...}   (Alpaca style)
+  {"prompt": ..., "response": ...} / {"input": ..., "output": ...} / {"question": ..., "answer": ...}
+
+Output in <AI folder>/datasets/: train.jsonl, val.jsonl, test.jsonl and card.json (counts,
+sources, seed, problems found, languages by script).
+
+  python -m training.prepare --ai <AI folder> --input data.jsonl [--input more.jsonl]
+         [--exclude eval.jsonl] [--val 0.1] [--test 0.1] [--seed 3407] [--max-chars 8000]
+"""
+
+import argparse
+import hashlib
+import json
+import random
+import re
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .common import emit, fail, inside, load_ai, write_json
+
+ROLES = {"system", "user", "assistant"}
+SCRIPTS = {"lo": re.compile(r"[຀-໿]"), "th": re.compile(r"[฀-๿]"), "latin": re.compile(r"[A-Za-z]")}
+PAIR_KEYS = (("prompt", "response"), ("prompt", "reference"), ("input", "output"), ("question", "answer"))
+
+
+def to_messages(record: Any) -> list[dict[str, str]] | None:
+    """One record in any accepted shape → a list of chat messages, or None if not recognised."""
+    if not isinstance(record, dict):
+        return None
+    if isinstance(record.get("messages"), list):
+        return record["messages"]
+    if "instruction" in record and "output" in record:
+        question = str(record["instruction"]).strip()
+        if str(record.get("input") or "").strip():
+            question += "\n\n" + str(record["input"]).strip()
+        return [{"role": "user", "content": question}, {"role": "assistant", "content": str(record["output"])}]
+    for q, a in PAIR_KEYS:
+        if q in record and a in record:
+            return [{"role": "user", "content": str(record[q])}, {"role": "assistant", "content": str(record[a])}]
+    if "prompt" in record:  # an evaluation item without an answer (used with --exclude)
+        return [{"role": "user", "content": str(record["prompt"])}]
+    return None
+
+
+def problem(messages: list[dict[str, Any]], max_chars: int) -> str | None:
+    """Why a conversation cannot be used for training, or None."""
+    if not messages:
+        return "empty"
+    for m in messages:
+        if not isinstance(m, dict) or m.get("role") not in ROLES or not isinstance(m.get("content"), str):
+            return "bad_message"
+        if not m["content"].strip():
+            return "empty_message"
+    if messages[-1]["role"] != "assistant":
+        return "no_final_answer"
+    if not any(m["role"] == "user" for m in messages):
+        return "no_question"
+    if sum(len(m["content"]) for m in messages) > max_chars:
+        return "too_long"
+    return None
+
+
+def normalise(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    # NFC so the same Lao / Thai text typed differently counts as the same record
+    return [{"role": m["role"], "content": unicodedata.normalize("NFC", m["content"]).strip()} for m in messages]
+
+
+def content_hash(messages: list[dict[str, str]]) -> str:
+    key = "\x1e".join(f"{m['role']}\x1f{' '.join(m['content'].split()).lower()}" for m in messages)
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def question_hash(messages: list[dict[str, str]]) -> str:
+    """The conversation without its final answer: the same question must not be in train and test."""
+    return content_hash(messages[:-1])
+
+
+def scripts(text: str) -> list[str]:
+    return [name for name, rx in SCRIPTS.items() if rx.search(text)]
+
+
+def read_jsonl(path: Path) -> list[tuple[int, Any]]:
+    rows = []
+    with path.open(encoding="utf-8-sig") as f:
+        for n, line in enumerate(f, 1):
+            if line.strip():
+                try:
+                    rows.append((n, json.loads(line)))
+                except ValueError:
+                    rows.append((n, None))
+    return rows
+
+
+def split(records: list[dict[str, Any]], val: float, test: float, seed: int) -> dict[str, list[dict[str, Any]]]:
+    """Group by question so a question and its other answers never cross splits; shuffle the
+    groups with a fixed seed (same input + seed → same split)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in records:
+        groups.setdefault(r["question_hash"], []).append(r)
+    keys = sorted(groups)
+    random.Random(seed).shuffle(keys)
+    n_test = round(len(keys) * test)
+    n_val = round(len(keys) * val)
+    if len(keys) >= 3:  # keep at least one group in each non-empty split
+        n_test = max(n_test, 1) if test > 0 else 0
+        n_val = max(n_val, 1) if val > 0 else 0
+    parts = {"test": keys[:n_test], "val": keys[n_test : n_test + n_val], "train": keys[n_test + n_val :]}
+    return {name: [r for k in ks for r in groups[k]] for name, ks in parts.items()}
+
+
+def prepare(
+    inputs: list[Path], exclude: list[Path], val: float, test: float, seed: int, max_chars: int
+) -> dict[str, Any]:
+    problems: Counter[str] = Counter()
+    excluded = set()
+    for path in exclude:  # e.g. an evaluation set: it must never be trained on
+        for _, rec in read_jsonl(path):
+            msgs = to_messages(rec)
+            if msgs:
+                excluded.add(
+                    question_hash(normalise(msgs))
+                    if msgs[-1].get("role") == "assistant"
+                    else content_hash(normalise(msgs))
+                )
+    seen: set[str] = set()
+    records: list[dict[str, Any]] = []
+    for path in inputs:
+        for _, rec in read_jsonl(path):
+            msgs = to_messages(rec)
+            if msgs is None:
+                problems["unrecognised"] += 1
+                continue
+            why = problem(msgs, max_chars)
+            if why:
+                problems[why] += 1
+                continue
+            msgs = normalise(msgs)
+            h, q = content_hash(msgs), question_hash(msgs)
+            if h in seen:
+                problems["duplicate"] += 1
+                continue
+            if q in excluded:
+                problems["in_excluded_set"] += 1
+                continue
+            seen.add(h)
+            records.append({"messages": msgs, "hash": h, "question_hash": q, "source": path.name})
+    parts = split(records, val, test, seed)
+    langs: Counter[str] = Counter()
+    for r in records:
+        for name in scripts(" ".join(m["content"] for m in r["messages"])):
+            langs[name] += 1
+    train_q = {r["question_hash"] for r in parts["train"]}
+    assert not train_q & {r["question_hash"] for r in parts["test"]}, "test overlaps train"
+    return {"parts": parts, "problems": dict(problems), "languages": dict(langs)}
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ai", required=True, type=Path, help="the AI's folder (holds ai.json)")
+    ap.add_argument("--input", required=True, action="append", type=Path)
+    ap.add_argument("--exclude", action="append", type=Path, default=[], help="records never to train on (eval sets)")
+    ap.add_argument("--val", type=float, default=0.1)
+    ap.add_argument("--test", type=float, default=0.1)
+    ap.add_argument("--seed", type=int, default=3407)
+    ap.add_argument("--max-chars", type=int, default=8000)
+    args = ap.parse_args(argv)
+    ai = load_ai(args.ai)
+    if not (0 <= args.val < 1 and 0 <= args.test < 1 and args.val + args.test < 1):
+        fail("BAD_SPLIT", val=args.val, test=args.test)
+    for path in [*args.input, *args.exclude]:
+        if not path.is_file():
+            fail("FILE_NOT_FOUND", path=str(path))
+    result = prepare(args.input, args.exclude, args.val, args.test, args.seed, args.max_chars)
+    out = inside(args.ai, "datasets")
+    out.mkdir(exist_ok=True)
+    counts = {}
+    for name, rows in result["parts"].items():
+        with inside(out, f"{name}.jsonl").open("w", encoding="utf-8", newline="\n") as f:
+            for r in rows:
+                f.write(json.dumps({"messages": r["messages"]}, ensure_ascii=False) + "\n")
+        counts[name] = len(rows)
+    card = {
+        "ai_id": ai["id"],
+        "counts": counts,
+        "seed": args.seed,
+        "val": args.val,
+        "test": args.test,
+        "sources": sorted({p.name for p in args.input}),
+        "excluded_files": sorted({p.name for p in args.exclude}),
+        "problems": result["problems"],
+        "languages_by_script": result["languages"],
+        "note": "Lao quality must be checked by a person who reads Lao before training.",
+    }
+    write_json(inside(out, "card.json"), card)
+    emit("prepared", **card)
+    if counts["train"] == 0:
+        fail("NO_TRAINING_RECORDS")
+
+
+if __name__ == "__main__":
+    main()

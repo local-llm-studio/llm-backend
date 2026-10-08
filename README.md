@@ -145,7 +145,15 @@ how. In short:
   base model and the teacher only help to train: an AI answers in chat only with its own trained
   model, never through its base model, so an AI that is not trained yet cannot chat. In chat, the
   provider **My AI** lists your AIs; while one is chosen its settings are locked (edit them in
-  My AI) and the chat keeps the version it started with. An AI can never turn on Agent
+  My AI) and the chat keeps the version it started with.
+- **Training** (scripts, run outside the app for now; guide: `docs/TRAINING_EXPERIMENT.md`):
+  `training/setup_env.ps1` makes a separate `.venv-train` (CUDA PyTorch + Unsloth);
+  `training.doctor` checks the GPU, CUDA, bf16, VRAM, disk and libraries; `training.prepare`
+  cleans, de-duplicates and splits a dataset (evaluation items excluded); `training.train_sft`
+  runs QLoRA with Unsloth + TRL (JSON progress, checkpoints, STOP file, resume, measured VRAM and
+  time); `training.export` writes a GGUF into the AI's folder (LM Studio layout) and can
+  `ollama create` it. **My AI > Train** shows the commands for that AI and registers an exported
+  run after checking its SHA-256 and that Ollama has the model. An AI can never turn on Agent
   mode beyond Settings; an imported AI starts as a draft with Agent mode off. Training is not
   built yet.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember

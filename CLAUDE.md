@@ -115,6 +115,10 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     `default_root`), `ai.json` written atomically, deletion only when `ai.json` names the AI.
     `PATCH /api/chats/{id}` with `ai_id` copies the latest version's settings into the chat
     (streaming is unchanged) and `LOCKED_BY_AI` fields are refused while it is set.
+  - `training/` (not part of the `app` package): QLoRA scripts run in `.venv-train`, never in the
+    app's `.venv` (CPU torch for speech). Heavy imports stay inside `main()`; the pure parts are
+    tested in `tests/test_training.py`. `POST /api/myai/{id}/register` turns
+    `versions/<run>/version.json` into a trained version (SHA-256 and Ollama checked).
   - `routers/memories.py` + `services/memory.py` (`<remember>` tags are moved out of the saved
     answer into `messages.memory_proposals`; nothing is saved without the user).
   - `services/attachments.py` + `routers/attachments.py`: magic-byte typing, files per sha256,

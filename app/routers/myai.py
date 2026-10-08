@@ -2,7 +2,9 @@
 import and export of the user's own models. Training is not built yet: a profile records how
 the model is to be made, and chats use its base model with its settings."""
 
+import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -11,7 +13,8 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import AIProfile, Chat, new_id
+from ..models import AIProfile, AIVersion, Chat, new_id
+from ..providers import get_provider
 from ..services import myai as service
 from . import settings as settings_router
 from .chats import _clean_params
@@ -113,7 +116,14 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
     }
     if with_versions:
         out["versions"] = [
-            {"id": v.id, "version": v.version, "kind": v.kind, "notes": v.notes, "sha256": v.sha256, "created_at": v.created_at.isoformat()}
+            {
+                "id": v.id,
+                "version": v.version,
+                "kind": v.kind,
+                "notes": v.notes,
+                "sha256": v.sha256,
+                "created_at": v.created_at.isoformat(),
+            }
             for v in service.versions(session, p.id)
         ]
     return out
@@ -147,8 +157,20 @@ def create_ai(body: ProfileBody, request: Request, session: SessionDep) -> dict:
 @router.get("/api/myai/export")
 def export_ais(session: SessionDep) -> dict:
     """Profiles only: no folders, paths, datasets or model files."""
-    keep = ("name", "method", "base_provider", "base_model", "teacher_provider", "teacher_model", "system_prompt",
-            "use_knowledge", "use_memory", "agent_mode", "pivot_lang", "license_note")
+    keep = (
+        "name",
+        "method",
+        "base_provider",
+        "base_model",
+        "teacher_provider",
+        "teacher_model",
+        "system_prompt",
+        "use_knowledge",
+        "use_memory",
+        "agent_mode",
+        "pivot_lang",
+        "license_note",
+    )
     ais = []
     for p in session.exec(select(AIProfile).order_by(col(AIProfile.created_at))):
         item = {k: getattr(p, k) for k in keep}
@@ -239,9 +261,107 @@ def delete_ai(ai_id: str, session: SessionDep, delete_files: bool = False) -> di
     for chat in session.exec(select(Chat).where(Chat.ai_id == ai_id)):
         chat.ai_id = chat.ai_version_id = None
         session.add(chat)
-    for other in session.exec(select(AIProfile).where(AIProfile.teacher_provider == "myai", AIProfile.teacher_model == ai_id)):
+    for other in session.exec(
+        select(AIProfile).where(AIProfile.teacher_provider == "myai", AIProfile.teacher_model == ai_id)
+    ):
         other.teacher_model = None  # a teacher that is gone; the profile shows it as missing
         session.add(other)
     session.delete(profile)
     session.commit()
     return {"deleted": ai_id, "files_deleted": removed}
+
+
+RUN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+VERSION_FORMAT = "local-llm-studio.ai-version/1"
+
+
+def _exports(session: Session, profile: AIProfile) -> list[dict[str, Any]]:
+    """Runs that training/export.py wrote to versions/<run>/version.json in the AI's folder."""
+    base = Path(profile.folder) / "versions"
+    registered = {v.sha256 for v in service.versions(session, profile.id) if v.sha256}
+    found = []
+    for record in sorted(base.glob("*/version.json")) if base.is_dir() else []:
+        try:
+            data = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("format") != VERSION_FORMAT or not RUN.fullmatch(str(data.get("run", ""))):
+            continue
+        found.append(
+            {
+                "run": data["run"],
+                "file": data.get("file"),
+                "bytes": data.get("bytes"),
+                "base_model": data.get("base_model"),
+                "measured": data.get("measured"),
+                "ollama_model": (data.get("deploy") or {}).get("ollama"),
+                "registered": data.get("sha256") in registered,
+            }
+        )
+    return found
+
+
+@router.get("/api/myai/{ai_id}/exports")
+def list_exports(ai_id: str, session: SessionDep) -> list[dict]:
+    return _exports(session, _get(session, ai_id))
+
+
+class RegisterBody(BaseModel):
+    run: str = Field(pattern=rf"^{RUN.pattern}$")  # anchored: pydantic patterns search anywhere
+
+
+@router.post("/api/myai/{ai_id}/register")
+async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -> dict:
+    """Make an exported training run a trained version: the record must belong to this AI, the
+    GGUF must be inside its folder with the recorded SHA-256, and the model must exist in Ollama.
+    Then chats can use the AI (they answer with this model, never the base model)."""
+    profile = _get(session, ai_id)
+    record_path = service.file_in(profile, f"versions/{body.run}/version.json")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AppError("MYAI_VERSION_INVALID", 404, run=body.run) from e
+    if record.get("format") != VERSION_FORMAT or record.get("ai_id") != profile.id or record.get("run") != body.run:
+        raise AppError("MYAI_VERSION_INVALID", run=body.run)
+    gguf = service.file_in(profile, str(record.get("file") or ""))
+    if gguf.suffix.lower() != ".gguf" or not gguf.is_file():
+        raise AppError("MYAI_VERSION_INVALID", run=body.run)
+    sha = await asyncio.to_thread(service.sha256_file, gguf)
+    if sha != record.get("sha256"):
+        raise AppError("MYAI_HASH_MISMATCH", run=body.run)
+    for v in service.versions(session, profile.id):
+        if v.sha256 == sha:
+            return to_dict(session, profile, with_versions=True)  # already registered
+    model = (record.get("deploy") or {}).get("ollama")
+    if not isinstance(model, str) or not model:
+        raise AppError("MYAI_VERSION_INVALID", run=body.run)
+    installed = {m.name for m in await get_provider("ollama", session).list_models()}
+    if model not in installed and f"{model}:latest" not in installed:
+        raise AppError("AI_DEPLOY_MISSING", 409, model=model)
+    top = max((v.version for v in service.versions(session, profile.id)), default=0)
+    config = {
+        "deploy_provider": "ollama",
+        "deploy_model": model,
+        "run": body.run,
+        "base_model": record.get("base_model"),
+        "quantization": record.get("quantization"),
+        "measured": record.get("measured"),
+        "metrics": record.get("metrics"),
+        "dataset_counts": (record.get("dataset_card") or {}).get("counts"),
+    }
+    session.add(
+        AIVersion(
+            ai_id=profile.id,
+            version=top + 1,
+            kind="merged",
+            config_json=json.dumps(config),
+            artifact_path=gguf.name,
+            sha256=sha,
+            notes=f"trained: {body.run}",
+        )
+    )
+    service.touch(profile)
+    session.add(profile)
+    session.commit()
+    service.write_manifest(session, profile)
+    return to_dict(session, profile, with_versions=True)

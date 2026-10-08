@@ -10,6 +10,7 @@ Folder rules (security):
 - The folders are not added to the Agent's allowed folders.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -109,7 +110,9 @@ def snapshot(profile: AIProfile) -> dict[str, Any]:
 def new_version(session: Session, profile: AIProfile, notes: str = "") -> AIVersion:
     """Each saved change is a new version; old versions are never edited."""
     top = session.exec(select(func.max(AIVersion.version)).where(AIVersion.ai_id == profile.id)).one()
-    version = AIVersion(ai_id=profile.id, version=(top or 0) + 1, config_json=json.dumps(snapshot(profile)), notes=notes)
+    version = AIVersion(
+        ai_id=profile.id, version=(top or 0) + 1, config_json=json.dumps(snapshot(profile)), notes=notes
+    )
     session.add(version)
     return version
 
@@ -222,6 +225,14 @@ def delete_folder(profile: AIProfile) -> bool:
         raise AppError("MYAI_FOLDER_NOT_OWNED", path=str(folder))
     shutil.rmtree(folder)
     return True
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
 
 
 def touch(profile: AIProfile) -> None:

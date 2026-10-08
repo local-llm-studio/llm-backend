@@ -2,17 +2,24 @@ import json
 from pathlib import Path
 
 import pytest
-
+import respx
 from sqlmodel import Session
 
 from app.agent import admin
 from app.db import get_engine
-from app.models import AIVersion
 from app.errors import AppError
+from app.models import AIVersion
 from app.services import myai as service
 
-FINETUNE = {"name": "Lao helper", "method": "finetune", "base_provider": "ollama", "base_model": "qwen3:4b",
-            "system_prompt": "Answer in Lao.", "params": {"temperature": 0.3}, "use_knowledge": True}
+FINETUNE = {
+    "name": "Lao helper",
+    "method": "finetune",
+    "base_provider": "ollama",
+    "base_model": "qwen3:4b",
+    "system_prompt": "Answer in Lao.",
+    "params": {"temperature": 0.3},
+    "use_knowledge": True,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -51,6 +58,7 @@ def test_create_makes_a_folder_a_manifest_and_version_1(client, tmp_path):
 def test_method_rules(client):
     def code(**over):
         return client.post("/api/myai", json={**FINETUNE, **over}).json()["error"]
+
     assert code(base_model="")["params"] == {"field": "base_model"}
     assert code(method="distill")["params"] == {"field": "teacher_model"}
     assert code(method="distill", teacher_provider="myai", teacher_model="nope")["params"] == {"field": "teacher_model"}
@@ -74,6 +82,7 @@ def test_untrained_ai_never_answers_with_its_base_model(client):
     with Session(get_engine()) as s:
         config_version = service.versions(s, ai["id"])[0].id
     from app.models import Chat
+
     with Session(get_engine()) as s:
         row = s.get(Chat, chat)
         row.ai_version_id = config_version
@@ -153,7 +162,10 @@ def test_import_is_untrusted_and_export_has_no_paths(client):
     assert r == {"imported": 1, "skipped": 1}
     newest = client.get("/api/myai").json()["items"][0]
     assert newest["agent_mode"] is False and newest["status"] == "draft"
-    assert client.post("/api/myai/import", json={"format": "other", "ais": []}).json()["error"]["code"] == "PROFILE_INVALID"
+    assert (
+        client.post("/api/myai/import", json={"format": "other", "ais": []}).json()["error"]["code"]
+        == "PROFILE_INVALID"
+    )
 
 
 def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
@@ -168,7 +180,10 @@ def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
     (folder / "ai.json").write_text(json.dumps({"id": "someone-else"}), encoding="utf-8")
     assert client.delete(f"/api/myai/{ai['id']}?delete_files=true").json()["error"]["code"] == "MYAI_FOLDER_NOT_OWNED"
     (folder / "ai.json").write_text(json.dumps({"id": ai["id"]}), encoding="utf-8")
-    assert client.delete(f"/api/myai/{ai['id']}?delete_files=true").json() == {"deleted": ai["id"], "files_deleted": True}
+    assert client.delete(f"/api/myai/{ai['id']}?delete_files=true").json() == {
+        "deleted": ai["id"],
+        "files_deleted": True,
+    }
     assert not folder.exists()
     kept = client.get(f"/api/chats/{chat}").json()
     assert kept["ai_id"] is None and kept["system_prompt"] == "Answer in Lao."
@@ -189,10 +204,75 @@ def test_paths_cannot_leave_the_ai_folder(tmp_path):
 
 
 def test_folder_setting_must_be_an_existing_absolute_folder(client, tmp_path):
-    assert client.patch("/api/settings", json={"myai.folder": "relative/x"}).json()["error"]["code"] == "INVALID_SETTING"
+    assert (
+        client.patch("/api/settings", json={"myai.folder": "relative/x"}).json()["error"]["code"] == "INVALID_SETTING"
+    )
     target = tmp_path / "E-drive"
     target.mkdir()
     assert client.patch("/api/settings", json={"myai.folder": str(target)}).status_code == 200
     ai = _create(client)
     assert Path(ai["folder"]).parent == target
     assert client.get("/api/myai").json()["root"] == str(target)
+
+
+def _export(ai, run="run-001", content=b"GGUF fake model", **over):
+    """What training/export.py leaves in the AI's folder."""
+    import hashlib
+
+    folder = Path(ai["folder"])
+    gguf = folder / f"{ai['slug']}-{run}-Q4_K_M.gguf"
+    gguf.write_bytes(content)
+    record = {
+        "format": "local-llm-studio.ai-version/1",
+        "ai_id": ai["id"],
+        "run": run,
+        "kind": "merged",
+        "file": gguf.name,
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "bytes": len(content),
+        "quantization": "q4_k_m",
+        "base_model": "unsloth/Qwen2.5-0.5B-Instruct",
+        "dataset_card": {"counts": {"train": 30}},
+        "deploy": {"ollama": f"my-ai-{ai['slug']}:{run}"},
+        **over,
+    }
+    (folder / "versions" / run).mkdir(parents=True, exist_ok=True)
+    (folder / "versions" / run / "version.json").write_text(json.dumps(record), encoding="utf-8")
+    return record
+
+
+@respx.mock
+def test_register_an_exported_run_makes_the_ai_usable(client):
+    ai = _create(client)
+    record = _export(ai)
+    assert client.get(f"/api/myai/{ai['id']}/exports").json()[0]["registered"] is False
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    r = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"})
+    assert r.json()["error"] == {"code": "AI_DEPLOY_MISSING", "params": {"model": record["deploy"]["ollama"]}}
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": [{"name": record["deploy"]["ollama"]}]})
+    done = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()
+    assert done["trained"] is True and done["unusable_reason"] is None and done["versions"][-1]["kind"] == "merged"
+    assert client.get(f"/api/myai/{ai['id']}/exports").json()[0]["registered"] is True
+    chat = client.post("/api/chats").json()["id"]
+    used = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()
+    assert (used["provider"], used["model"]) == ("ollama", record["deploy"]["ollama"])
+
+
+def test_register_refuses_a_changed_file_or_someone_elses_record(client):
+    ai = _create(client)
+    _export(ai, sha256="0" * 64)
+    assert (
+        client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["error"]["code"]
+        == "MYAI_HASH_MISMATCH"
+    )
+    _export(ai, run="run-002", ai_id="other")
+    assert (
+        client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-002"}).json()["error"]["code"]
+        == "MYAI_VERSION_INVALID"
+    )
+    _export(ai, run="run-003", file="../../outside.gguf")
+    assert (
+        client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-003"}).json()["error"]["code"]
+        == "MYAI_PATH_OUTSIDE"
+    )
+    assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "../x"}).status_code == 422

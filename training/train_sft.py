@@ -1,0 +1,273 @@
+"""Supervised fine-tuning with QLoRA, the common practice on one consumer GPU: Unsloth loads the
+base model in 4-bit and adds LoRA adapters; TRL's SFTTrainer trains only the adapters on the
+prepared conversations. Progress is printed as JSON lines; checkpoints allow resume; a STOP
+file stops cleanly. Measured VRAM / time / speed and the exact library versions are recorded.
+
+  python -m training.train_sft --config <AI folder>/training/<run>/config.json [--resume]
+
+config.json (written by hand or by the app later; see docs/TRAINING_EXPERIMENT.md):
+  {"ai_folder": "...", "run": "run-001", "base_model": "unsloth/Qwen2.5-0.5B-Instruct",
+   "max_seq_length": 512, "load_in_4bit": true, "lora_r": 16, "lora_alpha": 16,
+   "learning_rate": 2e-4, "epochs": 1, "max_steps": -1, "batch_size": 1, "grad_accum": 8,
+   "warmup_steps": 5, "eval_steps": 25, "save_steps": 25, "seed": 3407,
+   "responses_only": null | {"instruction_part": "...", "response_part": "..."}}
+
+Run it only with chat models unloaded: training needs the GPU memory they hold.
+"""
+
+import argparse
+import json
+import time
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .common import emit, fail, inside, load_ai, write_json
+from .doctor import versions
+
+TARGET_MODULES = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+
+@dataclass
+class Config:
+    ai_folder: str
+    run: str
+    base_model: str
+    max_seq_length: int = 512
+    load_in_4bit: bool = True
+    lora_r: int = 16
+    lora_alpha: int = 16
+    lora_dropout: float = 0.0
+    learning_rate: float = 2e-4
+    epochs: float = 1.0
+    max_steps: int = -1  # > 0 overrides epochs (for a short first run)
+    batch_size: int = 1
+    grad_accum: int = 8
+    warmup_steps: int = 5
+    weight_decay: float = 0.01
+    eval_steps: int = 25
+    save_steps: int = 25
+    save_total_limit: int = 2
+    logging_steps: int = 1
+    seed: int = 3407
+    responses_only: dict[str, str] | None = None
+    target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
+
+    @classmethod
+    def load(cls, path: Path) -> "Config":
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            fail("BAD_CONFIG", path=str(path))
+        known = {f.name for f in fields(cls)}
+        unknown = sorted(set(raw) - known)
+        if unknown:
+            fail("BAD_CONFIG", unknown=unknown)
+        try:
+            cfg = cls(**raw)
+        except TypeError as e:
+            fail("BAD_CONFIG", detail=str(e))
+        cfg.check()
+        return cfg
+
+    def check(self) -> None:
+        if not self.run or not all(c.isalnum() or c in "-_" for c in self.run):
+            fail("BAD_CONFIG", field="run")
+        rules = [
+            (64 <= self.max_seq_length <= 32768, "max_seq_length"),
+            (1 <= self.lora_r <= 256, "lora_r"),
+            (0 < self.learning_rate < 1, "learning_rate"),
+            (self.batch_size >= 1 and self.grad_accum >= 1, "batch_size"),
+            (self.epochs > 0 or self.max_steps > 0, "epochs"),
+            (self.save_steps >= 1 and self.eval_steps >= 1, "save_steps"),
+        ]
+        for ok, name in rules:
+            if not ok:
+                fail("BAD_CONFIG", field=name)
+        if self.responses_only is not None and set(self.responses_only) != {"instruction_part", "response_part"}:
+            fail("BAD_CONFIG", field="responses_only")
+
+
+def run_paths(cfg: Config) -> dict[str, Path]:
+    folder = Path(cfg.ai_folder)
+    run_dir = inside(folder, f"training/{cfg.run}")
+    return {
+        "folder": folder,
+        "train": inside(folder, "datasets/train.jsonl"),
+        "val": inside(folder, "datasets/val.jsonl"),
+        "card": inside(folder, "datasets/card.json"),
+        "run": run_dir,
+        "checkpoints": run_dir / "checkpoints",
+        "adapter": run_dir / "adapter",
+        "stop": run_dir / "STOP",
+        "result": run_dir / "result.json",
+    }
+
+
+def last_checkpoint(folder: Path) -> Path | None:
+    found = sorted(
+        folder.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1
+    )
+    return found[-1] if found else None
+
+
+def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a CUDA GPU and the training libraries
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", required=True, type=Path)
+    ap.add_argument("--resume", action="store_true", help="continue from the last checkpoint of this run")
+    args = ap.parse_args(argv)
+    cfg = Config.load(args.config)
+    paths = run_paths(cfg)
+    ai = load_ai(paths["folder"])
+    for key in ("train", "card"):
+        if not paths[key].is_file():
+            fail("DATASET_MISSING", path=str(paths[key]))
+    paths["run"].mkdir(parents=True, exist_ok=True)
+    paths["stop"].unlink(missing_ok=True)
+    resume_from = last_checkpoint(paths["checkpoints"]) if args.resume else None
+    if args.resume and resume_from is None:
+        fail("NO_CHECKPOINT", run=cfg.run)
+
+    # Unsloth must be imported before transformers / trl so its patches apply.
+    import torch
+    from datasets import load_dataset
+    from transformers import TrainerCallback
+    from trl import SFTConfig, SFTTrainer
+    from unsloth import FastLanguageModel  # noqa: I001
+
+    if not torch.cuda.is_available():
+        fail("NO_CUDA")
+    bf16 = torch.cuda.is_bf16_supported()  # Turing (GTX 16xx / RTX 20xx) has no bf16: fp16 then
+    torch.cuda.reset_peak_memory_stats()
+    started = time.time()
+    emit(
+        "start",
+        run=cfg.run,
+        ai_id=ai["id"],
+        base_model=cfg.base_model,
+        gpu=torch.cuda.get_device_name(0),
+        precision="bf16" if bf16 else "fp16",
+        resume_from=str(resume_from) if resume_from else None,
+    )
+
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        model_name=cfg.base_model, max_seq_length=cfg.max_seq_length, load_in_4bit=cfg.load_in_4bit, dtype=None
+    )
+    model = FastLanguageModel.get_peft_model(
+        model,
+        r=cfg.lora_r,
+        lora_alpha=cfg.lora_alpha,
+        lora_dropout=cfg.lora_dropout,
+        target_modules=cfg.target_modules,
+        bias="none",
+        use_gradient_checkpointing="unsloth",
+        random_state=cfg.seed,
+    )
+
+    def to_text(batch: dict[str, Any]) -> dict[str, list[str]]:
+        # the model's own chat template turns each conversation into the exact training text
+        return {"text": [tokenizer.apply_chat_template(m, tokenize=False) for m in batch["messages"]]}
+
+    files = {"train": str(paths["train"])}
+    if paths["val"].is_file() and paths["val"].stat().st_size:
+        files["validation"] = str(paths["val"])
+    data = load_dataset("json", data_files=files).map(to_text, batched=True)
+    has_val = "validation" in data
+
+    class Progress(TrainerCallback):
+        def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
+            emit(
+                "log",
+                step=state.global_step,
+                max_steps=state.max_steps,
+                epoch=state.epoch,
+                vram_peak_bytes=torch.cuda.max_memory_reserved(),
+                elapsed=round(time.time() - started, 1),
+                **(logs or {}),
+            )
+
+        def on_save(self, args, state, control, **kw):  # noqa: ANN001
+            emit("checkpoint", step=state.global_step)
+
+        def on_step_end(self, args, state, control, **kw):  # noqa: ANN001
+            if paths["stop"].exists():  # the app (or you) asked to stop: save, then end
+                control.should_save = True
+                control.should_training_stop = True
+                emit("stopping", step=state.global_step)
+
+    trainer = SFTTrainer(
+        model=model,
+        processing_class=tokenizer,
+        train_dataset=data["train"],
+        eval_dataset=data["validation"] if has_val else None,
+        args=SFTConfig(
+            output_dir=str(paths["checkpoints"]),
+            dataset_text_field="text",
+            max_length=cfg.max_seq_length,
+            per_device_train_batch_size=cfg.batch_size,
+            gradient_accumulation_steps=cfg.grad_accum,
+            warmup_steps=cfg.warmup_steps,
+            num_train_epochs=cfg.epochs,
+            max_steps=cfg.max_steps,
+            learning_rate=cfg.learning_rate,
+            weight_decay=cfg.weight_decay,
+            lr_scheduler_type="linear",
+            optim="adamw_8bit",
+            fp16=not bf16,
+            bf16=bf16,
+            logging_steps=cfg.logging_steps,
+            eval_strategy="steps" if has_val else "no",
+            eval_steps=cfg.eval_steps,
+            save_strategy="steps",
+            save_steps=cfg.save_steps,
+            save_total_limit=cfg.save_total_limit,
+            seed=cfg.seed,
+            report_to="none",
+        ),
+        callbacks=[Progress()],
+    )
+    if cfg.responses_only:
+        # learn only the answers, not the questions (needs the template's markers)
+        from unsloth.chat_templates import train_on_responses_only
+
+        trainer = train_on_responses_only(trainer, **cfg.responses_only)
+
+    try:
+        stats = trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)
+    except torch.cuda.OutOfMemoryError:
+        fail(
+            "OUT_OF_MEMORY",
+            vram_peak_bytes=torch.cuda.max_memory_reserved(),
+            hint="lower max_seq_length or lora_r, keep batch_size 1, unload chat models",
+        )
+    stopped = paths["stop"].exists()
+    model.save_pretrained(str(paths["adapter"]))
+    tokenizer.save_pretrained(str(paths["adapter"]))
+    metrics = dict(stats.metrics)
+    if has_val and not stopped:
+        metrics.update(trainer.evaluate())
+    elapsed = time.time() - started
+    result = {
+        "ai_id": ai["id"],
+        "run": cfg.run,
+        "status": "stopped" if stopped else "finished",
+        "config": asdict(cfg),
+        "dataset_card": json.loads(paths["card"].read_text(encoding="utf-8")),
+        "gpu": torch.cuda.get_device_name(0),
+        "precision": "bf16" if bf16 else "fp16",
+        "measured": {
+            "seconds": round(elapsed, 1),
+            "vram_peak_bytes": torch.cuda.max_memory_reserved(),
+            "steps": trainer.state.global_step,
+            "train_samples_per_second": metrics.get("train_samples_per_second"),
+        },
+        "metrics": metrics,
+        "versions": versions(),
+        "adapter": str(paths["adapter"].relative_to(paths["folder"])),
+    }
+    write_json(paths["result"], result)
+    emit("done", **{k: result[k] for k in ("run", "status", "measured", "metrics")})
+
+
+if __name__ == "__main__":
+    main()
