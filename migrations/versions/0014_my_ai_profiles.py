@@ -58,7 +58,8 @@ def upgrade() -> None:
         """
     )
     op.execute("ALTER TABLE chats ADD COLUMN ai_id TEXT")
-    op.execute("ALTER TABLE chats ADD COLUMN ai_version_id TEXT")  # no FK: plain columns can be dropped; deleting an AI clears them
+    # no FK on these two: plain columns can be dropped again; deleting an AI clears them
+    op.execute("ALTER TABLE chats ADD COLUMN ai_version_id TEXT")
 
 
 def downgrade() -> None:

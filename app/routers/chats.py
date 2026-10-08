@@ -36,7 +36,16 @@ router = APIRouter()
 
 TITLE_LENGTH = 40
 # What a chat gets from its AI (My AI) and cannot change while the AI is set
-LOCKED_BY_AI = {"system_prompt", "provider", "model", "params", "use_knowledge", "use_memory", "agent_mode", "pivot_lang"}
+LOCKED_BY_AI = {
+    "system_prompt",
+    "provider",
+    "model",
+    "params",
+    "use_knowledge",
+    "use_memory",
+    "agent_mode",
+    "pivot_lang",
+}
 
 
 class ChatPatch(BaseModel):
