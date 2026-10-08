@@ -198,6 +198,9 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
         return FileResponse(index)
 
 
+SHUTDOWN_SECONDS = 5  # longest wait for open connections when the app stops
+
+
 def run() -> None:
     import uvicorn
 
@@ -223,7 +226,15 @@ def run() -> None:
         write_runtime_file(settings.data_dir, port)
         log.info("Data folder: %s", settings.data_dir)
         log.info("Open http://127.0.0.1:%d", port)
-        uvicorn.run(create_app(settings, port), host="127.0.0.1", port=port, log_level="warning")
+        # Without a limit, shutting down waits forever for open connections (a browser tab polling
+        # or reading a stream), the process never exits and keeps app.lock: start.bat then fails.
+        uvicorn.run(
+            create_app(settings, port),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            timeout_graceful_shutdown=SHUTDOWN_SECONDS,
+        )
     finally:
         lock.release()
 
