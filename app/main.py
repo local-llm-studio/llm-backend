@@ -26,6 +26,7 @@ from .routers import (
     backup,
     chats,
     compare,
+    evals,
     health,
     io,
     knowledge,
@@ -39,6 +40,8 @@ from .routers import (
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
+from .services import evals as eval_service
+from .services.evals import EvalRunner
 from .services.pulls import PullManager
 from .system import SystemCache, free_vram_bytes
 from .voice.models import Downloads
@@ -100,6 +103,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         recovered = recover_interrupted(engine)
         mark_interrupted(engine)
         attachments.cleanup(engine, cfg.data_dir)
+        eval_service.mark_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
@@ -110,6 +114,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.approvals.cancel()
         app.state.pulls.shutdown()
         app.state.indexer.shutdown()
+        app.state.evals.shutdown()
         engine.dispose()
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -118,6 +123,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
     app.state.approvals = Approvals()
+    app.state.evals = EvalRunner(get_engine)
     app.state.agent_protected = protected_folders(cfg.data_dir)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
@@ -143,6 +149,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(templates.router)
     app.include_router(memories.router)
     app.include_router(attachments.router)
+    app.include_router(evals.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

@@ -203,3 +203,54 @@ class Attachment(SQLModel, table=True):
     sha256: str
     text: str | None = None
     created_at: datetime = Field(default_factory=now)
+
+
+# Phase 7 item 34: evaluation suite.
+class EvalSet(SQLModel, table=True):
+    __tablename__ = "eval_sets"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    created_at: datetime = Field(default_factory=now)
+
+
+class EvalItem(SQLModel, table=True):
+    __tablename__ = "eval_items"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    set_id: str = Field(foreign_key="eval_sets.id", ondelete="CASCADE", index=True)
+    ordinal: int = 0
+    prompt: str
+    reference: str = ""
+    checks_json: str = "[]"  # [{"type": "contains"|"regex"|"exact", "value": str}]
+    language: str = ""
+    tags: str = "[]"
+
+
+class EvalRun(SQLModel, table=True):
+    __tablename__ = "eval_runs"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    set_id: str = Field(foreign_key="eval_sets.id", ondelete="CASCADE", index=True)
+    models_json: str = "[]"  # [{"provider", "model"}]
+    judge_json: str | None = None  # {"provider", "model"} or null
+    status: str = "running"
+    error_json: str | None = None
+    started_at: datetime = Field(default_factory=now)
+    finished_at: datetime | None = None
+
+
+class EvalResult(SQLModel, table=True):
+    __tablename__ = "eval_results"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    run_id: str = Field(foreign_key="eval_runs.id", ondelete="CASCADE", index=True)
+    item_id: str | None = Field(default=None, foreign_key="eval_items.id", ondelete="SET NULL")
+    model: str
+    provider: str = ""
+    prompt: str = ""  # copied, so results outlive edits of the set
+    output: str = ""
+    error_code: str | None = None
+    latency_ms: int | None = None
+    tokens_per_sec: float | None = None
+    auto_score: float | None = None
+    checks_json: str | None = None  # per-check pass/fail
+    manual_rating: str | None = None  # 'good' | 'ok' | 'bad' — the main score
+    judge_score: float | None = None  # 1-5 from an LLM judge: a hint, never ground truth
+    notes: str = ""
