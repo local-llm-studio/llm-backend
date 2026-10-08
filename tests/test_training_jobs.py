@@ -108,6 +108,8 @@ def test_a_job_runs_every_step_and_registers_the_result(client, fake_env):
     assert "Unsloth: a line that is not JSON" in done["log"]
     cfg = json.loads((Path(ai["folder"]) / "training/run-001/config.json").read_text())
     assert cfg["base_model"] == BODY["base_model"] and cfg["max_steps"] == 3
+    # a known model family: only the answers are learned (its chat markers)
+    assert cfg["responses_only"]["response_part"] == "<|im_start|>assistant" + chr(10)
     runs = client.get(f"/api/myai/{ai['id']}/runs").json()
     assert runs[0]["run"] == "run-001" and runs[0]["status"] == "finished" and runs[0]["exported"]
     assert client.get("/api/myai").json()["items"][0]["trained"] is True
@@ -288,3 +290,14 @@ def test_an_interrupted_move_leaves_the_source_whole_and_starts_again(tmp_path, 
     move_tools.main(["--to", str(dst), "--from", str(src)])  # starts again
     assert (dst / ".venv-train" / "Scripts" / "python.exe").is_file() and not (src / ".venv-train").exists()
     assert not (dst / ".venv-train.partial").exists()
+
+
+def test_base_model_list(client):
+    models = client.get("/api/training/base-models").json()
+    repos = [m["repo"] for m in models]
+    assert repos[0] == "unsloth/Qwen2.5-0.5B-Instruct" and len(repos) == len(set(repos)) >= 8
+    assert all({"repo", "params_b", "license", "answers_only"} <= m.keys() for m in models)
+    from app.services import training_catalog
+
+    assert training_catalog.responses_only("someone/custom-model") is None  # unknown family: whole text
+    assert training_catalog.responses_only("unsloth/gemma-3-1b-it")["response_part"] == "<start_of_turn>model" + chr(10)

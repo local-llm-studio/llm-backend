@@ -205,6 +205,8 @@ class TrainParams:
     learning_rate: float = 2e-4
     unload_models: bool = True
     resume_run: str | None = None  # continue this run from its last checkpoint
+    # learn only the answers: chat markers of the model family (training_catalog), or None
+    responses_only: dict[str, str] | None = None
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
@@ -355,6 +357,7 @@ class TrainingManager:
                     "eval_steps": 25,
                     "save_steps": 25,
                     "seed": 3407,
+                    "responses_only": p.responses_only,
                 }
                 (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
             if p.unload_models:

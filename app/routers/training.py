@@ -19,7 +19,7 @@ from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat
 from ..providers import get_provider
 from ..services import myai as myai_service
-from ..services import setup_tasks
+from ..services import setup_tasks, training_catalog
 from ..services import training as service
 from . import settings as settings_router
 from .deps import SessionDep
@@ -119,7 +119,7 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
         with Session(get_engine()) as s:
             return await register_run(s, _profile(s, ai_id), run)
 
-    params = service.TrainParams(**body.model_dump())
+    params = service.TrainParams(**body.model_dump(), responses_only=training_catalog.responses_only(body.base_model))
     job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
     return job.to_dict()
 
@@ -128,6 +128,15 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
 def stop(request: Request) -> dict:
     job = _manager(request).stop()
     return {"job": job.to_dict() if job else None}
+
+
+@router.get("/api/training/base-models")
+def base_models() -> list[dict]:
+    """Base models to train from, checked on Hugging Face (license tag, size)."""
+    return [
+        {k: v for k, v in m.items() if k != "template"} | {"answers_only": bool(m["template"])}
+        for m in training_catalog.BASE_MODELS
+    ]
 
 
 @router.get("/api/training/setup")
