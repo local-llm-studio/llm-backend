@@ -143,8 +143,15 @@ other GPU programs.
 - Writes `<slug>-run-001-Q4_K_M.gguf` in the AI folder (LM Studio lists it under `my-ai/<slug>`),
   and `versions\run-001\version.json` + `Modelfile`; `--ollama` runs `ollama create
   my-ai-<slug>:run-001`.
-- If Unsloth's GGUF step fails on Windows, use `--method llamacpp --llama-cpp <llama.cpp folder>`
-  (merged 16-bit model → `convert_hf_to_gguf.py` → `llama-quantize`).
+- If Unsloth's GGUF step fails or hangs on Windows (on the 4 GB PC its download of llama.cpp's
+  `source.tar.gz` stayed at 0 bytes), use `--method llamacpp --llama-cpp .llama.cpp`
+  (merged 16-bit model → `convert_hf_to_gguf.py` → `llama-quantize`). Set the folder up once:
+  ```
+  git clone --depth 1 https://github.com/ggml-org/llama.cpp .llama.cpp
+  ```
+  and put `llama-quantize.exe` (with its DLLs) in `.llama.cppin`: from a llama.cpp Windows
+  release zip, or from the prebuilt files Unsloth already unpacked under
+  `%USERPROFILE%\.unsloth\.llama_cpp_prebuilt_*\extracted`.
 
 Then in the app: **My AI > the AI > Train > Register**. The app checks that the record belongs
 to the AI and the file is inside its folder with the recorded SHA-256, then looks for the model in
