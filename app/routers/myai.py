@@ -128,10 +128,19 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
                 "notes": v.notes,
                 "sha256": v.sha256,
                 "created_at": v.created_at.isoformat(),
+                # where a trained version runs (to evaluate or chat with it)
+                **_deployed_on(v),
             }
             for v in service.versions(session, p.id)
         ]
     return out
+
+
+def _deployed_on(v: AIVersion) -> dict[str, Any]:
+    if v.kind not in service.TRAINED_KINDS:
+        return {"deploy_provider": None, "deploy_model": None}
+    cfg = json.loads(v.config_json or "{}")
+    return {"deploy_provider": cfg.get("deploy_provider"), "deploy_model": cfg.get("deploy_model")}
 
 
 def _create(request: Request, session: Session, fields: dict[str, Any], notes: str = "") -> AIProfile:
@@ -151,7 +160,7 @@ def _create(request: Request, session: Session, fields: dict[str, Any], notes: s
 @router.get("/api/myai")
 def list_ais(request: Request, session: SessionDep) -> dict:
     items = session.exec(select(AIProfile).order_by(col(AIProfile.updated_at).desc()))
-    return {"root": str(_root(request, session)), "items": [to_dict(session, p) for p in items]}
+    return {"root": str(_root(request, session)), "items": [to_dict(session, p, with_versions=True) for p in items]}
 
 
 @router.post("/api/myai")

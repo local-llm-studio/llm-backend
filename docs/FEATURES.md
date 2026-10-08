@@ -127,15 +127,21 @@ how. In short:
   model, never through its base model, so an AI that is not trained yet cannot chat. In chat, the
   provider **My AI** lists your AIs; while one is chosen its settings are locked (edit them in
   My AI) and the chat keeps the version it started with.
-- **Training** (scripts, run outside the app for now; guide: `TRAINING_EXPERIMENT.md`):
-  `training/setup_env.ps1` makes a separate `.venv-train` (CUDA PyTorch + Unsloth);
-  `training.doctor` checks the GPU, CUDA, bf16, VRAM, disk and libraries; `training.prepare`
-  cleans, de-duplicates and splits a dataset (evaluation items excluded); `training.train_sft`
-  runs QLoRA with Unsloth + TRL (JSON progress, checkpoints, STOP file, resume, measured VRAM and
-  time); `training.export` writes a GGUF into the AI's folder (LM Studio layout) and can
-  `ollama create` it. **My AI > Train** shows the commands for that AI and registers an exported
-  run after checking its SHA-256 and that LM Studio (or Ollama) lists the model. An AI can never
-  turn on Agent mode beyond Settings; an imported AI starts as a draft with Agent mode off.
+- **Training** (My AI > Train; scripts in `training/`, guide `TRAINING_EXPERIMENT.md`):
+  - *Training data* per AI in `datasets/source/`: **Add from Review answers** (corrected answers
+    and answers rated good, redacted best effort) and **Use as training data** under a Compare
+    answer (edit it first if needed; marked with the model that wrote it).
+  - *Evaluation set* per AI (Edit): its questions are never trained on (`--exclude`), and
+    **Compare versions** runs it on the base model and the trained versions in Evaluate.
+  - *Training job*: **Check this PC** (the doctor), then **Start training** runs doctor → prepare →
+    QLoRA training (Unsloth + TRL) → GGUF export → register, one job at a time, as child processes
+    of `.venv-train` (or the setting `training.python`). Live step, loss and VRAM; Stop saves a
+    checkpoint; an interrupted run can be resumed; chat models can be unloaded first. A running
+    job shows in the status bar in every mode.
+  - The GGUF goes into the AI's folder (LM Studio layout), so LM Studio lists it; registering
+    checks its SHA-256 and finds it in LM Studio (or Ollama). An AI answers in chat only with its
+    trained model, never through its base model. An AI can never turn on Agent mode beyond
+    Settings; an imported AI starts as a draft with Agent mode off.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
   this?" card under the answer: Accept, Edit or Reject); passwords, keys and ID numbers trigger
   a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within

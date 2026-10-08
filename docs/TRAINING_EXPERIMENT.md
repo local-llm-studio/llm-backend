@@ -1,5 +1,9 @@
 # Training experiment (PHASE9.md item 55)
 
+> Since this experiment, the same steps run inside the app: **My AI > Train** (data, Check this
+> PC, Start training with live progress, Stop / Resume, Register, Compare versions). This guide
+> stays for running them by hand and for what was measured.
+
 Goal: one real, small fine-tune on this PC, outside the app, to get **measured** numbers
 (VRAM, time, speed, quality change) and the exact library versions. The in-app training jobs
 (items 56-57) are built only on top of what this run proves.
