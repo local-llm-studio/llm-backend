@@ -4,7 +4,7 @@ A backup is one zip:
 - manifest.json: format, app version, Alembic revision, row counts, what is included.
 - app.db: a consistent snapshot made with SQLite's backup API, so it can be taken while the app
   runs. Every table is in it: chats, settings (Agent allowlists and policies too), corrections,
-  and the later tables (templates, memories, evaluations, attachments metadata).
+  and the later tables (memories, evaluations, attachments metadata).
 - Optional folders: chat_logs/, knowledge/ (documents and vectors), attachments/.
 Models (DATA_DIR/models) are never included. No password protection (the user's choice).
 
@@ -45,7 +45,7 @@ def _counts(db: Path) -> dict:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         return {
             t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-            for t in COUNTED + ("prompt_templates", "memories")
+            for t in COUNTED + ("memories",)
             if t in tables
         }  # noqa: S608 — fixed names
     finally:

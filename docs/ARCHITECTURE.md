@@ -24,7 +24,7 @@ packages yet; that happens only when a second app really starts.
 ## Studio (this app only)
 
 Chats and the message tree (`routers/chats.py`, `services/chat_tree.py`, streaming, summaries,
-titles), review and corrections, My AI templates, memory, compare, attachments, share and
+titles), review and corrections, memory, compare, attachments, share and
 export, stats, the Studio settings and pages.
 
 ## Rules

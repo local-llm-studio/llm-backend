@@ -37,7 +37,6 @@ from .routers import (
     providers,
     review,
     stats,
-    templates,
     translate,
     updates,
     voice,
@@ -158,7 +157,6 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(agent.router)
     app.include_router(stats.router)
     app.include_router(backup.router)
-    app.include_router(templates.router)
     app.include_router(memories.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)

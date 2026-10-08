@@ -12,8 +12,8 @@ allowed) the Agent badge:
 
 - **Chat** (Alt+1): conversations, and what chats use: Memory, Knowledge, Review answers,
   Models.
-- **Create & Train** (Alt+2): Overview (this computer's GPU, VRAM, RAM and disk), **My AI**,
-  Compare, Evaluate models, Usage stats. Training is not built yet.
+- **Create & Train** (Alt+2): Overview (this computer's GPU, VRAM, RAM and disk), Compare,
+  Evaluate models, Usage stats. Training is not built yet.
 - The app comes back to the last mode and page after a restart.
 - **Settings** (one page, in tabs): General, Providers, Voice, System, Agent (with the Activity
   log), Data and backup, Updates and about.
@@ -131,18 +131,11 @@ how. In short:
   from what the chats already store. CSV export; "Clear stats" forgets times and token counts
   only.
 - **Backup** (Settings > Backup): one zip with a consistent snapshot of the database (chats,
-  settings including Agent rules, templates, memories, evaluations) and optionally `chat_logs`,
+  settings including Agent rules, memories, evaluations) and optionally `chat_logs`,
   Knowledge documents and attachments. Never models. Daily or weekly backups to a folder you
   choose, keeping the newest N. **Restore** shows a preview first, backs up the current data,
   runs `PRAGMA integrity_check`, refuses a backup from a newer version and migrates an older one.
   No password protection (by choice: keep the zip somewhere safe).
-- **My AI** (was the prompt library): an assistant is a system prompt plus, optionally, a
-  provider, model, temperature, and whether its chats use your documents, memory, Agent mode and
-  the Lao pivot translation. **Create AI** asks what it should do (chat, translator, coding
-  helper, ask my documents, custom), suggests models that fit that purpose and this PC (from the
-  Models catalog and your GPU memory), and can add a small test set to *Evaluate models*. Nothing
-  is trained. Starters are added once in the UI language; new chat from an AI (the ▾ next to New
-  chat), Save as template (chat panel), JSON import/export.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
   this?" card under the answer: Accept, Edit or Reject); passwords, keys and ID numbers trigger
   a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within

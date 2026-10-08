@@ -163,27 +163,6 @@ class ToolCall(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
-class PromptTemplate(SQLModel, table=True):
-    """Prompt library (Phase 7 item 30). `tags` is a JSON list of strings."""
-
-    __tablename__ = "prompt_templates"
-    id: str = Field(default_factory=new_id, primary_key=True)
-    name: str
-    system_prompt: str = ""
-    provider: str | None = None
-    model: str | None = None
-    params_json: str = "{}"
-    tags: str = "[]"
-    # My AI: what chats started from this template use (applied when the chat is created).
-    use_knowledge: bool = False
-    use_memory: bool = True
-    agent_mode: bool = False  # only applied while Agent mode is allowed (policy.gate)
-    pivot_lang: str = ""
-    purpose: str = ""  # chat | translator | coding | documents | custom (Create AI wizard)
-    created_at: datetime = Field(default_factory=now)
-    updated_at: datetime = Field(default_factory=now)
-
-
 class Memory(SQLModel, table=True):
     """A fact the user approved (Phase 7 item 36). `tags` is a JSON list of strings."""
 

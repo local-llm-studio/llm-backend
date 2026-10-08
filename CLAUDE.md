@@ -110,8 +110,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - `routers/stats.py` (SQL aggregates of `messages`, days on the PC's clock), `services/backup.py`
     + `routers/backup.py` (SQLite backup API, safe zip extraction, `inspect` before `restore`,
     hourly `scheduled_backups` task; restore disposes and re-inits the engine).
-  - `routers/templates.py` (starters seeded by the frontend so the text is translated),
-    `routers/memories.py` + `services/memory.py` (`<remember>` tags are moved out of the saved
+  - `routers/memories.py` + `services/memory.py` (`<remember>` tags are moved out of the saved
     answer into `messages.memory_proposals`; nothing is saved without the user).
   - `services/attachments.py` + `routers/attachments.py`: magic-byte typing, files per sha256,
     document text in the row, images only when `Provider.supports_vision`; attachments taint
@@ -144,7 +143,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge), `0006` (agent), then Phase 7: `0007` templates, `0008` memories, `0009` attachments, `0010` evals, `0011` pivot.
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge), `0006` (agent), then Phase 7: `0007` templates, `0008` memories, `0009` attachments, `0010` evals, `0011` pivot, `0012` (template flags) and `0013` (drops `prompt_templates`: the prompt library was removed).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.

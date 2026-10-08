@@ -136,3 +136,10 @@ def test_0003_upgrade_keeps_data_and_fts_and_downgrades(tmp_path):
     engine = make_engine(db)
     assert "corrections" not in set(inspect(engine).get_table_names())
     engine.dispose()
+
+
+def test_prompt_library_removed(tmp_path, client):
+    # 0013 drops the prompt templates; their API is gone too
+    _, engine = _setup(tmp_path)
+    assert "prompt_templates" not in inspect(engine).get_table_names()
+    assert client.get("/api/templates").status_code in (404, 405)

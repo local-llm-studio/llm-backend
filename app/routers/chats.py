@@ -137,33 +137,15 @@ def put_tags(chat_id: str, body: TagsBody, session: SessionDep) -> dict:
     return chat_detail(session, chat)
 
 
-class NewChat(BaseModel):
-    template_id: str | None = None  # start from a prompt-library template
-
-
 @router.post("/api/chats")
-def create_chat(session: SessionDep, body: NewChat | None = None) -> dict:
-    """New chats inherit the last system prompt, provider and model used, or take a template's."""
+def create_chat(session: SessionDep) -> dict:
+    """New chats inherit the last system prompt, provider and model used."""
     s = settings_router.read_all(session)
     chat = Chat(
         system_prompt=s["chat.last_system_prompt"],
         provider=s["chat.last_provider"] or "ollama",
         model=s["chat.last_model"] or None,
     )
-    if body and body.template_id:
-        from ..models import PromptTemplate
-
-        t = session.get(PromptTemplate, body.template_id)
-        if t is None:
-            raise AppError("TEMPLATE_NOT_FOUND", 404, template_id=body.template_id)
-        chat.system_prompt = t.system_prompt
-        chat.params_json = t.params_json
-        if t.provider:
-            chat.provider, chat.model = t.provider, t.model
-        chat.use_knowledge, chat.use_memory, chat.pivot_lang = t.use_knowledge, t.use_memory, t.pivot_lang
-        # Agent mode only while it is allowed (master switch on, not administrator).
-        cfg = agent_config.read(session)
-        chat.agent_mode = t.agent_mode and agent_policy.gate(cfg, True, agent_admin.is_elevated()) is None
     session.add(chat)
     session.commit()
     session.refresh(chat)
