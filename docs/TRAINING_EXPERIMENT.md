@@ -36,6 +36,23 @@ Measured on 2026-10-08 on the 4 GB laptop: GTX 1650 Ti, 4 GB VRAM, compute capab
 CPU-only torch, so training needs its own environment. Free VRAM was about 1 GB while LM Studio
 held a model: **unload chat models before training.**
 
+### Measured: first run (pipeline test), 2026-10-08
+
+| | |
+|---|---|
+| PC | GTX 1650 Ti 4 GB, compute 7.5, driver 610.88, Windows 11, Python 3.11.2 |
+| Libraries | torch 2.14.1+cu126, unsloth 2026.10.3, trl 1.13.0, peft 0.21.2, transformers 5.17.0, bitsandbytes 0.50.2 |
+| Base model | `unsloth/Qwen2.5-0.5B-Instruct`, 4-bit, LoRA r 16, max_seq_length 512, fp16 |
+| Data | 44 English test records (36 train / 4 val / 4 test), written only to test the pipeline |
+| Steps | 30 (batch 1 x grad_accum 4), about 3.1 s per step after the first |
+| Time | 119 s in total (94 s training) |
+| Peak VRAM | 1.03 GB (0.96 GiB) |
+| Loss | train 0.68, eval 1.00 |
+| Adapter | 45 MB |
+
+This proves the pipeline runs on 4 GB; it says nothing about quality (tiny test data). The
+first run's step 1 was slow (about 36 s) while Unsloth compiled.
+
 ## 1. Training environment (downloads several GB; run it yourself)
 
 Install first: the NVIDIA driver, and Visual Studio Build Tools with *Desktop development with
