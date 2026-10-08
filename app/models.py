@@ -187,6 +187,7 @@ class AIProfile(SQLModel, table=True):
     agent_mode: bool = False  # applied to a chat only while Agent mode is allowed
     pivot_lang: str = ""
     license_note: str = ""  # what the user wrote about the base / teacher licenses
+    eval_set_id: str | None = None  # its evaluation set: never trained on, used to compare versions
     status: str = "draft"  # draft | ready | archived
     folder: str
     created_at: datetime = Field(default_factory=now)

@@ -1,6 +1,6 @@
 """My AI (PHASE9.md): list, create, edit (a new version each time), duplicate, archive, delete,
-import and export of the user's own models. Training is not built yet: a profile records how
-the model is to be made, and chats use its base model with its settings."""
+import and export of the user's own models, their training data and evaluation set, and the
+registration of trained versions. Chats answer only with an AI's trained model."""
 
 import asyncio
 import json
@@ -13,8 +13,9 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import AIProfile, AIVersion, Chat, new_id
+from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
+from ..services import corrections
 from ..services import myai as service
 from . import settings as settings_router
 from .chats import _clean_params
@@ -41,6 +42,7 @@ class ProfileBody(BaseModel):
     agent_mode: bool = False
     pivot_lang: Literal["", "en", "th"] = ""
     license_note: str = Field(default="", max_length=2000)
+    eval_set_id: str | None = None
 
 
 class StatusBody(BaseModel):
@@ -74,6 +76,8 @@ def _check(session: Session, body: ProfileBody, self_id: str | None = None) -> d
     if body.teacher_provider == "myai" and teacher:
         if body.teacher_model == self_id or session.get(AIProfile, body.teacher_model) is None:
             raise AppError("PROFILE_INVALID", field="teacher_model")
+    if body.eval_set_id and session.get(EvalSet, body.eval_set_id) is None:
+        raise AppError("EVAL_SET_NOT_FOUND", 404, set_id=body.eval_set_id)
     if body.agent_mode and service.agent_blocked(session):
         raise AppError("PROFILE_PERMISSION_EXCEEDED", 403, field="agent_mode")
     fields = body.model_dump(exclude={"params"})
@@ -106,6 +110,7 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
         "agent_mode": p.agent_mode,
         "pivot_lang": p.pivot_lang,
         "license_note": p.license_note,
+        "eval_set_id": p.eval_set_id,
         "status": p.status,
         "folder": p.folder,
         "version": last.version if last else 0,
@@ -228,7 +233,7 @@ def update_ai(ai_id: str, body: ProfileBody, session: SessionDep) -> dict:
 def duplicate_ai(ai_id: str, request: Request, session: SessionDep) -> dict:
     src = _get(session, ai_id)
     fields = {k: getattr(src, k) for k in service.CONFIG_FIELDS}
-    fields.update(name=f"{src.name} (2)"[:80], license_note=src.license_note)
+    fields.update(name=f"{src.name} (2)"[:80], license_note=src.license_note, eval_set_id=src.eval_set_id)
     if fields["agent_mode"] and service.agent_blocked(session):
         fields["agent_mode"] = False
     return to_dict(session, _create(request, session, fields, notes=f"copy of {src.name}"), with_versions=True)
@@ -402,3 +407,55 @@ async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -
     session.commit()
     service.write_manifest(session, profile)
     return to_dict(session, profile, with_versions=True)
+
+
+# --- Training data of an AI (Compare, Review answers) ------------------------------------------
+
+
+class Message(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1, max_length=50_000)
+
+
+class RecordBody(BaseModel):
+    messages: list[Message] = Field(min_length=2, max_length=50)
+    # where the answer came from; a model's answer is marked so its license can be checked
+    source_kind: Literal["human", "compare", "teacher"] = "human"
+    source_model: str | None = Field(default=None, max_length=300)
+
+
+class FromReviewBody(BaseModel):
+    sources: list[Literal["corrections", "thumbs_up"]] = Field(min_length=1, max_length=2)
+
+
+@router.get("/api/myai/{ai_id}/dataset")
+def get_dataset(ai_id: str, session: SessionDep) -> dict:
+    return service.dataset_summary(_get(session, ai_id))
+
+
+@router.post("/api/myai/{ai_id}/dataset/records")
+def add_record(ai_id: str, body: RecordBody, session: SessionDep) -> dict:
+    """One conversation (question + chosen or corrected answer) into datasets/source/collected.jsonl."""
+    profile = _get(session, ai_id)
+    messages = [m.model_dump() for m in body.messages]
+    service.check_messages(messages)
+    meta = {"source_kind": body.source_kind, "source_model": body.source_model, "added_at": now().isoformat()}
+    service.append_records(profile, "collected.jsonl", [{"messages": messages, "meta": meta}])
+    return service.dataset_summary(profile)
+
+
+@router.post("/api/myai/{ai_id}/dataset/from-review")
+def add_from_review(ai_id: str, body: FromReviewBody, session: SessionDep) -> dict:
+    """Corrected answers and answers rated good (Review answers), redacted best effort, as
+    datasets/source/review.jsonl (replaced each time, so nothing is counted twice)."""
+    profile = _get(session, ai_id)
+    text, _ = corrections.dataset(session, list(body.sources), redact_text=True)
+    service.write_source(profile, "review.jsonl", text)
+    return service.dataset_summary(profile)
+
+
+@router.delete("/api/myai/{ai_id}/dataset/files/{name}")
+def remove_dataset_file(ai_id: str, name: str, session: SessionDep) -> dict:
+    profile = _get(session, ai_id)
+    service.remove_source(profile, name)
+    return service.dataset_summary(profile)

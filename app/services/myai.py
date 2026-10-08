@@ -25,7 +25,7 @@ from ..agent import admin as agent_admin
 from ..agent import config as agent_config
 from ..agent import policy as agent_policy
 from ..errors import AppError
-from ..models import AIProfile, AIVersion, Chat, now
+from ..models import AIProfile, AIVersion, Chat, EvalItem, now
 
 MANIFEST = "ai.json"
 MANIFEST_FORMAT = "local-llm-studio.ai/1"
@@ -233,6 +233,72 @@ def sha256_file(path: Path) -> str:
         while block := f.read(1 << 20):
             h.update(block)
     return h.hexdigest()
+
+
+# Training data the app collects for an AI (Compare, Review answers, by hand). JSONL lines of
+# {"messages": [...], "meta": {...}}; training/prepare.py reads "messages" and ignores "meta".
+SOURCE_DIR = "datasets/source"
+SOURCE_FILE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.jsonl$")
+ROLES = {"system", "user", "assistant"}
+NL = chr(10)  # JSONL line ends: LF on every OS
+
+
+def check_messages(messages: list[dict[str, Any]]) -> None:
+    ok = bool(messages) and all(
+        isinstance(m, dict) and m.get("role") in ROLES and isinstance(m.get("content"), str) and m["content"].strip()
+        for m in messages
+    )
+    if not ok or messages[-1]["role"] != "assistant" or not any(m["role"] == "user" for m in messages):
+        raise AppError("DATASET_INVALID")
+
+
+def append_records(profile: AIProfile, file: str, records: list[dict[str, Any]]) -> int:
+    path = file_in(profile, f"{SOURCE_DIR}/{file}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline=NL) as f:
+        for r in records:
+            f.write(json.dumps(r, ensure_ascii=False) + NL)
+    return len(records)
+
+
+def write_source(profile: AIProfile, file: str, text: str) -> None:
+    path = file_in(profile, f"{SOURCE_DIR}/{file}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline=NL)
+
+
+def dataset_summary(profile: AIProfile) -> dict[str, Any]:
+    """The source files (records per file) and, if prepared, the last split's card."""
+    folder = Path(profile.folder) / SOURCE_DIR
+    files = []
+    for p in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
+        with p.open(encoding="utf-8-sig") as f:
+            files.append({"name": p.name, "records": sum(1 for line in f if line.strip()), "bytes": p.stat().st_size})
+    card_path = Path(profile.folder) / "datasets" / "card.json"
+    try:
+        card = json.loads(card_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        card = None
+    return {"files": files, "records": sum(f["records"] for f in files), "card": card}
+
+
+def remove_source(profile: AIProfile, file: str) -> None:
+    if not SOURCE_FILE.fullmatch(file):
+        raise AppError("DATASET_INVALID")
+    file_in(profile, f"{SOURCE_DIR}/{file}").unlink(missing_ok=True)
+
+
+def write_eval_exclude(session: Session, profile: AIProfile) -> Path | None:
+    """The AI's evaluation set as eval/eval-set.jsonl, given to prepare as --exclude so its
+    questions are never trained on."""
+    if not profile.eval_set_id:
+        return None
+    items = session.exec(select(EvalItem).where(EvalItem.set_id == profile.eval_set_id)).all()
+    path = file_in(profile, "eval/eval-set.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = (json.dumps({"prompt": i.prompt, "reference": i.reference}, ensure_ascii=False) + NL for i in items)
+    path.write_text("".join(lines), encoding="utf-8", newline=NL)
+    return path
 
 
 def touch(profile: AIProfile) -> None:

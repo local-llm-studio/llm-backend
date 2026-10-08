@@ -312,3 +312,49 @@ def test_lm_studio_match_needs_one_clear_candidate():
     ]
     assert match_lmstudio(two_sizes, rec, "lao-a1") == "lao-a1"  # same size twice: the name decides
     assert match_lmstudio([{"publisher": "Qwen", "key": "x", "size_bytes": 10}], rec, "lao-a1") is None
+
+
+def test_training_data_from_compare_and_review(client):
+    ai = _create(client)
+    good = {
+        "messages": [{"role": "user", "content": "ສະບາຍດີ"}, {"role": "assistant", "content": "ສະບາຍດີ!"}],
+        "source_kind": "compare",
+        "source_model": "qwen3-4b",
+    }
+    summary = client.post(f"/api/myai/{ai['id']}/dataset/records", json=good).json()
+    assert summary["files"] == [{"name": "collected.jsonl", "records": 1, "bytes": summary["files"][0]["bytes"]}]
+    line = json.loads((Path(ai["folder"]) / "datasets/source/collected.jsonl").read_text(encoding="utf-8"))
+    assert line["meta"]["source_model"] == "qwen3-4b" and line["messages"][1]["content"] == "ສະບາຍດີ!"
+    no_answer = {"messages": [{"role": "user", "content": "q"}, {"role": "user", "content": "q2"}]}
+    assert (
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json=no_answer).json()["error"]["code"]
+        == "DATASET_INVALID"
+    )
+    # Review answers: corrected answers become review.jsonl (replaced, not appended)
+    client.post("/api/corrections", json={"question": "2+2?", "corrected_answer": "4"})
+    for _ in range(2):
+        summary = client.post(f"/api/myai/{ai['id']}/dataset/from-review", json={"sources": ["corrections"]}).json()
+    review = next(f for f in summary["files"] if f["name"] == "review.jsonl")
+    assert review["records"] == 1 and summary["records"] == 2
+    assert client.delete(f"/api/myai/{ai['id']}/dataset/files/review.jsonl").json()["records"] == 1
+    assert client.delete(f"/api/myai/{ai['id']}/dataset/files/..%5Cai.json").status_code in (400, 404)
+
+
+def test_eval_set_is_linked_and_written_for_exclusion(client):
+    from sqlmodel import Session as S
+
+    from app.db import get_engine
+    from app.models import AIProfile
+
+    eval_set = client.post(
+        "/api/evals/sets", json={"name": "Lao", "items": [{"prompt": "ລາວ?", "reference": "ແມ່ນ"}]}
+    ).json()
+    assert (
+        client.post("/api/myai", json={**FINETUNE, "eval_set_id": "nope"}).json()["error"]["code"]
+        == "EVAL_SET_NOT_FOUND"
+    )
+    ai = _create(client, eval_set_id=eval_set["id"])
+    assert ai["eval_set_id"] == eval_set["id"]
+    with S(get_engine()) as s:
+        path = service.write_eval_exclude(s, s.get(AIProfile, ai["id"]))
+    assert json.loads(path.read_text(encoding="utf-8")) == {"prompt": "ລາວ?", "reference": "ແມ່ນ"}
