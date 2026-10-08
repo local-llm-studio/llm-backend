@@ -134,3 +134,10 @@ def test_export_names_follow_lmstudio_and_ollama_layouts():
     assert export.ollama_name("lao-helper-a1b2c3d4", "Run-001") == "my-ai-lao-helper-a1b2c3d4:run-001"
     assert export.gguf_name("lao-a1", "run-001", "q4_k_m") == "lao-a1-run-001-Q4_K_M.gguf"
     assert export.modelfile("lao-a1-run-001-Q4_K_M.gguf") == "FROM ../../lao-a1-run-001-Q4_K_M.gguf\n"
+
+
+def test_unsloth_is_imported_before_transformers_and_trl():
+    # Unsloth patches transformers / trl when it is imported; a sorter must not move it below them.
+    src = (Path(__file__).parents[1] / "training" / "train_sft.py").read_text(encoding="utf-8")
+    first = src.index("from unsloth import")
+    assert first < src.index("from transformers import") and first < src.index("from trl import")

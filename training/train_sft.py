@@ -128,12 +128,15 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     if args.resume and resume_from is None:
         fail("NO_CHECKPOINT", run=cfg.run)
 
-    # Unsloth must be imported before transformers / trl so its patches apply.
+    # Unsloth must be imported before transformers / trl so its patches apply. The isort markers
+    # stop ruff from sorting it below them.
+    # isort: off
+    from unsloth import FastLanguageModel
     import torch
     from datasets import load_dataset
     from transformers import TrainerCallback
     from trl import SFTConfig, SFTTrainer
-    from unsloth import FastLanguageModel  # noqa: I001
+    # isort: on
 
     if not torch.cuda.is_available():
         fail("NO_CUDA")
