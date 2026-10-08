@@ -101,6 +101,50 @@ how. In short:
   (e.g. `google/gemma-4-e2b`), Ollama models whose `/api/show` lists `tools`. For other models the
   switch explains why it is off. Small local models make mistakes; that is why everything asks.
 
+## Daily-use features (Phase 7)
+
+- **Usage stats** (chart icon): replies, tokens, average tok/s and time per model and per day,
+  from what the chats already store. CSV export; "Clear stats" forgets times and token counts
+  only.
+- **Backup** (Settings > Backup): one zip with a consistent snapshot of the database (chats,
+  settings including Agent rules, templates, memories, evaluations) and optionally `chat_logs`,
+  Knowledge documents and attachments. Never models. Daily or weekly backups to a folder you
+  choose, keeping the newest N. **Restore** shows a preview first, backs up the current data,
+  runs `PRAGMA integrity_check`, refuses a backup from a newer version and migrates an older one.
+  No password protection (by choice: keep the zip somewhere safe).
+- **Prompt library**: templates with a system prompt and optional provider, model and
+  temperature; starters (Lao-Thai translator, code reviewer, summarizer, Lao writing helper)
+  are added once in the UI language. New chat from a template (the ▾ next to New chat), Save as
+  template (chat panel), JSON import/export.
+- **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
+  this?" card under the answer: Accept, Edit or Reject); passwords, keys and ID numbers trigger
+  a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within
+  a token budget.
+- **Attachments** (📎 or drop on the composer): images go only to models that can see them (LM
+  Studio "vision", Ollama `/api/show`); otherwise the composer says why. PDF, Word, text and code
+  files are read into the message as untrusted text (PDF/Word need the `rag` extra). Files are
+  stored once in `DATA_DIR\attachments`. Share leaves images out by default and can strip
+  EXIF/GPS.
+- **Evaluate models** (flask icon): your own prompt sets in Lao, Thai and English, run against
+  several models one after another (each unloaded before the next). **Your rating is the
+  score**; automatic checks (contains, regex, exact) and an optional LLM judge are hints only.
+  Runs over time and CSV export.
+- **Lao pivot translation** (`translate` extra, chat panel): a Lao question goes to the model in
+  English or Thai and the answer comes back in Lao; both texts are kept (toggle under the
+  message). Model: [MADLAD-400-3B-MT](https://huggingface.co/google/madlad400-3b-mt),
+  **Apache-2.0**, as an int8 CTranslate2 conversion (`Nextcloud-AI/madlad400-3b-mt-ct2-int8`,
+  pinned revision, about 3.0 GB), downloaded only when you press Download. Mistakes add up
+  across the steps: run the same evaluation set directly and through the pivot to decide.
+  NLLB-200 was not used because its license (CC-BY-NC) forbids commercial use.
+- **Hands-free voice**: turns itself off after 5/10/30 minutes without speech (default 10), a
+  mic indicator in the status bar whenever the mic is open, and optional **Talk over replies**
+  (barge-in; off by default because speakers can trigger it). No wake word: openWakeWord's
+  pre-trained models are CC BY-NC-SA (non-commercial) and English only.
+- **Updates** (Settings > Updates): off by default. When on, checks the release feed (GitHub
+  Releases of the download page) sending only the version number, shows the notes, downloads on
+  request, checks SHA-256 against the release's `SHA256SUMS`, and never installs by itself: the
+  desktop app backs up first and opens the installer.
+
 ## Review answers (teach the model your corrections)
 
 Local models do not learn from chats on their own. The **Review answers** page (✓ icon in the left

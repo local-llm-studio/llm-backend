@@ -42,6 +42,10 @@ DEFAULTS: dict[str, Any] = {
     "desktop.close_to_tray": True,
     "desktop.start_with_windows": False,
     "desktop.mic_shortcut": "Ctrl+Alt+M",
+    # Update check: off by default; when on, only the app version is sent to this feed
+    "updates.enabled": False,
+    "updates.feed_url": "https://api.github.com/repos/Tompmk/local-llm-studio-download/releases/latest",
+    "updates.last_check": "",
     # First-run setup wizard was completed or skipped
     "app.setup_done": False,
     # Long-term memory: the model may suggest facts to remember (the user still decides)
@@ -99,6 +103,10 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         raise AppError("INVALID_SETTING", key=key)
     if key.endswith(".base_url"):
         return validate_base_url(str(value), host_allowlist)
+    if key == "updates.feed_url":
+        from ..services.updates import check_feed_url
+
+        return check_feed_url(str(value))
     if key == "desktop.mic_shortcut" and value:
         if not isinstance(value, str) or not SHORTCUT.match(value):
             raise AppError("INVALID_SETTING", key=key)

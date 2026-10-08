@@ -38,6 +38,7 @@ from .routers import (
     stats,
     templates,
     translate,
+    updates,
     voice,
 )
 from .routers import settings as settings_router
@@ -46,6 +47,7 @@ from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
+from .services.updates import Updater
 from .system import SystemCache, free_vram_bytes
 from .translate.service import Translator
 from .voice.models import Downloads
@@ -138,6 +140,8 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.tts = LaoTTS(models_root)
     app.state.translator = Translator(models_root)
     app.state.installer = Installer()
+    app.state.updater = Updater(cfg.data_dir / "updates")
+    app.state.update_release = None
     app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
@@ -159,6 +163,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(evals.router)
     app.include_router(translate.router)
     app.include_router(extras.router)
+    app.include_router(updates.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

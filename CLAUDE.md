@@ -106,6 +106,27 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     `PUT /api/agent/settings` (`agent/config.py`), never by `PATCH /api/settings`.
   - Approve/deny routes are `async def` (they resolve a future on the event loop). TestClient
     buffers SSE, so HTTP tests send the message in a thread and approve from the main thread.
+- Phase 7 (`PHASE7.md`; items 39/40 not built, no LAN access):
+  - `routers/stats.py` (SQL aggregates of `messages`, days on the PC's clock), `services/backup.py`
+    + `routers/backup.py` (SQLite backup API, safe zip extraction, `inspect` before `restore`,
+    hourly `scheduled_backups` task; restore disposes and re-inits the engine).
+  - `routers/templates.py` (starters seeded by the frontend so the text is translated),
+    `routers/memories.py` + `services/memory.py` (`<remember>` tags are moved out of the saved
+    answer into `messages.memory_proposals`; nothing is saved without the user).
+  - `services/attachments.py` + `routers/attachments.py`: magic-byte typing, files per sha256,
+    document text in the row, images only when `Provider.supports_vision`; attachments taint
+    Agent turns. Share: `include_images` / `strip_image_metadata`.
+  - `services/evals.py` (`EvalRunner` in `app.state.evals`, one model at a time, unload between)
+    and `routers/evals.py`; the manual rating is the score.
+  - `translate/` (`Translator` in `app.state.translator`, MADLAD via CTranslate2, the `translate`
+    extra; download through `voice.models.Downloads` kind "translate" with a pinned revision).
+    `_start_reply` translates Lao questions when `chats.pivot_lang` is set; `_snapshot` feeds the
+    model the pivot texts of earlier turns.
+  - `extras.py` (fixed pip lists for the setup wizard; a test checks them against pyproject),
+    `security.SecurityHeaders` (strict CSP unless a route sets its own), `services/updates.py`
+    (off by default, only the version is sent, SHA256SUMS required, redirects only to GitHub
+    hosts, never installs).
+  - `tests/conftest.py` also turns `memory.propose` off (it adds a note to every system prompt).
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
   reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
@@ -120,7 +141,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge) and `0006` (agent).
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge), `0006` (agent), then Phase 7: `0007` templates, `0008` memories, `0009` attachments, `0010` evals, `0011` pivot.
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.
@@ -129,7 +150,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
 
 - Never call anything except the configured local providers. No chat content or system info may
   leave the machine. No share links or LAN access; sharing only produces files.
-- Optional features sit behind extras (`voice`, `rag`, `agent` in `pyproject.toml`). The core must import and
+- Optional features sit behind extras (`voice`, `rag`, `agent`, `translate` in `pyproject.toml`). The core must import and
   run without them, and must return a clear `*_EXTRA_MISSING` code instead of failing.
 - `GET /api/system` (Phase 2) must return an explicit `unavailable` status with a reason, never 0
   or invented values.
