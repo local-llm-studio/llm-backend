@@ -16,6 +16,7 @@ from sqlmodel import col, delete, select
 from ..agent import admin, audit, loop, policy
 from ..agent import config as agent_config
 from ..agent.approvals import APPROVAL_SECONDS
+from ..agent.files import INSTALL_COMMAND, has_send2trash
 from ..agent.tools import REGISTRY
 from ..errors import AppError
 from ..models import Chat, ToolCall
@@ -34,6 +35,8 @@ def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
         "protected": request.app.state.agent_protected,
         "approval_seconds": APPROVAL_SECONDS,
         "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],
+        # The `agent` extra (send2trash) is needed for delete only.
+        "extra": {"installed": has_send2trash(), "install_command": INSTALL_COMMAND},
     }
 
 

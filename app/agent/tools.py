@@ -21,6 +21,9 @@ class ToolContext:
     config: AgentConfig
     protected: list[str]
     chat_id: str
+    # What the dialog showed (and the user approved). A tool that changes files computes its
+    # preview again before acting and refuses if anything differs (CHANGED_SINCE_APPROVAL).
+    approved_preview: dict | None = None
 
 
 @dataclass

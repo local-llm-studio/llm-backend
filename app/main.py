@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .agent import builtin  # noqa: F401 — registers the agent tools
+from .agent import builtin, files  # noqa: F401 — registers the agent tools
 from .agent.approvals import Approvals
 from .agent.paths import protected_folders
 from .config import Settings, settings

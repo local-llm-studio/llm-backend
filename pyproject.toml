@@ -38,6 +38,10 @@ rag = [
   "pypdf>=5.0",               # PDF text
   "defusedxml>=0.7",          # DOCX XML without entity-expansion attacks
 ]
+# Phase 6 (Agent mode): delete sends to the Recycle Bin, never deletes permanently.
+agent = [
+  "send2trash>=1.8",          # 2.1.0 on PyPI 2026-10-08
+]
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]

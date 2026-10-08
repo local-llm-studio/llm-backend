@@ -239,7 +239,7 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
     started = time.monotonic()
     status, error, output = "done", None, ""
     try:
-        output = await _run_tool(tool, args, ToolContext(cfg, run.protected, run.chat_id), stop)
+        output = await _run_tool(tool, args, ToolContext(cfg, run.protected, run.chat_id, preview), stop)
     except _Stopped:
         audit.update(run.engine, call_id, status="cancelled", duration_ms=int((time.monotonic() - started) * 1000))
         raise
