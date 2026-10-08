@@ -88,6 +88,8 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
     if session is not None:
         sibs = siblings(session, m)
         d["version"] = {"index": [s.id for s in sibs].index(m.id) + 1, "count": len(sibs), "ids": [s.id for s in sibs]}
+        if m.role == "user":
+            d["attachments"] = _attachments(session, m.id)
         if m.role == "assistant":
             d["tool_calls"] = _tool_calls(session, m.id)
             c = session.exec(select(Correction).where(Correction.message_id == m.id)).first()
@@ -169,3 +171,9 @@ def _tool_calls(session: Session, message_id: str) -> list[dict]:
 
     rows = session.exec(select(ToolCall).where(ToolCall.message_id == message_id).order_by(col(ToolCall.created_at)))
     return [to_dict(r) for r in rows]
+
+
+def _attachments(session: Session, message_id: str) -> list[dict]:
+    from ..routers.attachments import for_messages, to_dict
+
+    return [to_dict(a) for a in for_messages(session, [message_id]).get(message_id, [])]

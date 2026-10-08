@@ -22,6 +22,7 @@ from .rag.indexer import Indexer, mark_interrupted
 from .rag.store import VectorStore
 from .routers import (
     agent,
+    attachments,
     backup,
     chats,
     compare,
@@ -98,6 +99,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         engine = init_engine(cfg.db_path)
         recovered = recover_interrupted(engine)
         mark_interrupted(engine)
+        attachments.cleanup(engine, cfg.data_dir)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
@@ -140,6 +142,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(backup.router)
     app.include_router(templates.router)
     app.include_router(memories.router)
+    app.include_router(attachments.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

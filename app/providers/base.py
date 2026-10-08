@@ -133,6 +133,16 @@ class Provider:
         """Whether this model is known to handle tool calls. False when unsure."""
         return False
 
+    async def supports_vision(self, model: str) -> bool:
+        """Whether this model accepts images. False when unsure."""
+        return False
+
+    def user_message_with_images(self, text: str, images: list[tuple[str, str]]) -> dict:
+        """A user message with images given as (mime, base64), OpenAI format."""
+        parts: list[dict] = [{"type": "text", "text": text}]
+        parts += [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in images]
+        return {"role": "user", "content": parts}
+
     def assistant_tool_message(self, text: str, calls: list[ToolCallRequest]) -> dict:
         """The model's turn that asked for tools, as sent back in the next request (OpenAI format)."""
         return {

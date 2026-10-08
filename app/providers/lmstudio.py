@@ -48,11 +48,16 @@ class LMStudioProvider(Provider):
 
     async def supports_tools(self, model: str) -> bool:
         """Only models LM Studio marks as trained for tool use. Older versions do not say: False."""
-        native = await self._native_models()
-        for m in native or []:
+        return bool((await self._model_capabilities(model)).get("trained_for_tool_use"))
+
+    async def supports_vision(self, model: str) -> bool:
+        return bool((await self._model_capabilities(model)).get("vision"))
+
+    async def _model_capabilities(self, model: str) -> dict:
+        for m in await self._native_models() or []:
             if m.get("key") == model:
-                return bool((m.get("capabilities") or {}).get("trained_for_tool_use"))
-        return False
+                return m.get("capabilities") or {}
+        return {}
 
     async def _native_models(self) -> list[dict] | None:
         """Models from /api/v1/models, or None if this LM Studio version does not have it."""

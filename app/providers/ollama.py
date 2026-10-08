@@ -111,6 +111,15 @@ class OllamaProvider(Provider):
 
     async def supports_tools(self, model: str) -> bool:
         """POST /api/show lists the model's capabilities; "tools" means it was made for tool calls."""
+        return "tools" in await self._capabilities(model)
+
+    async def supports_vision(self, model: str) -> bool:
+        return "vision" in await self._capabilities(model)
+
+    def user_message_with_images(self, text: str, images: list[tuple[str, str]]) -> dict:
+        return {"role": "user", "content": text, "images": [data for _mime, data in images]}
+
+    async def _capabilities(self, model: str) -> list[str]:
         try:
             async with self.client() as c:
                 r = await c.post("/api/show", json={"model": model})
@@ -118,7 +127,7 @@ class OllamaProvider(Provider):
             raise self.unreachable() from e
         if r.status_code != 200:
             raise self._error(r.status_code, r.text, model)
-        return "tools" in (r.json().get("capabilities") or [])
+        return list(r.json().get("capabilities") or [])
 
     def assistant_tool_message(self, text: str, calls: list[ToolCallRequest]) -> dict:
         return {

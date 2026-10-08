@@ -187,3 +187,19 @@ class Memory(SQLModel, table=True):
     source_chat_id: str | None = Field(default=None, foreign_key="chats.id", ondelete="SET NULL")
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
+
+
+class Attachment(SQLModel, table=True):
+    """A file or image added to a message (Phase 7 item 32). `path` is relative to DATA_DIR."""
+
+    __tablename__ = "attachments"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    message_id: str | None = Field(default=None, foreign_key="messages.id", ondelete="CASCADE", index=True)
+    kind: str  # 'image' | 'document'
+    filename: str
+    mime: str
+    size: int
+    path: str
+    sha256: str
+    text: str | None = None
+    created_at: datetime = Field(default_factory=now)

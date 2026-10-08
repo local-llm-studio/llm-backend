@@ -24,6 +24,8 @@ class ShareBody(BaseModel):
     include_versions: bool = False
     show_meta: bool = True
     redact: bool = True
+    include_images: bool = False
+    strip_image_metadata: bool = True
 
 
 @router.get("/api/chats/{chat_id}/export")
@@ -71,6 +73,6 @@ async def import_chats(request: Request, session: SessionDep, filename: str = ""
 
 
 @router.post("/api/chats/{chat_id}/share")
-def share_chat(chat_id: str, body: ShareBody, session: SessionDep) -> dict:
+def share_chat(chat_id: str, body: ShareBody, request: Request, session: SessionDep) -> dict:
     chat = chat_tree.get_chat(session, chat_id)
-    return share.build(session, chat, share.ShareOptions(**body.model_dump()))
+    return share.build(session, chat, share.ShareOptions(**body.model_dump()), request.app.state.cfg.data_dir)

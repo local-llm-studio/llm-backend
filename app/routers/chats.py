@@ -21,10 +21,12 @@ from ..models import Chat, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
+from ..services import attachments as attachment_service
 from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services.streaming import request_stop, sse, stream_reply
+from . import attachments as attachments_router
 from . import memories as memories_router
 from . import settings as settings_router
 from .deps import SessionDep
@@ -51,6 +53,7 @@ class ChatPatch(BaseModel):
 class NewMessage(BaseModel):
     content: str = Field(min_length=1)
     parent_id: str | None = None  # default: the chat's active leaf
+    attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # files from the composer
     source: Literal["text", "voice"] = "text"  # voice turns are treated more strictly in Agent mode
 
 
@@ -320,6 +323,19 @@ def _start_reply(
     path = chat_tree.path_to(session, parent.id)
     # Plain copies: the database session is closed while the reply streams.
     snap_path = [_snapshot(m) for m in path]
+    # Attachments: document text goes into its message (untrusted, labeled); images only with
+    # the newest user message, and only if the model can see them (checked in prepare()).
+    files = attachments_router.for_messages(session, [m.id for m in path if m.role == "user"])
+    for m in snap_path:
+        docs = [(a.filename, a.text or "") for a in files.get(m.id, []) if a.kind == "document"]
+        if docs:
+            m.content = f"{m.content}\n\n{attachment_service.documents_block(docs)}"
+    images = [
+        (a.mime, request.app.state.cfg.data_dir / a.path, a.filename)
+        for a in files.get(parent.id, [])
+        if a.kind == "image"
+    ]
+    vision = {"ok": False}
     snap_chat = SimpleNamespace(
         system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
     )
@@ -335,7 +351,16 @@ def _start_reply(
         if want_memory:
             history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
         history = corrections.with_examples(history, matches)
-        return rag_prompt.with_excerpts(history, sources["items"])
+        history = rag_prompt.with_excerpts(history, sources["items"])
+        if images and history and history[-1]["role"] == "user":
+            if vision["ok"]:
+                pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
+                history[-1] = provider.user_message_with_images(history[-1]["content"], pics)
+            else:
+                names = ", ".join(name for _, _, name in images)
+                note = f"[The user attached images ({names}), but this model cannot see images.]"
+                history[-1] = {**history[-1], "content": f"{history[-1]['content']}\n\n{note}"}
+        return history
 
     is_chat = chat.kind == "chat"
     want_title = is_chat and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
@@ -394,6 +419,12 @@ def _start_reply(
                     s.add(msg)
                     s.commit()
             start["assistant_message"]["sources"] = sources
+        if images:
+            try:
+                vision["ok"] = await provider.supports_vision(model)
+            except AppError:
+                vision["ok"] = False
+            start["vision"] = vision["ok"]
         if want_agent:
             with Session(engine) as s:
                 c = s.get(Chat, chat_id)
@@ -428,7 +459,8 @@ def _start_reply(
                 approvals=request.app.state.approvals,
                 protected=request.app.state.agent_protected,
                 voice=voice,
-                tainted=bool(sources["items"]),  # document excerpts are untrusted content too
+                # Document excerpts and attached files are untrusted content too.
+                tainted=bool(sources["items"]) or bool(files.get(parent.id)),
             )
             history = agent_loop.with_instruction(build_history(), cfg)
             replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))
@@ -469,6 +501,8 @@ def send_message(chat_id: str, body: NewMessage, request: Request, session: Sess
         raise AppError("MESSAGE_NOT_FOUND", 404, message_id=parent_id)
     user = Message(chat_id=chat.id, parent_id=parent_id, role="user", content=body.content, input_source=body.source)
     session.add(user)
+    session.flush()
+    attachments_router.link(session, body.attachment_ids, user.id)
     if not chat.title:
         chat.title = " ".join(body.content.split())[:TITLE_LENGTH]
     session.flush()
@@ -501,6 +535,7 @@ def edit_and_resend(message_id: str, body: EditBody, request: Request, session: 
     edited = Message(chat_id=chat.id, parent_id=original.parent_id, role="user", content=body.content)
     session.add(edited)
     session.flush()
+    attachments_router.copy_to(session, original.id, edited.id)
     return _start_reply(request, session, chat, edited)
 
 
@@ -554,6 +589,7 @@ def branch(message_id: str, request: Request, session: SessionDep) -> dict:
         )
         session.add(copy)
         session.flush()
+        attachments_router.copy_to(session, m.id, copy.id)
         parent_id = copy.id
     chat.active_leaf_id = parent_id
     session.add(chat)
