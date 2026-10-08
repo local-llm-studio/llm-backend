@@ -67,3 +67,31 @@ def test_new_chat_from_template(client):
     plain = client.post("/api/chats").json()  # without a body, as before
     assert plain["id"] != chat["id"]
     assert client.post("/api/chats", json={"template_id": "nope"}).json()["error"]["code"] == "TEMPLATE_NOT_FOUND"
+
+
+def test_my_ai_flags_apply_to_new_chats(client, monkeypatch):
+    from app.agent import admin
+
+    monkeypatch.setattr(admin, "is_elevated", lambda: False)
+    t = client.post(
+        "/api/templates",
+        json=body(purpose="documents", use_knowledge=True, use_memory=False, agent_mode=True, pivot_lang="en"),
+    ).json()
+    assert (t["purpose"], t["use_knowledge"], t["use_memory"], t["agent_mode"], t["pivot_lang"]) == (
+        "documents",
+        True,
+        False,
+        True,
+        "en",
+    )
+    chat = client.post("/api/chats", json={"template_id": t["id"]}).json()
+    # Agent mode is not allowed yet (master switch off), so the chat starts without it.
+    assert (chat["use_knowledge"], chat["use_memory"], chat["pivot_lang"], chat["agent_mode"]) == (
+        True,
+        False,
+        "en",
+        False,
+    )
+    client.put("/api/agent/settings", json={"enabled": True})
+    assert client.post("/api/chats", json={"template_id": t["id"]}).json()["agent_mode"] is True
+    assert client.post("/api/templates", json=body(purpose="evil")).status_code == 422

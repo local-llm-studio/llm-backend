@@ -160,6 +160,10 @@ def create_chat(session: SessionDep, body: NewChat | None = None) -> dict:
         chat.params_json = t.params_json
         if t.provider:
             chat.provider, chat.model = t.provider, t.model
+        chat.use_knowledge, chat.use_memory, chat.pivot_lang = t.use_knowledge, t.use_memory, t.pivot_lang
+        # Agent mode only while it is allowed (master switch on, not administrator).
+        cfg = agent_config.read(session)
+        chat.agent_mode = t.agent_mode and agent_policy.gate(cfg, True, agent_admin.is_elevated()) is None
     session.add(chat)
     session.commit()
     session.refresh(chat)

@@ -174,6 +174,12 @@ class PromptTemplate(SQLModel, table=True):
     model: str | None = None
     params_json: str = "{}"
     tags: str = "[]"
+    # My AI: what chats started from this template use (applied when the chat is created).
+    use_knowledge: bool = False
+    use_memory: bool = True
+    agent_mode: bool = False  # only applied while Agent mode is allowed (policy.gate)
+    pivot_lang: str = ""
+    purpose: str = ""  # chat | translator | coding | documents | custom (Create AI wizard)
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 

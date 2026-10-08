@@ -6,7 +6,7 @@ translated text): GET reports `seeded`, POST /api/templates/seed adds them the f
 """
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -32,6 +32,11 @@ class TemplateBody(BaseModel):
     model: str | None = Field(default=None, max_length=300)
     params: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list, max_length=10)
+    use_knowledge: bool = False
+    use_memory: bool = True
+    agent_mode: bool = False
+    pivot_lang: Literal["", "en", "th"] = ""
+    purpose: Literal["", "chat", "translator", "coding", "documents", "custom"] = ""
 
 
 def to_dict(t: PromptTemplate) -> dict:
@@ -43,6 +48,11 @@ def to_dict(t: PromptTemplate) -> dict:
         "model": t.model,
         "params": json.loads(t.params_json or "{}"),
         "tags": json.loads(t.tags or "[]"),
+        "use_knowledge": t.use_knowledge,
+        "use_memory": t.use_memory,
+        "agent_mode": t.agent_mode,
+        "pivot_lang": t.pivot_lang,
+        "purpose": t.purpose,
         "created_at": t.created_at.isoformat(),
         "updated_at": t.updated_at.isoformat(),
     }
@@ -58,6 +68,8 @@ def _apply(t: PromptTemplate, body: TemplateBody) -> PromptTemplate:
     t.model = (body.model or "").strip() or None
     t.params_json = json.dumps(_clean_params(body.params))
     t.tags = json.dumps(tags, ensure_ascii=False)
+    t.use_knowledge, t.use_memory, t.agent_mode = body.use_knowledge, body.use_memory, body.agent_mode
+    t.pivot_lang, t.purpose = body.pivot_lang, body.purpose
     t.updated_at = now()
     return t
 
