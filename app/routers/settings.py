@@ -34,6 +34,14 @@ DEFAULTS: dict[str, Any] = {
     "rag.embed_provider": "ollama",
     "rag.embed_model": "",
     "rag.top_k": 4,
+    # Backups (Settings > Backup): "" = DATA_DIR/backups
+    "backup.folder": "",
+    "backup.schedule": "off",
+    "backup.keep": 7,
+    "backup.include_chat_logs": True,
+    "backup.include_knowledge": False,
+    "backup.include_attachments": True,
+    "backup.last_scheduled": "",
     "voice.whisper_model": config.settings.whisper_model,
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",
@@ -55,6 +63,8 @@ CHOICES = {
     "voice.mic_sensitivity": {"low", "medium", "high"},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
+    "backup.schedule": {"off", "daily", "weekly"},
+    "backup.keep": {3, 7, 14, 30},
 }
 
 
@@ -73,6 +83,11 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         raise AppError("INVALID_SETTING", key=key)
     if key.endswith(".base_url"):
         return validate_base_url(str(value), host_allowlist)
+    if key == "backup.folder" and value:
+        folder = Path(str(value))
+        if not folder.is_absolute() or not folder.is_dir():
+            raise AppError("INVALID_SETTING", key=key)
+        return str(folder)
     if isinstance(value, bool) != isinstance(DEFAULTS[key], bool) or not isinstance(value, type(DEFAULTS[key])):
         raise AppError("INVALID_SETTING", key=key)
     return value
