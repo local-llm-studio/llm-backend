@@ -120,7 +120,7 @@ other GPU programs.
 ## 4. Export and import
 
 ```
-.venv-train\Scripts\python -m training.export --ai "<AI folder>" --run run-001 --quant q4_k_m --ollama
+.venv-train\Scripts\python -m training.export --ai "<AI folder>" --run run-001 --quant q4_k_m [--ollama]
 ```
 
 - Writes `<slug>-run-001-Q4_K_M.gguf` in the AI folder (LM Studio lists it under `my-ai/<slug>`),
@@ -129,9 +129,11 @@ other GPU programs.
 - If Unsloth's GGUF step fails on Windows, use `--method llamacpp --llama-cpp <llama.cpp folder>`
   (merged 16-bit model → `convert_hf_to_gguf.py` → `llama-quantize`).
 
-Then in the app: **My AI > the AI > Trained versions > Register**. The app checks that the
-record belongs to the AI, the file is inside its folder with the recorded SHA-256, and Ollama has
-the model. From then on, chats with provider *My AI* answer with this model.
+Then in the app: **My AI > the AI > Train > Register**. The app checks that the record belongs
+to the AI and the file is inside its folder with the recorded SHA-256, then looks for the model in
+**LM Studio** first (LM Studio does not report paths: an entry with publisher `my-ai` and the
+file's size or the AI's name; open LM Studio's My Models once so it picks the file up), then in
+Ollama (if `--ollama` was used). From then on, chats with provider *My AI* answer with this model.
 
 ## 5. Measure and record
 

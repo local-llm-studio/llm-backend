@@ -246,9 +246,13 @@ def test_register_an_exported_run_makes_the_ai_usable(client):
     ai = _create(client)
     record = _export(ai)
     assert client.get(f"/api/myai/{ai['id']}/exports").json()[0]["registered"] is False
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)  # LM Studio not running
     respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
     r = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"})
-    assert r.json()["error"] == {"code": "AI_DEPLOY_MISSING", "params": {"model": record["deploy"]["ollama"]}}
+    assert r.json()["error"] == {
+        "code": "AI_DEPLOY_MISSING",
+        "params": {"model": f"my-ai/{ai['slug']}/{record['file']}"},
+    }
     respx.get("http://localhost:11434/api/tags").respond(json={"models": [{"name": record["deploy"]["ollama"]}]})
     done = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()
     assert done["trained"] is True and done["unusable_reason"] is None and done["versions"][-1]["kind"] == "merged"
@@ -276,3 +280,35 @@ def test_register_refuses_a_changed_file_or_someone_elses_record(client):
         == "MYAI_PATH_OUTSIDE"
     )
     assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "../x"}).status_code == 422
+
+
+@respx.mock
+def test_register_finds_the_file_in_lm_studio(client):
+    ai = _create(client)
+    record = _export(ai)
+    other = {"type": "llm", "publisher": "Qwen", "key": "qwen3-4b", "size_bytes": record["bytes"]}
+    ours = {"type": "llm", "publisher": "my-ai", "key": ai["slug"], "size_bytes": record["bytes"]}
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": [other]})
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    assert (
+        client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["error"]["code"]
+        == "AI_DEPLOY_MISSING"
+    )
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": [other, ours]})
+    done = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()
+    assert done["trained"] is True
+    chat = client.post("/api/chats").json()["id"]
+    used = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()
+    assert (used["provider"], used["model"]) == ("lmstudio", ai["slug"])
+
+
+def test_lm_studio_match_needs_one_clear_candidate():
+    from app.routers.myai import match_lmstudio
+
+    rec = {"file": "lao-a1-run-001-Q4_K_M.gguf", "bytes": 10}
+    two_sizes = [
+        {"publisher": "my-ai", "key": "lao-a1", "size_bytes": 10},
+        {"publisher": "my-ai", "key": "other-b2", "size_bytes": 10},
+    ]
+    assert match_lmstudio(two_sizes, rec, "lao-a1") == "lao-a1"  # same size twice: the name decides
+    assert match_lmstudio([{"publisher": "Qwen", "key": "x", "size_bytes": 10}], rec, "lao-a1") is None

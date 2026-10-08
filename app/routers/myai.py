@@ -308,13 +308,52 @@ def list_exports(ai_id: str, session: SessionDep) -> list[dict]:
 
 class RegisterBody(BaseModel):
     run: str = Field(pattern=rf"^{RUN.pattern}$")  # anchored: pydantic patterns search anywhere
+    # where the exported model is looked for; "auto" tries LM Studio, then Ollama
+    provider: Literal["auto", "lmstudio", "ollama"] = "auto"
+
+
+def match_lmstudio(models: list[dict], record: dict[str, Any], slug: str) -> str | None:
+    """LM Studio does not report file paths. The GGUF sits in models/my-ai/<slug>/, so its entry
+    has publisher "my-ai"; among those, the one with the recorded file size, else the one whose
+    key names this AI's slug or file."""
+    stem = Path(str(record.get("file") or "")).stem.lower()
+    ours = [
+        m for m in models if str(m.get("publisher", "")).lower() == "my-ai" or slug in str(m.get("key", "")).lower()
+    ]
+    by_size = [m for m in ours if record.get("bytes") and m.get("size_bytes") == record["bytes"]]
+    by_name = [m for m in ours if stem and stem in str(m.get("key", "")).lower()] or [
+        m for m in ours if slug in str(m.get("key", "")).lower()
+    ]
+    found = by_size if len(by_size) == 1 else by_name if len(by_name) == 1 else []
+    return str(found[0]["key"]) if found else None
+
+
+async def _deployed(session: Session, record: dict[str, Any], slug: str, provider: str) -> tuple[str, str] | None:
+    """(provider, model name) where the exported model can be used now, or None."""
+    if provider in ("auto", "lmstudio"):
+        try:
+            native = await get_provider("lmstudio", session).native_models()  # type: ignore[attr-defined]
+        except AppError:
+            native = None  # LM Studio is not running
+        key = match_lmstudio(native or [], record, slug)
+        if key:
+            return "lmstudio", key
+    if provider in ("auto", "ollama"):
+        name = (record.get("deploy") or {}).get("ollama")
+        try:
+            installed = {m.name for m in await get_provider("ollama", session).list_models()}
+        except AppError:
+            installed = set()
+        if isinstance(name, str) and name and (name in installed or f"{name}:latest" in installed):
+            return "ollama", name
+    return None
 
 
 @router.post("/api/myai/{ai_id}/register")
 async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -> dict:
     """Make an exported training run a trained version: the record must belong to this AI, the
-    GGUF must be inside its folder with the recorded SHA-256, and the model must exist in Ollama.
-    Then chats can use the AI (they answer with this model, never the base model)."""
+    GGUF must be inside its folder with the recorded SHA-256, and LM Studio or Ollama must list
+    the model. Then chats can use the AI (they answer with this model, never the base model)."""
     profile = _get(session, ai_id)
     record_path = service.file_in(profile, f"versions/{body.run}/version.json")
     try:
@@ -332,15 +371,13 @@ async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -
     for v in service.versions(session, profile.id):
         if v.sha256 == sha:
             return to_dict(session, profile, with_versions=True)  # already registered
-    model = (record.get("deploy") or {}).get("ollama")
-    if not isinstance(model, str) or not model:
-        raise AppError("MYAI_VERSION_INVALID", run=body.run)
-    installed = {m.name for m in await get_provider("ollama", session).list_models()}
-    if model not in installed and f"{model}:latest" not in installed:
-        raise AppError("AI_DEPLOY_MISSING", 409, model=model)
+    deployed = await _deployed(session, record, Path(profile.folder).name, body.provider)
+    if deployed is None:
+        raise AppError("AI_DEPLOY_MISSING", 409, model=f"my-ai/{Path(profile.folder).name}/{gguf.name}")
+    deploy_provider, model = deployed
     top = max((v.version for v in service.versions(session, profile.id)), default=0)
     config = {
-        "deploy_provider": "ollama",
+        "deploy_provider": deploy_provider,
         "deploy_model": model,
         "run": body.run,
         "base_model": record.get("base_model"),

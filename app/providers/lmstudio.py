@@ -72,6 +72,10 @@ class LMStudioProvider(Provider):
             raise self.http_error(r.status_code, r.text)
         return r.json().get("models", [])
 
+    async def native_models(self) -> list[dict] | None:
+        """The full /api/v1/models entries (publisher, key, size_bytes, ...), or None."""
+        return await self._native_models()
+
     async def list_models(self) -> list[ModelInfo]:
         native = await self._native_models()
         self.native_api = native is not None
