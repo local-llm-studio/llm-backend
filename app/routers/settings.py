@@ -48,8 +48,9 @@ DEFAULTS: dict[str, Any] = {
     "updates.last_check": "",
     # First-run setup wizard was completed or skipped
     "app.setup_done": False,
-    # Long-term memory: the model may suggest facts to remember (the user still decides)
-    "memory.propose": True,
+    # Long-term memory: the model may suggest facts to remember (the user still decides). Off by
+    # default: it adds a note to every system prompt, and small models rarely use it.
+    "memory.propose": False,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",
