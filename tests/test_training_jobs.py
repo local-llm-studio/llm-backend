@@ -1,0 +1,181 @@
+"""The in-app training job, with a fake training package in place of the real scripts (no GPU):
+each fake script prints the same JSON lines and writes the same files as the real one."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import respx
+
+from app.agent import admin
+from app.services import training as service
+
+FAKE = {
+    "doctor.py": """
+import json, os
+print(json.dumps({"type": "doctor", "ready": os.environ.get("FAKE_NOT_READY") is None,
+                  "issues": [{"level": "fail", "code": "NO_NVIDIA_GPU"}] if os.environ.get("FAKE_NOT_READY") else []}))
+""",
+    "prepare.py": """
+import json, sys, pathlib
+args = sys.argv[1:]
+ai = pathlib.Path(args[args.index("--ai") + 1])
+(ai / "datasets" / "card.json").write_text(json.dumps({"counts": {"train": 3}, "excluded": "--exclude" in args}))
+print(json.dumps({"type": "prepared", "counts": {"train": 3}, "exclude": "--exclude" in args}))
+""",
+    "train_sft.py": """
+import json, sys, pathlib, time
+cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
+cfg = json.loads(cfg_path.read_text())
+run_dir = cfg_path.parent
+print("Unsloth: a line that is not JSON")
+for step in range(1, 4):
+    if (run_dir / "STOP").exists():
+        status = "stopped"; break
+    event = {"type": "log", "step": step, "max_steps": 3, "loss": 2.0 - step * 0.5, "vram_peak_bytes": 10**9}
+    print(json.dumps(event), flush=True)
+    time.sleep(float(cfg.get("_sleep", 0)))
+else:
+    status = "finished"
+(run_dir / "adapter").mkdir(exist_ok=True)
+(run_dir / "result.json").write_text(json.dumps({"status": status, "measured": {"seconds": 1}, "config": cfg}))
+print(json.dumps({"type": "done", "status": status}))
+""",
+    "export.py": """
+import json, sys, pathlib, hashlib
+args = sys.argv[1:]
+ai = pathlib.Path(args[args.index("--ai") + 1]); run = args[args.index("--run") + 1]
+manifest = json.loads((ai / "ai.json").read_text(encoding="utf-8"))
+gguf = ai / f"{ai.name}-{run}-Q4_K_M.gguf"
+gguf.write_bytes(b"GGUF" * 10)
+version = ai / "versions" / run
+version.mkdir(parents=True, exist_ok=True)
+(version / "version.json").write_text(json.dumps({"format": "local-llm-studio.ai-version/1", "ai_id": manifest["id"],
+    "run": run, "kind": "merged", "file": gguf.name, "sha256": hashlib.sha256(gguf.read_bytes()).hexdigest(),
+    "bytes": gguf.stat().st_size, "deploy": {"ollama": "x"}}))
+print(json.dumps({"type": "exported", "file": str(gguf)}))
+""",
+}
+
+
+@pytest.fixture
+def fake_env(tmp_path, monkeypatch):
+    root = tmp_path / "backend"
+    (root / "training").mkdir(parents=True)
+    (root / "training" / "__init__.py").write_text("", encoding="utf-8")
+    for name, code in FAKE.items():
+        (root / "training" / name).write_text(code, encoding="utf-8")
+    monkeypatch.setattr(service, "BACKEND_ROOT", root)
+    monkeypatch.setattr(service, "train_python", lambda values: Path(sys.executable))
+    monkeypatch.setattr(admin, "is_elevated", lambda: False)
+    return root
+
+
+def _ai_with_data(client):
+    ai = client.post(
+        "/api/myai", json={"name": "Lao", "method": "finetune", "base_provider": "lmstudio", "base_model": "qwen3-4b"}
+    ).json()
+    msgs = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
+    client.post(f"/api/myai/{ai['id']}/dataset/records", json=msgs)
+    return ai
+
+
+def _wait(client, until=("finished", "failed", "stopped"), timeout=30.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        job = client.get("/api/training").json()["job"]
+        if job and job["status"] in until:
+            return job
+        time.sleep(0.1)
+    raise AssertionError("training job did not end")
+
+
+BODY = {"base_model": "unsloth/Qwen2.5-0.5B-Instruct", "max_steps": 3, "unload_models": False}
+
+
+@respx.mock
+def test_a_job_runs_every_step_and_registers_the_result(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    job = client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()
+    assert job["run"] == "run-001" and job["status"] == "running"
+    done = _wait(client)
+    assert done["status"] == "finished", done
+    assert (done["step"], done["max_steps"], done["loss"]) == (3, 3, 0.5) and done["registered"] is True
+    assert "Unsloth: a line that is not JSON" in done["log"]
+    cfg = json.loads((Path(ai["folder"]) / "training/run-001/config.json").read_text())
+    assert cfg["base_model"] == BODY["base_model"] and cfg["max_steps"] == 3
+    runs = client.get(f"/api/myai/{ai['id']}/runs").json()
+    assert runs[0]["run"] == "run-001" and runs[0]["status"] == "finished" and runs[0]["exported"]
+    assert client.get("/api/myai").json()["items"][0]["trained"] is True
+    # the next job gets the next run name
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": []})
+    assert client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()["run"] == "run-002"
+    _wait(client)
+
+
+def _lmstudio(ai):
+    import httpx
+
+    files = list(Path(ai["folder"]).glob("*.gguf"))
+    models = [{"type": "llm", "publisher": "my-ai", "key": ai["slug"], "size_bytes": f.stat().st_size} for f in files]
+    return httpx.Response(200, json={"models": models})
+
+
+def test_a_failed_check_stops_before_training(client, fake_env, monkeypatch):
+    monkeypatch.setenv("FAKE_NOT_READY", "1")
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    done = _wait(client)
+    assert done["status"] == "failed" and done["stage"] == "doctor"
+    assert done["error"] == {
+        "code": "TRAINING_PREFLIGHT_FAILED",
+        "params": {"issues": [{"level": "fail", "code": "NO_NVIDIA_GPU"}]},
+    }
+    assert not (Path(ai["folder"]) / "training" / "run-001" / "config.json").exists()
+
+
+def test_rules_before_a_job_starts(client, fake_env, monkeypatch):
+    ai = client.post(
+        "/api/myai", json={"name": "Empty", "method": "finetune", "base_provider": "lmstudio", "base_model": "x"}
+    ).json()
+    assert client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()["error"]["code"] == "DATASET_EMPTY"
+    ai = _ai_with_data(client)
+    bad = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "base_model": "../../evil"}).json()
+    assert bad["error"] == {"code": "TRAINING_INVALID", "params": {"field": "base_model"}}
+    monkeypatch.setattr(service, "train_python", lambda values: Path("C:/nope/python.exe"))
+    assert client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()["error"]["code"] == "TRAINING_ENV_MISSING"
+
+
+def test_stop_during_training_saves_and_ends(client, fake_env):
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    # make the fake training slow once its config exists, then ask it to stop
+    cfg = Path(ai["folder"]) / "training/run-001/config.json"
+    end = time.time() + 10
+    while not cfg.exists() and time.time() < end:
+        time.sleep(0.02)
+    data = json.loads(cfg.read_text())
+    cfg.write_text(json.dumps({**data, "_sleep": 0.5}))
+    _wait(client, until=("running",))
+    time.sleep(0.3)
+    client.post("/api/training/stop")
+    done = _wait(client)
+    assert done["status"] == "stopped" and done["registered"] is False
+    bad = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "resume_run": "../x"}).json()
+    assert bad["error"]["code"] == "TRAINING_INVALID"
+
+
+def test_training_python_setting_must_be_a_python(client, tmp_path):
+    assert (
+        client.patch("/api/settings", json={"training.python": "relative/python.exe"}).json()["error"]["code"]
+        == "INVALID_SETTING"
+    )
+    other = tmp_path / "notepad.exe"
+    other.write_bytes(b"x")
+    assert (
+        client.patch("/api/settings", json={"training.python": str(other)}).json()["error"]["code"] == "INVALID_SETTING"
+    )
+    assert client.patch("/api/settings", json={"training.python": sys.executable}).status_code == 200

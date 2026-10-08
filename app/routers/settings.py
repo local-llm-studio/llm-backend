@@ -57,6 +57,8 @@ DEFAULTS: dict[str, Any] = {
     "memory.propose": False,
     # My AI: where each AI's folder goes ("" = LM Studio's models folder/my-ai, else DATA_DIR/ais)
     "myai.folder": "",
+    # Python of the training environment ("" = llm-backend/.venv-train)
+    "training.python": "",
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",
@@ -121,6 +123,11 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         if not isinstance(value, str) or not SHORTCUT.match(value):
             raise AppError("INVALID_SETTING", key=key)
         return value
+    if key == "training.python" and value:
+        exe = Path(str(value))
+        if not exe.is_absolute() or not exe.is_file() or not exe.name.lower().startswith("python"):
+            raise AppError("INVALID_SETTING", key=key)
+        return str(exe)
     if key in ("backup.folder", "myai.folder") and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():

@@ -1,0 +1,380 @@
+"""In-app training (PHASE9.md item 56): a launcher and monitor over the proven scripts in
+llm-backend/training, not a new training engine.
+
+One job at a time, as child processes of the training environment's Python (.venv-train, or the
+setting training.python): doctor → prepare → train_sft → export → register. Every script prints
+JSON lines; the job keeps the latest progress and a short log tail for the UI. Stopping a
+training step writes the run's STOP file (it saves a checkpoint and ends); other steps are
+killed. After a restart the run folder shows what happened: a run with checkpoints and no
+result.json was interrupted and can be resumed.
+
+Nothing here downloads by itself except what the scripts do on purpose (the base model on the
+first training of it, llama.cpp for the GGUF step when it is not set up locally).
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..errors import AppError
+from ..models import AIProfile, now
+
+log = logging.getLogger(__name__)
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]  # llm-backend
+RUN = re.compile(r"^run-(\d{3,})$")
+# A Hugging Face repository id, the only thing the user types that reaches the training script
+HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+LOG_TAIL = 40
+STAGES = ("doctor", "prepare", "train", "export", "register")
+
+
+def train_python(values: dict[str, Any]) -> Path:
+    custom = values.get("training.python") or ""
+    if custom:
+        return Path(custom)
+    scripts = "Scripts" if sys.platform == "win32" else "bin"
+    exe = "python.exe" if sys.platform == "win32" else "python"
+    return BACKEND_ROOT / ".venv-train" / scripts / exe
+
+
+def llama_cpp_dir() -> Path | None:
+    """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up (see the guide)."""
+    folder = BACKEND_ROOT / ".llama.cpp"
+    if (folder / "convert_hf_to_gguf.py").is_file() and any(
+        (folder / sub / name).is_file()
+        for sub in ("bin", "build/bin/Release", "build/bin")
+        for name in ("llama-quantize.exe", "llama-quantize")
+    ):
+        return folder
+    return None
+
+
+def next_run(folder: Path) -> str:
+    numbers = [int(m.group(1)) for p in (folder / "training").glob("run-*") if (m := RUN.match(p.name))]
+    return f"run-{max(numbers, default=0) + 1:03d}"
+
+
+def runs(folder: Path) -> list[dict[str, Any]]:
+    """What each run folder holds, newest first. No result.json but checkpoints = interrupted."""
+    out = []
+    for run_dir in sorted((folder / "training").glob("run-*"), reverse=True):
+        if not RUN.match(run_dir.name) or not run_dir.is_dir():
+            continue
+        result = _read_json(run_dir / "result.json")
+        job = _read_json(run_dir / "job.json")
+        config = _read_json(run_dir / "config.json") or {}
+        checkpoints = [p for p in (run_dir / "checkpoints").glob("checkpoint-*") if p.is_dir()]
+        exported = (folder / "versions" / run_dir.name / "version.json").is_file()
+        if result:
+            status = result.get("status", "finished")
+        elif job and job.get("status") in ("failed", "stopped"):
+            status = job["status"]
+        else:
+            status = "interrupted" if checkpoints else "empty"
+        out.append(
+            {
+                "run": run_dir.name,
+                "status": status,
+                "base_model": config.get("base_model"),
+                "checkpoints": len(checkpoints),
+                "measured": (result or {}).get("measured"),
+                "metrics": {
+                    k: v for k, v in ((result or {}).get("metrics") or {}).items() if k in ("train_loss", "eval_loss")
+                },
+                "exported": exported,
+                "error": (job or {}).get("error"),
+            }
+        )
+    return out
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+@dataclass
+class TrainParams:
+    base_model: str
+    max_steps: int = -1
+    epochs: float = 1.0
+    max_seq_length: int = 512
+    lora_r: int = 16
+    learning_rate: float = 2e-4
+    unload_models: bool = True
+    resume_run: str | None = None  # continue this run from its last checkpoint
+
+    def check(self) -> None:
+        if not HF_REPO.fullmatch(self.base_model):
+            raise AppError("TRAINING_INVALID", field="base_model")
+        if self.resume_run is not None and not RUN.fullmatch(self.resume_run):
+            raise AppError("TRAINING_INVALID", field="resume_run")
+
+
+@dataclass
+class TrainJob:
+    ai_id: str
+    ai_name: str
+    run: str
+    stage: str = "doctor"
+    status: str = "running"  # running | stopping | finished | failed | stopped
+    step: int | None = None
+    max_steps: int | None = None
+    loss: float | None = None
+    eval_loss: float | None = None
+    vram_peak_bytes: int | None = None
+    elapsed: float | None = None
+    registered: bool = False
+    warning: str | None = None  # e.g. exported but not registered yet
+    error: dict[str, Any] | None = None
+    log: list[str] = field(default_factory=list)
+    started_at: str = field(default_factory=lambda: now().isoformat())
+    finished_at: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class JobFailed(Exception):
+    def __init__(self, code: str, **params: Any):
+        super().__init__(code)
+        self.code, self.params = code, params
+
+
+class TrainingManager:
+    """Owns the one training job. `register` is given by the app (it needs a database session)."""
+
+    def __init__(self) -> None:
+        self.job: TrainJob | None = None
+        self._task: asyncio.Task | None = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._stop_file: Path | None = None
+
+    def busy(self) -> bool:
+        return self.job is not None and self.job.status in ("running", "stopping")
+
+    def start(
+        self,
+        profile: AIProfile,
+        python: Path,
+        params: TrainParams,
+        inputs: list[Path],
+        exclude: Path | None,
+        unload,
+        register,
+    ) -> TrainJob:  # noqa: ANN001
+        if self.busy():
+            raise AppError("TRAINING_BUSY", 409)
+        params.check()
+        if not python.is_file():
+            raise AppError("TRAINING_ENV_MISSING", 409, path=str(python))
+        folder = Path(profile.folder)
+        if params.resume_run:
+            if not (folder / "training" / params.resume_run / "config.json").is_file():
+                raise AppError("TRAINING_INVALID", field="resume_run")
+            run = params.resume_run
+        else:
+            if not inputs:
+                raise AppError("DATASET_EMPTY", 409)
+            run = next_run(folder)
+        self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
+        self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
+        return self.job
+
+    def stop(self) -> TrainJob | None:
+        job = self.job
+        if not job or job.status != "running":
+            return job
+        job.status = "stopping"
+        if job.stage == "train" and self._stop_file:
+            self._stop_file.write_text("stop", encoding="utf-8")  # the script saves and ends
+        elif self._proc and self._proc.returncode is None:
+            self._kill()
+        return job
+
+    def shutdown(self) -> None:
+        if self._proc and self._proc.returncode is None:
+            self._kill()
+        if self._task:
+            self._task.cancel()
+
+    def _kill(self) -> None:
+        from ..agent.command import kill_tree
+
+        if self._proc:
+            try:
+                kill_tree(self._proc.pid)
+            except Exception:  # noqa: BLE001 - already gone
+                pass
+
+    # --- the steps ------------------------------------------------------------------------
+
+    async def _run(
+        self,
+        job: TrainJob,
+        folder: Path,
+        python: Path,
+        p: TrainParams,
+        inputs: list[Path],
+        exclude: Path | None,
+        unload,
+        register,
+    ) -> None:  # noqa: ANN001
+        run_dir = folder / "training" / job.run
+        try:
+            job.stage = "doctor"
+            report = await self._script(job, python, ["training.doctor", "--out", str(folder)], want="doctor")
+            if not report or not report.get("ready"):
+                fails = [i for i in (report or {}).get("issues", []) if i.get("level") == "fail"]
+                raise JobFailed("TRAINING_PREFLIGHT_FAILED", issues=fails)
+            if not p.resume_run:
+                job.stage = "prepare"
+                args = ["training.prepare", "--ai", str(folder)]
+                for path in inputs:
+                    args += ["--input", str(path)]
+                if exclude:
+                    args += ["--exclude", str(exclude)]
+                await self._script(job, python, args, want="prepared")
+                run_dir.mkdir(parents=True, exist_ok=True)
+                config = {
+                    "ai_folder": str(folder),
+                    "run": job.run,
+                    "base_model": p.base_model,
+                    "max_seq_length": p.max_seq_length,
+                    "load_in_4bit": True,
+                    "lora_r": p.lora_r,
+                    "lora_alpha": p.lora_r,
+                    "learning_rate": p.learning_rate,
+                    "epochs": p.epochs,
+                    "max_steps": p.max_steps,
+                    "batch_size": 1,
+                    "grad_accum": 4,
+                    "warmup_steps": 3,
+                    "eval_steps": 25,
+                    "save_steps": 25,
+                    "seed": 3407,
+                }
+                (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+            if p.unload_models:
+                await unload()  # training needs the VRAM the chat models hold
+            job.stage = "train"
+            self._stop_file = run_dir / "STOP"
+            args = ["training.train_sft", "--config", str(run_dir / "config.json")]
+            if p.resume_run:
+                args.append("--resume")
+            done = await self._script(job, python, args, want="done")
+            self._stop_file = None
+            if job.status == "stopping" or (done or {}).get("status") == "stopped":
+                job.status = "stopped"
+                return
+            job.stage = "export"
+            args = ["training.export", "--ai", str(folder), "--run", job.run]
+            local = llama_cpp_dir()
+            if local:
+                args += ["--method", "llamacpp", "--llama-cpp", str(local)]
+            await self._script(job, python, args, want="exported")
+            job.stage = "register"
+            # LM Studio notices a new file in its folder after a moment: try a few times
+            for attempt in range(6):
+                try:
+                    await register(job.run)
+                    job.registered = True
+                    break
+                except AppError as e:
+                    if e.code != "AI_DEPLOY_MISSING" or attempt == 5:
+                        job.warning = e.code
+                        break
+                    await asyncio.sleep(5)
+            job.status = "finished"
+        except JobFailed as e:
+            job.status = "stopped" if job.status == "stopping" else "failed"
+            job.error = {"code": e.code, "params": e.params}
+        except asyncio.CancelledError:
+            job.status = "stopped"
+            raise
+        except Exception as e:  # noqa: BLE001 - shown to the user, logged in full
+            log.exception("training job failed")
+            job.status = "failed"
+            job.error = {"code": "TRAINING_FAILED", "params": {"detail": str(e)[:300]}}
+        finally:
+            job.finished_at = now().isoformat()
+            self._proc = None
+            if run_dir.is_dir():
+                try:
+                    (run_dir / "job.json").write_text(
+                        json.dumps(job.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+                except OSError:
+                    pass
+
+    async def _script(self, job: TrainJob, python: Path, args: list[str], want: str) -> dict[str, Any] | None:
+        """Run `python -m <args>` from llm-backend and follow its JSON lines. Returns the event of
+        type `want`; an "error" event or a non-zero exit fails the job."""
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "HF_HUB_DISABLE_TELEMETRY": "1"}
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        self._proc = await asyncio.create_subprocess_exec(
+            str(python),
+            "-m",
+            *args,
+            cwd=str(BACKEND_ROOT),
+            env=env,
+            creationflags=flags,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        wanted: dict[str, Any] | None = None
+        error: dict[str, Any] | None = None
+        assert self._proc.stdout is not None
+        async for raw in self._proc.stdout:
+            line = raw.decode("utf-8", "replace").rstrip()
+            if not line:
+                continue
+            event = _event(line)
+            if event is None:
+                job.log = [*job.log, line[-300:]][-LOG_TAIL:]  # tqdm bars, warnings, tracebacks
+                continue
+            kind = event.get("type")
+            if kind == "log":
+                for key in ("step", "max_steps", "elapsed"):
+                    if event.get(key) is not None:
+                        setattr(job, key, event[key])
+                job.vram_peak_bytes = event.get("vram_peak_bytes", job.vram_peak_bytes)
+                if "loss" in event:
+                    job.loss = event["loss"]
+                if "eval_loss" in event:
+                    job.eval_loss = event["eval_loss"]
+            elif kind == "error":
+                error = event
+            if kind == want:
+                wanted = event
+        code = await self._proc.wait()
+        if job.status == "stopping" and job.stage != "train":
+            raise JobFailed("TRAINING_STOPPED")
+        if error:
+            raise JobFailed(
+                str(error.get("code", "TRAINING_FAILED")),
+                **{k: v for k, v in error.items() if k not in ("type", "time", "code")},
+            )
+        if code != 0:
+            raise JobFailed("TRAINING_STEP_FAILED", step=job.stage, exit_code=code)
+        return wanted
+
+
+def _event(line: str) -> dict[str, Any] | None:
+    if not line.startswith("{"):
+        return None
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) and "type" in event else None

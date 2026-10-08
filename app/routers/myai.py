@@ -356,10 +356,15 @@ async def _deployed(session: Session, record: dict[str, Any], slug: str, provide
 
 @router.post("/api/myai/{ai_id}/register")
 async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -> dict:
+    return await register_run(session, _get(session, ai_id), body.run, body.provider)
+
+
+async def register_run(session: Session, profile: AIProfile, run: str, provider: str = "auto") -> dict:
     """Make an exported training run a trained version: the record must belong to this AI, the
     GGUF must be inside its folder with the recorded SHA-256, and LM Studio or Ollama must list
-    the model. Then chats can use the AI (they answer with this model, never the base model)."""
-    profile = _get(session, ai_id)
+    the model. Then chats can use the AI (they answer with this model, never the base model).
+    Also used by the in-app training job after its export step."""
+    body = RegisterBody(run=run, provider=provider)  # type: ignore[arg-type]
     record_path = service.file_in(profile, f"versions/{body.run}/version.json")
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))

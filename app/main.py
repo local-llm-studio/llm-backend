@@ -38,6 +38,7 @@ from .routers import (
     providers,
     review,
     stats,
+    training,
     translate,
     updates,
     voice,
@@ -48,6 +49,7 @@ from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
+from .services.training import TrainingManager
 from .services.updates import Updater
 from .system import SystemCache, free_vram_bytes
 from .translate.service import Translator
@@ -120,6 +122,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         backup_task.cancel()
         app.state.approvals.cancel()
         app.state.pulls.shutdown()
+        app.state.training.shutdown()
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
         engine.dispose()
@@ -129,6 +132,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.cfg = cfg
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
+    app.state.training = TrainingManager()
     app.state.approvals = Approvals()
     app.state.evals = EvalRunner(get_engine, lambda: app.state.translator)
     app.state.agent_protected = protected_folders(cfg.data_dir)
@@ -160,6 +164,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(backup.router)
     app.include_router(memories.router)
     app.include_router(myai.router)
+    app.include_router(training.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)
     app.include_router(translate.router)
