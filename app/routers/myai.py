@@ -17,6 +17,7 @@ from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
 from ..services import corrections
 from ..services import myai as service
+from ..services.training import HF_REPO
 from . import settings as settings_router
 from .chats import _clean_params
 from .deps import SessionDep
@@ -31,7 +32,8 @@ Method = Literal["scratch", "finetune", "distill"]
 class ProfileBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     method: Method
-    base_provider: Literal["ollama", "lmstudio"] | None = None
+    # "huggingface": the model it is trained from (a repository); ollama / lmstudio: older profiles
+    base_provider: Literal["huggingface", "ollama", "lmstudio"] | None = None
     base_model: str | None = Field(default=None, max_length=300)
     teacher_provider: Literal["ollama", "lmstudio", "myai"] | None = None
     teacher_model: str | None = Field(default=None, max_length=300)
@@ -70,6 +72,8 @@ def _check(session: Session, body: ProfileBody, self_id: str | None = None) -> d
     base = bool(body.base_provider and (body.base_model or "").strip())
     teacher = bool(body.teacher_provider and (body.teacher_model or "").strip())
     if body.method in ("finetune", "distill") and not base:
+        raise AppError("PROFILE_INVALID", field="base_model")
+    if body.base_provider == "huggingface" and base and not HF_REPO.fullmatch((body.base_model or "").strip()):
         raise AppError("PROFILE_INVALID", field="base_model")
     if body.method == "distill" and not teacher:
         raise AppError("PROFILE_INVALID", field="teacher_model")

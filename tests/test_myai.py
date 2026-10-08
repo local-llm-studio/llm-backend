@@ -418,3 +418,10 @@ def test_delete_a_run_removes_its_files_and_moves_chats(client):
     assert plain["ai_id"] is None and plain["model"] is None
     assert client.get("/api/myai").json()["items"][0]["unusable_reason"] == "AI_NOT_TRAINED"
     assert client.delete(f"/api/myai/{ai['id']}/runs/..%5Cversions").json()["error"]["code"] == "TRAINING_INVALID"
+
+
+def test_the_base_model_is_the_hugging_face_model_it_is_trained_from(client):
+    ai = _create(client, base_provider="huggingface", base_model="unsloth/Qwen3-1.7B")
+    assert (ai["base_provider"], ai["base_model"]) == ("huggingface", "unsloth/Qwen3-1.7B")
+    bad = client.post("/api/myai", json={**FINETUNE, "base_provider": "huggingface", "base_model": "../evil"}).json()
+    assert bad["error"] == {"code": "PROFILE_INVALID", "params": {"field": "base_model"}}
