@@ -127,7 +127,8 @@ class Downloads:
 
         try:
             log.info("Downloading %s into %s", repo, job.path)
-            snapshot_download(repo_id=repo, revision=REVISIONS.get(repo), local_dir=job.path)
+            pinned = {"revision": REVISIONS[repo]} if repo in REVISIONS else {}
+            snapshot_download(repo_id=repo, local_dir=job.path, **pinned)
             (job.path / MARKER).write_text("ok", encoding="utf-8")
             job.state = "done"
             log.info("Downloaded %s", repo)
