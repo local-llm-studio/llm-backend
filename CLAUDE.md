@@ -3,7 +3,8 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Backend of **Local LLM Studio**: a private, local-only chat app for Ollama and LM Studio. The full
-specification is `../PROMPT.md` (phases, data model, rules); the visual reference is `../ui-mockup.html`.
+specification is `../PROMPT.md` (phases, data model, rules); `../PHASE9.md` (My AI and training),
+`../TASK_MODE_SPLIT.md` and `../INFORMATION_ARCHITECTURE.md` (where things live) add to it.
 The frontend lives in `../llm-frontend` (its own CLAUDE.md). Phase 1 is done; do not start a phase
 without the user's approval, and never start Phase 6 (agent) before its threat model is approved.
 
@@ -106,7 +107,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     `PUT /api/agent/settings` (`agent/config.py`), never by `PATCH /api/settings`.
   - Approve/deny routes are `async def` (they resolve a future on the event loop). TestClient
     buffers SSE, so HTTP tests send the message in a thread and approve from the main thread.
-- Phase 7 (`PHASE7.md`; items 39/40 not built, no LAN access):
+- Phase 7 (spec removed after it was done, see git history; items 39/40 not built, no LAN access):
   - `routers/stats.py` (SQL aggregates of `messages`, days on the PC's clock), `services/backup.py`
     + `routers/backup.py` (SQLite backup API, safe zip extraction, `inspect` before `restore`,
     hourly `scheduled_backups` task; restore disposes and re-inits the engine).
@@ -191,7 +192,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
 
 ## Git and workflow
 
-- One git repo at `D:\local-llm-studio` (root holds only `PROMPT.md` and `ui-mockup.html`). Each
+- One git repo at `D:\local-llm-studio` (root holds the specification files). Each
   folder is pushed to its own GitHub repo with subtree splits, and only when the user asks:
   `git subtree split --prefix=llm-backend -b split/backend && git push backend split/backend:main`
   (same with `llm-frontend` and the `frontend` remote).
