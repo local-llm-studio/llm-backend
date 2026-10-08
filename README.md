@@ -5,6 +5,20 @@ Every chat is saved locally. No chat content or system information leaves the ma
 
 Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (core) is done.
 
+## Layout of the app
+
+The header switches between two **modes**, and holds the Settings gear and (while Agent mode is
+allowed) the Agent badge:
+
+- **Chat**: conversations · *library*: **My AI**, Memory, Knowledge, Review answers · *manage*:
+  Models.
+- **AI Lab**: Compare, Evaluate models, Usage stats.
+- **Settings** (one page, in tabs): General, Providers, Voice, System, Agent (with the Activity
+  log), Data and backup, Updates and about.
+
+Where everything lives and why: `../INFORMATION_ARCHITECTURE.md`; which code is reusable core
+and which is this app: `docs/ARCHITECTURE.md`.
+
 ## What works (Phase 1)
 
 - Chat with Ollama or LM Studio, chosen per chat, with streaming replies, Stop, tokens/sec,
@@ -26,12 +40,12 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
 
 ## Phase 4 features
 
-- **Models** (rail): list installed models with size and whether they are loaded; download a
+- **Models** (Chat mode): list installed models with size and whether they are loaded; download a
   model through Ollama or LM Studio with a progress bar and a low-disk warning; unload a model
   from memory; delete (Ollama only: LM Studio has no delete API). The free space shown is for the
   provider's model folder (`OLLAMA_MODELS`, or LM Studio's "downloadsFolder").
 - **Branch** under any message: a new chat with the conversation up to that point.
-- **Compare models** (rail): one prompt to 2-3 models, run one after another, answers side by
+- **Compare models** (AI Lab): one prompt to 2-3 models, run one after another, answers side by
   side with time and tok/s, 👍/👎, and **Continue as chat**. Warns when the models together are
   larger than the GPU's VRAM.
 - **Chat titles**: after the first reply the model names the chat (Settings > Chats). A name you
@@ -103,7 +117,7 @@ how. In short:
 - Windows, Program Files, ProgramData, AppData, `.ssh` and similar folders, and this app's own
   data and code, are always off limits. If the app runs as **Administrator**, Agent mode refuses
   to turn on.
-- The **Agent activity** page lists every call (who decided, result, time) with filters and
+- **Settings > Agent > Activity** lists every call (who decided, result, time) with filters and
   JSONL export; it is kept until you clear it.
 - Tool use works only with models made for it: LM Studio models marked "trained for tool use"
   (e.g. `google/gemma-4-e2b`), Ollama models whose `/api/show` lists `tools`. For other models the
@@ -120,14 +134,18 @@ how. In short:
   choose, keeping the newest N. **Restore** shows a preview first, backs up the current data,
   runs `PRAGMA integrity_check`, refuses a backup from a newer version and migrates an older one.
   No password protection (by choice: keep the zip somewhere safe).
-- **Prompt library**: templates with a system prompt and optional provider, model and
-  temperature; starters (Lao-Thai translator, code reviewer, summarizer, Lao writing helper)
-  are added once in the UI language. New chat from a template (the ▾ next to New chat), Save as
-  template (chat panel), JSON import/export.
+- **My AI** (was the prompt library): an assistant is a system prompt plus, optionally, a
+  provider, model, temperature, and whether its chats use your documents, memory, Agent mode and
+  the Lao pivot translation. **Create AI** asks what it should do (chat, translator, coding
+  helper, ask my documents, custom), suggests models that fit that purpose and this PC (from the
+  Models catalog and your GPU memory), and can add a small test set to *Evaluate models*. Nothing
+  is trained. Starters are added once in the UI language; new chat from an AI (the ▾ next to New
+  chat), Save as template (chat panel), JSON import/export.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
   this?" card under the answer: Accept, Edit or Reject); passwords, keys and ID numbers trigger
   a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within
-  a token budget.
+  a token budget. Suggestions by the model are off by default (Memory page), because they add a
+  note to every prompt and small models rarely use them.
 - **Attachments** (📎 or drop on the composer): images go only to models that can see them (LM
   Studio "vision", Ollama `/api/show`); otherwise the composer says why. PDF, Word, text and code
   files are read into the message as untrusted text (PDF/Word need the `rag` extra). Files are
