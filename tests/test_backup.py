@@ -6,7 +6,14 @@ import sqlite3
 import zipfile
 from datetime import UTC, datetime, timedelta
 
+from alembic.script import ScriptDirectory
+
+from app.db import alembic_config
 from app.routers import backup as backup_router
+
+
+def head(cfg) -> str:
+    return ScriptDirectory.from_config(alembic_config(cfg.db_path)).get_current_head()
 
 
 def make_chat(client, title):
@@ -21,7 +28,7 @@ def test_backup_then_restore_brings_data_back(client, cfg):
     client.put("/api/agent/settings", json={"max_steps": 4})  # agent settings travel too
     made = client.post("/api/backup").json()
     m = made["manifest"]
-    assert m["format"] == "local-llm-studio-backup" and m["revision"] == "0006" and m["counts"]["chats"] == 1
+    assert m["format"] == "local-llm-studio-backup" and m["revision"] == head(cfg) and m["counts"]["chats"] == 1
     assert m["includes"] == ["chat_logs"]
     with zipfile.ZipFile(made["path"]) as z:
         assert {"manifest.json", "app.db", "chat_logs/note.txt"} <= set(z.namelist())

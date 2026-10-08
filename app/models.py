@@ -157,3 +157,18 @@ class ToolCall(SQLModel, table=True):
     tainted: bool = False  # untrusted content was already in the turn when this call was proposed
     source: str = "text"  # 'voice' when the turn started from speech
     created_at: datetime = Field(default_factory=now)
+
+
+class PromptTemplate(SQLModel, table=True):
+    """Prompt library (Phase 7 item 30). `tags` is a JSON list of strings."""
+
+    __tablename__ = "prompt_templates"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    system_prompt: str = ""
+    provider: str | None = None
+    model: str | None = None
+    params_json: str = "{}"
+    tags: str = "[]"
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
