@@ -68,6 +68,39 @@ SQLite files. Changing the embedding model needs **Index all again** (the page o
 Document text is given to the model as quoted reference text with an instruction not to follow
 instructions inside it; this lowers, but cannot remove, the risk of a document steering the model.
 
+## Agent mode (Phase 6)
+
+The model can act on this PC: list, find and read files, open your apps, web pages and searches,
+change files, and (if you switch it on) run commands. **Read
+[docs/AGENT_THREAT_MODEL.md](docs/AGENT_THREAT_MODEL.md) first**: it lists what is protected and
+how. In short:
+
+- Everything is **off by default**. Turn on **Settings → Agent mode → Allow Agent mode**, add
+  **allowed folders** (file tools work only inside them), and the apps it may open. Then switch on
+  **Agent mode** in a chat (right panel); the status bar shows **AGENT**. Switching the master
+  switch off stops everything at once.
+- The model only **proposes**. The backend checks every call against fixed risk tiers (T0 read,
+  T1 open, T2 change files, T3 delete / commands) and your settings, and shows a **confirmation
+  dialog** with exactly what will run: resolved paths, the full URL, a diff for overwrites, the
+  command line and its folder. Deny has the focus and Enter never approves; an approval is bound
+  to the exact arguments and expires after 2 minutes. T3 always asks.
+- Text from files, tools and documents is **untrusted**: once any of it is in a reply, every
+  further action in that reply asks, even ones you set to run without asking. Requests made by
+  voice ask for T1 actions too.
+- Delete only moves to the **Recycle Bin** and needs the small `agent` extra:
+  `.venv\Scripts\python -m pip install -e ".[agent]"`.
+- **Run commands** has its own switch: no shell, an allowed folder as working folder, at most
+  2 minutes, output capped, Stop kills the whole process tree. A built-in denylist (format,
+  diskpart, registry, shutdown, …) is only a last safety net.
+- Windows, Program Files, ProgramData, AppData, `.ssh` and similar folders, and this app's own
+  data and code, are always off limits. If the app runs as **Administrator**, Agent mode refuses
+  to turn on.
+- The **Agent activity** page lists every call (who decided, result, time) with filters and
+  JSONL export; it is kept until you clear it.
+- Tool use works only with models made for it: LM Studio models marked "trained for tool use"
+  (e.g. `google/gemma-4-e2b`), Ollama models whose `/api/show` lists `tools`. For other models the
+  switch explains why it is off. Small local models make mistakes; that is why everything asks.
+
 ## Review answers (teach the model your corrections)
 
 Local models do not learn from chats on their own. The **Review answers** page (✓ icon in the left
@@ -294,7 +327,7 @@ duplicated key. It lists every problem with its line number.
     that the installed CTranslate2 does not support yet. For a new GPU such as the RTX 50 series
     (Blackwell), upgrade to a CTranslate2/faster-whisper release that lists support for it.
     Until then, CPU mode works.
-  - `DATA_DIRpp.log` (hidden-window mode) or the console shows the exact error.
+  - `DATA_DIR\app.log` (hidden-window mode) or the console shows the exact error.
 - **No Thai voice installed**: reading Thai aloud uses Windows voices. Add one in Windows Settings >
   Time & language > Speech (or Language & region > Thai > Speech), then restart the app window.
 - **"The Lao voice needs the uroman package"**: run `.venv\Scripts\python -m pip install uroman`,

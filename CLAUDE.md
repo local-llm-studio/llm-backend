@@ -91,6 +91,21 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     `knowledge/files/<id><ext>`). `_start_reply` adds excerpts via `rag/prompt.with_excerpts`
     when `chats.use_knowledge`; `messages.sources_json` keeps them (failures are reported in
     `sources.error`, the reply still runs). Tests skip when the extra is not installed.
+- Phase 6 (`app/agent/`, see `docs/AGENT_THREAT_MODEL.md`; change nothing there without
+  re-reading it):
+  - `loop.agent_reply` replaces `stream_reply` when the chat has `agent_mode` and
+    `_agent_state` says available (master switch on, not elevated, `Provider.supports_tools`).
+    Per call: audit row → gate → `schema.validate` → repeat check → `tool.preview` → `policy.decide`
+    → maybe `Approvals` wait (SSE `tool_pending`) → run → result wrapped as untrusted. Any tool
+    result (or document excerpts) taints the turn: every later call asks.
+  - `policy.py` is pure; tiers are fixed in `Tool` definitions (`builtin.py` T0/T1, `files.py`
+    T2 + delete, `command.py` run_command). `paths.resolve_in_roots` is the only way to turn a
+    model path into a real path; tools call `preview` again in `run` and refuse
+    `CHANGED_SINCE_APPROVAL` if it differs from `ctx.approved_preview`.
+  - Agent settings are one `settings` row (`agent.config`) written only by
+    `PUT /api/agent/settings` (`agent/config.py`), never by `PATCH /api/settings`.
+  - Approve/deny routes are `async def` (they resolve a future on the event loop). TestClient
+    buffers SSE, so HTTP tests send the message in a thread and approve from the main thread.
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,
   reason}` and is never 0 or guessed. `SystemCache` holds a value for 2 s.
@@ -105,7 +120,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
   - Tests inject fake loaders, so torch is not needed.
 - `migrations/` - schema for all phases lives in `0001` as plain SQL (CHECK constraints, FTS tables
   and triggers). Messages are indexed only once not `streaming`. Never use `batch_alter_table` on
-  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) and `0004` (titles, summaries) and `0005` (knowledge).
+  `messages`: rebuilding the table drops the FTS triggers. Use plain `ALTER TABLE`, as in `0002`, `0003` (`corrections` table) `0004` (titles, summaries), `0005` (knowledge) and `0006` (agent).
   `app/models.py` mirrors the schema; migrations are the source of truth.
 - Tests use `conftest.py` fixtures `cfg` (temp `DATA_DIR`) and `client` (TestClient on
   `http://127.0.0.1:8765`, so the Origin guard passes). Provider HTTP is mocked with `respx`.
@@ -114,7 +129,7 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
 
 - Never call anything except the configured local providers. No chat content or system info may
   leave the machine. No share links or LAN access; sharing only produces files.
-- Optional features sit behind extras (`voice`, `rag` in `pyproject.toml`). The core must import and
+- Optional features sit behind extras (`voice`, `rag`, `agent` in `pyproject.toml`). The core must import and
   run without them, and must return a clear `*_EXTRA_MISSING` code instead of failing.
 - `GET /api/system` (Phase 2) must return an explicit `unavailable` status with a reason, never 0
   or invented values.
