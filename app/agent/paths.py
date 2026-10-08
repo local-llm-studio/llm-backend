@@ -152,8 +152,9 @@ def check_root(raw: str, protected: list[str], data_dir: Path) -> str:
         raise deny(raw, "drive_root")
     if any(is_within(real, f) for f in protected):
         raise deny(raw, "protected")
-    # A folder that holds the app's own data or code would hand those to the agent.
-    if any(is_within(os.path.realpath(str(f)), real) for f in (data_dir, APP_CODE)):
+    # The app's own data or code, or a folder holding them, would hand those to the agent.
+    own = [os.path.realpath(str(f)) for f in (data_dir, APP_CODE)]
+    if any(is_within(f, real) or is_within(real, f) for f in own):
         raise deny(raw, "contains_app_data")
     if not is_local_drive(real):
         raise deny(raw, "network")

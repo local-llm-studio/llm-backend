@@ -1,0 +1,331 @@
+"""The built-in tools (docs/AGENT_THREAT_MODEL.md §4). Importing this module registers them.
+
+T0 read only, inside the allowed folders: list_dir, find_files, read_text_file.
+T1 open things for the user (nothing comes back to the model): open_app, open_url,
+web_search, youtube_search.
+
+Every path is resolved with paths.resolve_in_roots() in preview() (what the dialog shows) and
+again in run(), just before acting.
+"""
+
+import asyncio
+import fnmatch
+import ipaddress
+import os
+import stat
+import sys
+import webbrowser
+from urllib.parse import quote_plus, urlsplit, urlunsplit
+
+from ..errors import AppError
+from . import paths
+from .tools import Tool, ToolContext, register
+
+MAX_LIST = 500
+MAX_FOUND = 200
+MAX_VISITED = 50_000
+MAX_READ_BYTES = 1_000_000
+MAX_URL = 2_000
+SEARCH_URL = "https://www.google.com/search?q={}"
+YOUTUBE_URL = "https://www.youtube.com/results?search_query={}"
+
+
+def _resolve(ctx: ToolContext, raw: str, must_exist: bool = True) -> str:
+    return paths.resolve_in_roots(raw, ctx.config.roots, ctx.protected, must_exist)
+
+
+def _allowed_entry(ctx: ToolContext, full: str) -> bool:
+    """A folder entry may be shown or entered only if its real path stays inside the roots
+    (symlinks and junctions are followed, never trusted) and outside protected folders."""
+    try:
+        real = os.path.realpath(full, strict=True)
+    except OSError:
+        return False
+    roots = [os.path.realpath(r) for r in ctx.config.roots]
+    return any(paths.is_within(real, r) for r in roots) and not any(paths.is_within(real, f) for f in ctx.protected)
+
+
+def _is_link(st: os.stat_result) -> bool:
+    attrs = getattr(st, "st_file_attributes", 0)
+    return stat.S_ISLNK(st.st_mode) or bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _obj(**props) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+PATH = {"type": "string", "maxLength": 1024, "description": "Full path, e.g. E:\\Docs\\notes.txt"}
+
+
+# --- T0: read only ---------------------------------------------------------------------------
+
+
+def _list_dir_preview(args: dict, ctx: ToolContext) -> dict:
+    real = _resolve(ctx, args["path"])
+    if not os.path.isdir(real):
+        raise AppError("NOT_A_FOLDER", path=real)
+    return {"path": real}
+
+
+def _list_dir(real: str, ctx: ToolContext) -> str:
+    lines, hidden = [], 0
+    with os.scandir(real) as it:
+        entries = sorted(it, key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()))
+    for e in entries:
+        if not _allowed_entry(ctx, e.path):
+            hidden += 1
+            continue
+        if len(lines) >= MAX_LIST:
+            lines.append(f"[{len(entries) - MAX_LIST} more not shown]")
+            break
+        if e.is_dir():
+            lines.append(f"[folder] {e.name}")
+        else:
+            lines.append(f"[file] {e.name} ({e.stat().st_size} bytes)")
+    if hidden:
+        lines.append(f"[{hidden} links that lead outside the allowed folders are not shown]")
+    return f"Folder {real}:\n" + ("\n".join(lines) if lines else "(empty)")
+
+
+async def _list_dir_run(args: dict, ctx: ToolContext) -> str:
+    real = _list_dir_preview(args, ctx)["path"]
+    return await asyncio.to_thread(_list_dir, real, ctx)
+
+
+register(
+    Tool(
+        "list_dir",
+        "T0",
+        "List the files and folders in one folder inside the user's allowed folders.",
+        _obj(path=PATH),
+        run=_list_dir_run,
+        preview=_list_dir_preview,
+        timeout=20.0,
+    )
+)
+
+
+def _find_preview(args: dict, ctx: ToolContext) -> dict:
+    pattern = args["pattern"].strip()
+    if not pattern or any(c in pattern for c in "\\/:"):
+        raise AppError("INVALID_TOOL_ARGS", field="pattern", reason="name_only")
+    folder = _resolve(ctx, args["folder"])
+    if not os.path.isdir(folder):
+        raise AppError("NOT_A_FOLDER", path=folder)
+    return {"folder": folder, "query": pattern}
+
+
+def _find(folder: str, pattern: str, ctx: ToolContext) -> str:
+    # A plain word matches anywhere in the name; * and ? work as wildcards. Case does not matter.
+    glob = pattern.lower() if any(c in pattern for c in "*?") else f"*{pattern.lower()}*"
+    found, visited, stack = [], 0, [folder]
+    while stack and len(found) < MAX_FOUND and visited < MAX_VISITED:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for e in entries:
+            visited += 1
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_link(st) or not _allowed_entry(ctx, e.path):
+                continue  # links and junctions are never followed while searching
+            if fnmatch.fnmatch(e.name.lower(), glob):
+                found.append(e.path + ("\\" if e.is_dir(follow_symlinks=False) else ""))
+            if e.is_dir(follow_symlinks=False):
+                stack.append(e.path)
+    note = ""
+    if len(found) >= MAX_FOUND or visited >= MAX_VISITED:
+        note = "\n[search stopped early: too many files; narrow the folder or the name]"
+    return (f"Found {len(found)}:\n" + "\n".join(found) if found else "Nothing found.") + note
+
+
+async def _find_run(args: dict, ctx: ToolContext) -> str:
+    p = _find_preview(args, ctx)
+    return await asyncio.to_thread(_find, p["folder"], p["query"], ctx)
+
+
+register(
+    Tool(
+        "find_files",
+        "T0",
+        "Find files and folders by name under a folder inside the user's allowed folders. "
+        "`pattern` is part of a name, or a wildcard like *.pdf.",
+        _obj(folder=PATH, pattern={"type": "string", "maxLength": 100}),
+        run=_find_run,
+        preview=_find_preview,
+        timeout=30.0,
+    )
+)
+
+
+def _read_preview(args: dict, ctx: ToolContext) -> dict:
+    real = _resolve(ctx, args["path"])
+    if not os.path.isfile(real):
+        raise AppError("NOT_A_FILE", path=real)
+    size = os.path.getsize(real)
+    if size > MAX_READ_BYTES:
+        raise AppError("FILE_TOO_LARGE", path=real, limit=MAX_READ_BYTES)
+    return {"path": real, "size_bytes": size}
+
+
+def _decode(data: bytes, real: str) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    if b"\x00" in data[:8192]:
+        raise AppError("FILE_NOT_TEXT", path=real)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+async def _read_run(args: dict, ctx: ToolContext) -> str:
+    real = _read_preview(args, ctx)["path"]
+    data = await asyncio.to_thread(lambda: open(real, "rb").read(MAX_READ_BYTES + 1))
+    if len(data) > MAX_READ_BYTES:
+        raise AppError("FILE_TOO_LARGE", path=real, limit=MAX_READ_BYTES)
+    return _decode(data, real)
+
+
+register(
+    Tool(
+        "read_text_file",
+        "T0",
+        "Read a text file (up to 1 MB) inside the user's allowed folders.",
+        _obj(path=PATH),
+        run=_read_run,
+        preview=_read_preview,
+        timeout=20.0,
+    )
+)
+
+
+# --- T1: open things in the user's own apps ------------------------------------------------
+
+
+def _start(path: str) -> None:
+    """Start a program with no arguments and no shell."""
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606 — a path from the user's own allowlist, no arguments
+    else:
+        import subprocess
+
+        subprocess.Popen([path], start_new_session=True)  # noqa: S603
+
+
+def _browse(url: str) -> None:
+    webbrowser.open(url, new=2)
+
+
+def _app_preview(args: dict, ctx: ToolContext) -> dict:
+    wanted = args["app"].strip().lower()
+    for app in ctx.config.apps:
+        if wanted in (app["name"].lower(), app["id"].lower()):
+            if not os.path.isfile(app["path"]):
+                raise AppError("APP_NOT_ALLOWED", path=app["path"], reason="not_exe")
+            return {"app": app["name"], "path": app["path"]}
+    raise AppError("APP_NOT_ALLOWED", path=args["app"][:100], reason="not_in_list")
+
+
+async def _app_run(args: dict, ctx: ToolContext) -> str:
+    p = _app_preview(args, ctx)
+    await asyncio.to_thread(_start, p["path"])
+    return f"Opened {p['app']}."
+
+
+register(
+    Tool(
+        "open_app",
+        "T1",
+        "Open one of the apps the user allowed, by its name. No arguments can be passed to it.",
+        _obj(app={"type": "string", "maxLength": 60}),
+        run=_app_run,
+        preview=_app_preview,
+        timeout=15.0,
+    )
+)
+
+
+def check_url(raw: str) -> str:
+    """An http(s) URL that is safe to hand to the browser, normalised; else URL_NOT_ALLOWED."""
+    url = raw.strip()
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        parts.port  # noqa: B018 — raises ValueError on a bad port
+    except ValueError as e:
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="invalid") from e
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="scheme")
+    if parts.username or parts.password:
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="credentials")
+    if len(url) > MAX_URL or any(ord(c) < 33 for c in url):
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="invalid")
+    # This PC and the local network (the app's own API, routers, other devices) are off limits.
+    if host == "localhost" or host.endswith((".localhost", ".local", ".lan", ".home", ".internal")):
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="local")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and not ip.is_global:
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="local")
+    if ip is None and "." not in host:
+        raise AppError("URL_NOT_ALLOWED", url=url[:300], reason="local")  # single-label names: LAN
+    return urlunsplit((parts.scheme.lower(), parts.netloc, parts.path, parts.query, parts.fragment))
+
+
+def _url_preview(args: dict, ctx: ToolContext) -> dict:
+    return {"url": check_url(args["url"])}
+
+
+def _search_preview(template: str):
+    def preview(args: dict, ctx: ToolContext) -> dict:
+        q = " ".join(args["query"].split())
+        if not q:
+            raise AppError("INVALID_TOOL_ARGS", field="query", reason="length")
+        return {"query": q, "url": template.format(quote_plus(q))}
+
+    return preview
+
+
+def _opener(preview):
+    async def run(args: dict, ctx: ToolContext) -> str:
+        url = preview(args, ctx)["url"]
+        await asyncio.to_thread(_browse, url)
+        return "Opened in the user's browser. Nothing from the page is sent back to you."
+
+    return run
+
+
+register(
+    Tool(
+        "open_url",
+        "T1",
+        "Open a web page (http or https) in the user's browser. The page is not read back to you.",
+        _obj(url={"type": "string", "maxLength": MAX_URL}),
+        run=_opener(_url_preview),
+        preview=_url_preview,
+        timeout=15.0,
+    )
+)
+for _name, _template, _what in (
+    ("web_search", SEARCH_URL, "the web"),
+    ("youtube_search", YOUTUBE_URL, "YouTube"),
+):
+    register(
+        Tool(
+            _name,
+            "T1",
+            f"Search {_what} in the user's browser. The results are not read back to you.",
+            _obj(query={"type": "string", "maxLength": 300}),
+            run=_opener(_search_preview(_template)),
+            preview=_search_preview(_template),
+            timeout=15.0,
+        )
+    )

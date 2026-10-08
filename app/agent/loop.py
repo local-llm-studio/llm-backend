@@ -60,7 +60,8 @@ def stop_all(approvals: Approvals, chat_id: str | None = None) -> int:
 
 def with_instruction(history: list[dict], config: agent_config.AgentConfig) -> list[dict]:
     folders = ", ".join(config.roots) if config.roots else "none (file tools will be refused)"
-    text = f"{INSTRUCTION}\n\nAllowed folders: {folders}"
+    apps = ", ".join(a["name"] for a in config.apps) if config.apps else "none"
+    text = f"{INSTRUCTION}\n\nAllowed folders: {folders}\nApps you may open: {apps}"
     if history and history[0]["role"] == "system":
         return [{"role": "system", "content": f"{history[0]['content']}\n\n{text}"}, *history[1:]]
     return [{"role": "system", "content": text}, *history]
