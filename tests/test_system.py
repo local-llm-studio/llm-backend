@@ -78,3 +78,40 @@ def test_lmstudio_folder_follows_its_settings(tmp_path, monkeypatch):
     assert system._lmstudio_folder() == Path("E:/Models")
     (tmp_path / ".lmstudio" / "settings.json").write_text("not json", encoding="utf-8")
     assert system._lmstudio_folder() == tmp_path / ".lmstudio" / "models"
+
+
+def test_restart_needs_the_real_server_and_no_running_job(client):
+    # TestClient runs the app without run()'s server
+    assert client.post("/api/system/restart").json()["error"]["code"] == "RESTART_UNAVAILABLE"
+    client.app.state.setup.current = type("T", (), {"status": "running"})()
+    assert client.post("/api/system/restart").json()["error"]["code"] == "RESTART_BUSY"
+    client.app.state.setup.current = None
+
+
+def test_restart_stops_the_server_and_marks_it(client):
+    import time
+
+    server = type("S", (), {"should_exit": False})()
+    client.app.state.server = server
+    assert client.post("/api/system/restart").json() == {"restarting": True}
+    time.sleep(0.8)
+    assert server.should_exit is True and client.app.state.restart is True
+
+
+def test_restart_after_exit_starts_a_new_backend_unless_the_desktop_does(monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from app import main
+
+    started = []
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: started.append(argv))
+    monkeypatch.delenv("LLS_DESKTOP", raising=False)
+    with pytest.raises(SystemExit) as e:
+        main.restart_after_exit()
+    assert e.value.code == main.RESTART_EXIT_CODE and started[0][-2:] == ["-m", "app.main"]
+    monkeypatch.setenv("LLS_DESKTOP", "1")
+    with pytest.raises(SystemExit):
+        main.restart_after_exit()
+    assert len(started) == 1  # the desktop shell starts it again itself

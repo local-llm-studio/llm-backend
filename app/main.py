@@ -202,6 +202,26 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
 
 
 SHUTDOWN_SECONDS = 5  # longest wait for open connections when the app stops
+RESTART_EXIT_CODE = 75  # "start me again": the desktop shell restarts the backend on this code
+
+
+def restart_after_exit() -> None:
+    """Called after the server stopped and app.lock was released. The desktop shell starts the
+    backend again itself; started by start.bat / start-hidden.vbs, the backend starts its own
+    replacement (same Python, same folder; a new console window when it had one)."""
+    import subprocess
+
+    if os.environ.get("LLS_DESKTOP") != "1":
+        flags = 0
+        if sys.platform == "win32":
+            console = sys.stdout is not None and getattr(sys.stdout, "isatty", lambda: False)()
+            flags = (
+                subprocess.CREATE_NEW_CONSOLE if console else subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
+            )
+        subprocess.Popen(
+            [sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parents[1]), creationflags=flags
+        )
+    raise SystemExit(RESTART_EXIT_CODE)
 
 
 def run() -> None:
@@ -222,6 +242,7 @@ def run() -> None:
     except AlreadyRunning:
         log.error("Local LLM Studio is already running (lock: %s)", lock.path)
         raise SystemExit(1) from None
+    application = None
     try:
         port = choose_port(settings.port)
         if port != settings.port:
@@ -231,15 +252,22 @@ def run() -> None:
         log.info("Open http://127.0.0.1:%d", port)
         # Without a limit, shutting down waits forever for open connections (a browser tab polling
         # or reading a stream), the process never exits and keeps app.lock: start.bat then fails.
-        uvicorn.run(
-            create_app(settings, port),
-            host="127.0.0.1",
-            port=port,
-            log_level="warning",
-            timeout_graceful_shutdown=SHUTDOWN_SECONDS,
+        application = create_app(settings, port)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                application,
+                host="127.0.0.1",
+                port=port,
+                log_level="warning",
+                timeout_graceful_shutdown=SHUTDOWN_SECONDS,
+            )
         )
+        application.state.server = server  # Settings > Restart backend stops it (routers/system.py)
+        server.run()
     finally:
         lock.release()
+    if application is not None and getattr(application.state, "restart", False):
+        restart_after_exit()
 
 
 if __name__ == "__main__":

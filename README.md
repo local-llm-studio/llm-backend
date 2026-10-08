@@ -78,6 +78,9 @@ The desktop app (`../llm-desktop`) builds a Windows installer that bundles all o
   `.venv\Scripts\python -m app.main`; terminal 2 `cd llm-frontend`, `pnpm dev`; open
   http://localhost:5173.
 - A database update (migration) runs by itself at start, after a backup of the old file.
+- **Restart** after updating the code or installing an extra: Settings > Updates and about >
+  **Restart backend** (not while training runs). Started by `start.bat`, the new backend opens
+  in a new console window; the desktop app restarts it itself. Training does not need a restart.
 
 ## Configuration
 
