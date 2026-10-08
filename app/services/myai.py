@@ -141,15 +141,36 @@ def write_manifest(session: Session, profile: AIProfile) -> None:
 
 
 def unusable_reason(session: Session, profile: AIProfile) -> str | None:
-    """Why a chat cannot use this AI now, as an error code, or None."""
+    """Why a chat cannot use this AI now, as an error code, or None.
+
+    Only a trained version answers as this AI. The base model and the teacher help to train it;
+    they never answer in its place."""
     if profile.status == "archived":
         return "AI_ARCHIVED"
-    last = latest(session, profile.id)
-    if profile.method == "scratch" and not (last and last.kind in TRAINED_KINDS):
-        return "AI_NOT_TRAINED"  # a model made from zero has nothing to run until it is trained
-    if not (profile.base_provider and profile.base_model):
-        return "AI_NO_BASE_MODEL"
+    if latest_trained(session, profile.id) is None:
+        return "AI_NOT_TRAINED"
     return None
+
+
+def latest_trained(session: Session, ai_id: str) -> AIVersion | None:
+    """The newest version that holds a trained model (Phase 9 adds them, with where it was
+    deployed: `deploy_provider` and `deploy_model` in its config)."""
+    query = (
+        select(AIVersion)
+        .where(AIVersion.ai_id == ai_id, col(AIVersion.kind).in_(TRAINED_KINDS))
+        .order_by(col(AIVersion.version).desc())
+    )
+    return session.exec(query).first()
+
+
+def require_trained(session: Session, chat: Chat) -> None:
+    """A chat set to an AI only gets replies from that AI's trained version."""
+    if not chat.ai_id:
+        return
+    version = session.get(AIVersion, chat.ai_version_id) if chat.ai_version_id else None
+    if version is None or version.kind not in TRAINED_KINDS:
+        profile = session.get(AIProfile, chat.ai_id)
+        raise AppError("AI_NOT_TRAINED", 409, name=profile.name if profile else "")
 
 
 def agent_blocked(session: Session) -> str | None:
@@ -157,20 +178,24 @@ def agent_blocked(session: Session) -> str | None:
 
 
 def apply_to_chat(session: Session, chat: Chat, profile: AIProfile) -> None:
-    """The chat takes the latest version's settings. Agent mode only while it is allowed: a
-    profile can narrow what Settings allow, never widen it."""
+    """The chat answers with the AI's newest trained model (never the base model or the
+    teacher), with the AI's current settings. The chat keeps that version and those settings
+    even if the AI changes later. Agent mode only while it is allowed: a profile can narrow
+    what Settings allow, never widen it."""
     reason = unusable_reason(session, profile)
     if reason:
         raise AppError(reason, 409, name=profile.name)
-    version = latest(session, profile.id)
+    version = latest_trained(session, profile.id)
     assert version is not None
-    cfg = json.loads(version.config_json)
+    deployed = json.loads(version.config_json)
+    if not (deployed.get("deploy_provider") and deployed.get("deploy_model")):
+        raise AppError("AI_NOT_TRAINED", 409, name=profile.name)
     chat.ai_id, chat.ai_version_id = profile.id, version.id
-    chat.provider, chat.model = cfg["base_provider"], cfg["base_model"]
-    chat.system_prompt = cfg["system_prompt"]
-    chat.params_json = cfg["params_json"]
-    chat.use_knowledge, chat.use_memory, chat.pivot_lang = cfg["use_knowledge"], cfg["use_memory"], cfg["pivot_lang"]
-    chat.agent_mode = bool(cfg["agent_mode"]) and agent_blocked(session) is None
+    chat.provider, chat.model = deployed["deploy_provider"], deployed["deploy_model"]
+    chat.system_prompt = profile.system_prompt
+    chat.params_json = profile.params_json
+    chat.use_knowledge, chat.use_memory, chat.pivot_lang = profile.use_knowledge, profile.use_memory, profile.pivot_lang
+    chat.agent_mode = profile.agent_mode and agent_blocked(session) is None
 
 
 def folder_contents(profile: AIProfile) -> dict[str, Any]:

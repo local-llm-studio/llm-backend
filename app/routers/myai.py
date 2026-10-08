@@ -106,7 +106,7 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
         "status": p.status,
         "folder": p.folder,
         "version": last.version if last else 0,
-        "trained": bool(last and last.kind in service.TRAINED_KINDS),
+        "trained": service.latest_trained(session, p.id) is not None,
         "unusable_reason": service.unusable_reason(session, p),
         "created_at": p.created_at.isoformat(),
         "updated_at": p.updated_at.isoformat(),

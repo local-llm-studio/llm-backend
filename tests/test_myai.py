@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from sqlmodel import Session
+
 from app.agent import admin
+from app.db import get_engine
+from app.models import AIVersion
 from app.errors import AppError
 from app.services import myai as service
 
@@ -14,6 +18,15 @@ FINETUNE = {"name": "Lao helper", "method": "finetune", "base_provider": "ollama
 @pytest.fixture(autouse=True)
 def _not_admin(monkeypatch):
     monkeypatch.setattr(admin, "is_elevated", lambda: False)
+
+
+def _train(ai_id, model="lao-helper:v1"):
+    """What Phase 9 training will add: a trained version and where it is deployed."""
+    with Session(get_engine()) as s:
+        top = max(v.version for v in service.versions(s, ai_id))
+        config = {"deploy_provider": "ollama", "deploy_model": model}
+        s.add(AIVersion(ai_id=ai_id, version=top + 1, kind="adapter", config_json=json.dumps(config), sha256="x"))
+        s.commit()
 
 
 def _create(client, **over):
@@ -30,7 +43,8 @@ def test_create_makes_a_folder_a_manifest_and_version_1(client, tmp_path):
     assert {p.name for p in folder.iterdir()} >= {"ai.json", "datasets", "training", "versions"}
     manifest = json.loads((folder / "ai.json").read_text(encoding="utf-8"))
     assert manifest["id"] == ai["id"] and manifest["name"] == "ຜູ້ຊ່ວຍ ລາວ" and manifest["versions"][0]["version"] == 1
-    assert ai["version"] == 1 and ai["unusable_reason"] is None
+    # not trained yet: it cannot answer (the base model never answers in its place)
+    assert ai["version"] == 1 and ai["unusable_reason"] == "AI_NOT_TRAINED" and ai["trained"] is False
     assert client.get("/api/myai").json()["items"][0]["id"] == ai["id"]
 
 
@@ -48,18 +62,44 @@ def test_method_rules(client):
     assert scratch["unusable_reason"] == "AI_NOT_TRAINED"
 
 
+def test_untrained_ai_never_answers_with_its_base_model(client):
+    ai = _create(client)
+    chat = client.post("/api/chats").json()["id"]
+    r = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "AI_NOT_TRAINED"
+    _train(ai["id"])
+    used = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()
+    assert (used["provider"], used["model"]) == ("ollama", "lao-helper:v1")  # its own trained model
+    # a chat whose AI version is not a trained one gets no reply
+    with Session(get_engine()) as s:
+        config_version = service.versions(s, ai["id"])[0].id
+    from app.models import Chat
+    with Session(get_engine()) as s:
+        row = s.get(Chat, chat)
+        row.ai_version_id = config_version
+        s.add(row)
+        s.commit()
+    r = client.post(f"/api/chats/{chat}/messages", json={"content": "hi"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "AI_NOT_TRAINED"
+    assert client.get(f"/api/chats/{chat}").json()["messages"] == []  # the question was not saved either
+
+
 def test_edit_is_a_new_version_and_old_chats_keep_theirs(client):
     ai = _create(client)
+    _train(ai["id"])
     chat = client.post("/api/chats").json()
     used = client.patch(f"/api/chats/{chat['id']}", json={"ai_id": ai["id"]}).json()
-    assert (used["provider"], used["model"], used["system_prompt"]) == ("ollama", "qwen3:4b", "Answer in Lao.")
+    assert (used["provider"], used["model"], used["system_prompt"]) == ("ollama", "lao-helper:v1", "Answer in Lao.")
     assert used["params"] == {"temperature": 0.3} and used["use_knowledge"] is True
     v1 = used["ai_version_id"]
 
     edited = client.put(f"/api/myai/{ai['id']}", json={**FINETUNE, "system_prompt": "Answer in Thai."}).json()
-    assert edited["version"] == 2 and [v["version"] for v in edited["versions"]] == [1, 2]
+    assert edited["version"] == 3 and [v["version"] for v in edited["versions"]] == [1, 2, 3]
+    assert edited["unusable_reason"] is None  # editing settings keeps the trained model usable
     old = client.get(f"/api/chats/{chat['id']}").json()
     assert old["system_prompt"] == "Answer in Lao." and old["ai_version_id"] == v1
+    new = client.post("/api/chats").json()["id"]
+    assert client.patch(f"/api/chats/{new}", json={"ai_id": ai["id"]}).json()["system_prompt"] == "Answer in Thai."
     # the method is fixed once created
     r = client.put(f"/api/myai/{ai['id']}", json={**FINETUNE, "method": "scratch"})
     assert r.json()["error"]["params"] == {"field": "method"}
@@ -67,6 +107,7 @@ def test_edit_is_a_new_version_and_old_chats_keep_theirs(client):
 
 def test_chat_settings_are_locked_while_the_ai_is_set(client):
     ai = _create(client)
+    _train(ai["id"])
     chat = client.post("/api/chats").json()["id"]
     client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
     for change in ({"system_prompt": "x"}, {"model": "other"}, {"params": {"temperature": 1}}, {"use_memory": False}):
@@ -83,6 +124,7 @@ def test_unusable_ais_are_refused_in_chat(client):
     scratch = _create(client, method="scratch", base_provider=None, base_model=None)
     assert client.patch(f"/api/chats/{chat}", json={"ai_id": scratch["id"]}).json()["error"]["code"] == "AI_NOT_TRAINED"
     ai = _create(client)
+    _train(ai["id"])
     client.post(f"/api/myai/{ai['id']}/status", json={"status": "archived"})
     assert client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()["error"]["code"] == "AI_ARCHIVED"
     assert client.patch(f"/api/chats/{chat}", json={"ai_id": "nope"}).status_code == 404
@@ -95,6 +137,7 @@ def test_a_profile_cannot_raise_agent_permissions(client):
     # allowed while the master switch is on, but a chat still gets it only while it is allowed
     client.put("/api/agent/settings", json={"enabled": True, "roots": []})
     ai = _create(client, agent_mode=True)
+    _train(ai["id"])
     client.put("/api/agent/settings", json={"enabled": False, "roots": []})
     chat = client.post("/api/chats").json()["id"]
     assert client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()["agent_mode"] is False
@@ -115,6 +158,7 @@ def test_import_is_untrusted_and_export_has_no_paths(client):
 
 def test_delete_keeps_chats_and_only_removes_its_own_folder(client):
     ai = _create(client)
+    _train(ai["id"])
     chat = client.post("/api/chats").json()["id"]
     client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]})
     preview = client.get(f"/api/myai/{ai['id']}/delete-preview").json()

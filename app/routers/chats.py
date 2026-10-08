@@ -362,6 +362,10 @@ def _start_reply(
 
     `target` (provider, model) overrides the chat's own choice; Compare uses it.
     """
+    if target is None:
+        from ..services import myai as myai_service
+
+        myai_service.require_trained(session, chat)
     provider_name, model = target or (chat.provider, chat.model)
     if not provider_name or not model:
         raise AppError("NO_MODEL_SELECTED")
@@ -562,6 +566,9 @@ def send_message(chat_id: str, body: NewMessage, request: Request, session: Sess
     chat = chat_tree.get_chat(session, chat_id)
     if not chat.provider or not chat.model:
         raise AppError("NO_MODEL_SELECTED")
+    from ..services import myai as myai_service
+
+    myai_service.require_trained(session, chat)  # before the question is saved
     parent_id = body.parent_id if body.parent_id is not None else chat.active_leaf_id
     if parent_id and chat_tree.get_message(session, parent_id).chat_id != chat.id:
         raise AppError("MESSAGE_NOT_FOUND", 404, message_id=parent_id)

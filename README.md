@@ -141,9 +141,11 @@ how. In short:
   *learn with a teacher AI* (another model or one of your AIs helps make the data), or *from zero*
   (experiments only on a normal PC; cannot chat until trained). Each AI gets its own folder
   (default: LM Studio's models folder + `my-ai/<name-id>/`, with `ai.json`, `datasets/`,
-  `training/`, `versions/`; changeable on the page), and every saved change is a new version. In
-  chat, the provider **My AI** lists your AIs; while one is chosen its settings are locked (edit
-  them in My AI) and the chat keeps the version it started with. An AI can never turn on Agent
+  `training/`, `versions/`; changeable on the page), and every saved change is a new version. The
+  base model and the teacher only help to train: an AI answers in chat only with its own trained
+  model, never through its base model, so an AI that is not trained yet cannot chat. In chat, the
+  provider **My AI** lists your AIs; while one is chosen its settings are locked (edit them in
+  My AI) and the chat keeps the version it started with. An AI can never turn on Agent
   mode beyond Settings; an imported AI starts as a draft with Agent mode off. Training is not
   built yet.
 - **Long-term memory**: facts are saved only by you. A model may *suggest* one (a "Remember
