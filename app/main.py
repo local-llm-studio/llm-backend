@@ -20,7 +20,7 @@ from .db import get_engine, init_engine, migrate, recover_interrupted
 from .errors import AppError, app_error_handler
 from .rag.indexer import Indexer, mark_interrupted
 from .rag.store import VectorStore
-from .routers import agent, chats, compare, health, io, knowledge, providers, review, voice
+from .routers import agent, chats, compare, health, io, knowledge, providers, review, stats, voice
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard
@@ -120,6 +120,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(compare.router)
     app.include_router(knowledge.router)
     app.include_router(agent.router)
+    app.include_router(stats.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 
