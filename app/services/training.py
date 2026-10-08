@@ -132,6 +132,62 @@ def runs(folder: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file()) if path.is_dir() else 0
+
+
+def run_parts(folder: Path, run: str) -> dict[str, Any]:
+    """What a run left on disk: its training folder (checkpoints, adapter), its version record,
+    and the GGUF (which LM Studio lists). Every path is checked to be inside the AI's folder."""
+    if not RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    base = folder.resolve()
+
+    def inside(rel: str) -> Path:
+        path = (folder / rel).resolve()
+        if base not in path.parents:
+            raise AppError("MYAI_PATH_OUTSIDE", path=rel)
+        return path
+
+    version_dir = inside(f"versions/{run}")
+    record = _read_json(version_dir / "version.json") or {}
+    gguf_name = str(record.get("file") or "")
+    gguf = inside(gguf_name) if gguf_name.lower().endswith(".gguf") else None
+    parts = {
+        "training": inside(f"training/{run}"),
+        "version": version_dir,
+        "gguf": gguf if gguf and gguf.is_file() else None,
+    }
+    return {
+        "paths": parts,
+        "sha256": record.get("sha256"),
+        "bytes": sum(_size(p) for p in parts.values() if p),
+    }
+
+
+def delete_run_files(parts: dict[str, Any]) -> int:
+    """Delete the run's files; the GGUF first (it may be in use by LM Studio)."""
+    import shutil
+
+    freed = 0
+    gguf = parts["paths"]["gguf"]
+    if gguf:
+        size = gguf.stat().st_size
+        try:
+            gguf.unlink()
+        except PermissionError as e:
+            raise AppError("MYAI_FILE_IN_USE", 409, path=gguf.name) from e
+        freed += size
+    for key in ("version", "training"):
+        path = parts["paths"][key]
+        if path.is_dir():
+            freed += _size(path)
+            shutil.rmtree(path)
+    return freed
+
+
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
         return json.loads(path.read_text(encoding="utf-8"))

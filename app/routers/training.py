@@ -12,11 +12,11 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from ..db import get_engine
 from ..errors import AppError
-from ..models import AIProfile
+from ..models import AIProfile, AIVersion, Chat
 from ..providers import get_provider
 from ..services import myai as myai_service
 from ..services import setup_tasks
@@ -171,3 +171,65 @@ def stop_setup(request: Request) -> dict:
 @router.get("/api/myai/{ai_id}/runs")
 def list_runs(ai_id: str, session: SessionDep) -> list[dict]:
     return service.runs(Path(_profile(session, ai_id).folder))
+
+
+def _run_versions(session: Session, ai_id: str, sha: str | None) -> list[AIVersion]:
+    if not sha:
+        return []
+    return list(session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id, AIVersion.sha256 == sha)))
+
+
+@router.get("/api/myai/{ai_id}/runs/{run}/delete-preview")
+def delete_run_preview(ai_id: str, run: str, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    parts = service.run_parts(Path(profile.folder), run)
+    ids = [v.id for v in _run_versions(session, ai_id, parts["sha256"])]
+    chats = session.exec(select(Chat.id).where(Chat.ai_version_id.in_(ids))).all() if ids else []  # type: ignore[union-attr]
+    return {
+        "bytes": parts["bytes"],
+        "gguf": parts["paths"]["gguf"].name if parts["paths"]["gguf"] else None,
+        "registered": bool(ids),
+        "chats": len(chats),
+    }
+
+
+@router.delete("/api/myai/{ai_id}/runs/{run}")
+async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep) -> dict:
+    """Delete one training run: its GGUF (so LM Studio no longer lists it), its training folder
+    and its version record, and its trained version in the app. Chats that used that version
+    move to the newest trained version left, or back to a plain chat if none is left."""
+    profile = _profile(session, ai_id)
+    job = _manager(request).job
+    if _manager(request).busy() and job and job.ai_id == ai_id and job.run == run:
+        raise AppError("TRAINING_BUSY", 409)
+    parts = service.run_parts(Path(profile.folder), run)
+    # LM Studio keeps a loaded model's file open: unload this AI's models first
+    try:
+        lmstudio = get_provider("lmstudio", session)
+        slug = Path(profile.folder).name
+        for key in await lmstudio.list_loaded():
+            if slug in key:
+                await lmstudio.unload(key)
+    except AppError:
+        pass  # not running: nothing holds the file
+    freed = await asyncio.to_thread(service.delete_run_files, parts)
+    gone = _run_versions(session, ai_id, parts["sha256"])
+    for v in gone:
+        session.delete(v)
+    session.flush()
+    moved = 0
+    if gone:
+        replacement = myai_service.latest_trained(session, ai_id)
+        target = json.loads(replacement.config_json) if replacement else None
+        for chat in session.exec(select(Chat).where(Chat.ai_version_id.in_([v.id for v in gone]))):  # type: ignore[union-attr]
+            if replacement and target and target.get("deploy_model"):
+                chat.ai_version_id = replacement.id
+                chat.provider, chat.model = target["deploy_provider"], target["deploy_model"]
+            else:
+                chat.ai_id = chat.ai_version_id = None
+                chat.model = None  # its model is gone: the user picks one
+            session.add(chat)
+            moved += 1
+    session.commit()
+    myai_service.write_manifest(session, profile)
+    return {"deleted": run, "bytes": freed, "chats_moved": moved}

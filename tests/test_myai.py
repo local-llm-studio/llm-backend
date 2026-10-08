@@ -358,3 +358,54 @@ def test_eval_set_is_linked_and_written_for_exclusion(client):
     with S(get_engine()) as s:
         path = service.write_eval_exclude(s, s.get(AIProfile, ai["id"]))
     assert json.loads(path.read_text(encoding="utf-8")) == {"prompt": "ລາວ?", "reference": "ແມ່ນ"}
+
+
+@respx.mock
+def test_delete_a_run_removes_its_files_and_moves_chats(client):
+    ai = _create(client)
+    folder = Path(ai["folder"])
+
+    def lmstudio(_req):
+        import httpx
+
+        files = sorted(folder.glob("*.gguf"))
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "type": "llm",
+                        "publisher": "my-ai",
+                        "key": f.stem,
+                        "size_bytes": f.stat().st_size,
+                        "loaded_instances": [],
+                    }
+                    for f in files
+                ]
+            },
+        )
+
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lmstudio)
+    for run, content in (("run-001", b"GGUF one"), ("run-002", b"GGUF two!")):
+        _export(ai, run=run, content=content)
+        (folder / "training" / run / "checkpoints").mkdir(parents=True)
+        (folder / "training" / run / "checkpoints" / "x.bin").write_bytes(b"0" * 100)
+        assert client.post(f"/api/myai/{ai['id']}/register", json={"run": run}).json()["trained"] is True
+    chat = client.post("/api/chats").json()["id"]
+    used = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()  # the newest: run-002
+    assert used["model"].endswith("run-002-Q4_K_M")
+
+    preview = client.get(f"/api/myai/{ai['id']}/runs/run-002/delete-preview").json()
+    assert preview["chats"] == 1 and preview["registered"] and preview["bytes"] > 100
+    done = client.delete(f"/api/myai/{ai['id']}/runs/run-002").json()
+    assert done["chats_moved"] == 1 and done["bytes"] == preview["bytes"]
+    assert not (folder / "training" / "run-002").exists() and not (folder / "versions" / "run-002").exists()
+    assert not list(folder.glob("*run-002*.gguf"))
+    moved = client.get(f"/api/chats/{chat}").json()
+    assert moved["ai_id"] == ai["id"] and moved["model"].endswith("run-001-Q4_K_M")  # to the newest left
+    # the last trained version: the chat becomes a plain chat, and the AI cannot chat again
+    client.delete(f"/api/myai/{ai['id']}/runs/run-001")
+    plain = client.get(f"/api/chats/{chat}").json()
+    assert plain["ai_id"] is None and plain["model"] is None
+    assert client.get("/api/myai").json()["items"][0]["unusable_reason"] == "AI_NOT_TRAINED"
+    assert client.delete(f"/api/myai/{ai['id']}/runs/..%5Cversions").json()["error"]["code"] == "TRAINING_INVALID"
