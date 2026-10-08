@@ -53,6 +53,9 @@ DEFAULTS: dict[str, Any] = {
     # how easily hands-free mode treats sound as speech
     "voice.mic_sensitivity": "medium",
     "voice.read_aloud": False,
+    # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
+    "voice.handsfree_idle_minutes": 10,
+    "voice.barge_in": False,
 }
 
 CHOICES = {
@@ -63,6 +66,7 @@ CHOICES = {
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},
     "voice.mic_sensitivity": {"low", "medium", "high"},
+    "voice.handsfree_idle_minutes": {0, 5, 10, 30},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
     "backup.schedule": {"off", "daily", "weekly"},
