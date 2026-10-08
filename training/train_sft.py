@@ -104,6 +104,17 @@ def run_paths(cfg: Config) -> dict[str, Path]:
     }
 
 
+def log_fields(state: Any, logs: dict[str, Any] | None, vram_peak: int, elapsed: float) -> dict[str, Any]:
+    """One progress line. The trainer's own logs already hold keys such as epoch / loss; they are
+    merged into one dict (passing a key twice as a keyword is an error)."""
+    fields = {"step": state.global_step, "max_steps": state.max_steps, "epoch": state.epoch}
+    fields.update(logs or {})
+    fields.update(vram_peak_bytes=vram_peak, elapsed=round(elapsed, 1))
+    fields.pop("type", None)
+    fields.pop("time", None)
+    return fields
+
+
 def last_checkpoint(folder: Path) -> Path | None:
     found = sorted(
         folder.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1
@@ -179,15 +190,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
 
     class Progress(TrainerCallback):
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
-            emit(
-                "log",
-                step=state.global_step,
-                max_steps=state.max_steps,
-                epoch=state.epoch,
-                vram_peak_bytes=torch.cuda.max_memory_reserved(),
-                elapsed=round(time.time() - started, 1),
-                **(logs or {}),
-            )
+            emit("log", **log_fields(state, logs, torch.cuda.max_memory_reserved(), time.time() - started))
 
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
             emit("checkpoint", step=state.global_step)

@@ -148,3 +148,13 @@ def test_bf16_only_where_it_is_native():
 
     assert native_bf16((7, 5)) is False  # GTX 1650 Ti: torch may say True (emulation); train in fp16
     assert native_bf16([8, 6]) is True and native_bf16(None) is False
+
+
+def test_progress_line_merges_the_trainers_own_logs():
+    from types import SimpleNamespace
+
+    from training.train_sft import log_fields
+
+    state = SimpleNamespace(global_step=3, max_steps=30, epoch=0.1)
+    fields = log_fields(state, {"loss": 1.5, "epoch": 0.11, "type": "x"}, 2**30, 12.34)
+    assert fields == {"step": 3, "max_steps": 30, "epoch": 0.11, "loss": 1.5, "vram_peak_bytes": 2**30, "elapsed": 12.3}
