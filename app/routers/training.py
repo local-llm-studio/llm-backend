@@ -4,6 +4,7 @@ training environment, and list an AI's runs. The work is done by services/traini
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from ..errors import AppError
 from ..models import AIProfile
 from ..providers import get_provider
 from ..services import myai as myai_service
+from ..services import setup_tasks
 from ..services import training as service
 from . import settings as settings_router
 from .deps import SessionDep
@@ -61,10 +63,12 @@ def status(request: Request, session: SessionDep) -> dict:
 
 @router.post("/api/training/doctor")
 async def doctor(session: SessionDep) -> dict:
-    """The training environment's own check (GPU, CUDA, bf16, VRAM, disk, libraries)."""
+    """The training environment's own check (GPU, CUDA, bf16, VRAM, disk, libraries). Before that
+    environment exists, the app's own Python runs it: the GPU part still tells a first-time user
+    whether this PC can train."""
     python = service.train_python(settings_router.read_all(session))
     if not python.is_file():
-        raise AppError("TRAINING_ENV_MISSING", 409, path=str(python))
+        python = Path(sys.executable)
 
     def run() -> str:
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -124,6 +128,41 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
 def stop(request: Request) -> dict:
     job = _manager(request).stop()
     return {"job": job.to_dict() if job else None}
+
+
+@router.get("/api/training/setup")
+def setup_status(request: Request, session: SessionDep) -> dict:
+    """What a first-time user still needs before training, and the setup task being run."""
+    python = service.train_python(settings_router.read_all(session))
+    task = request.app.state.setup.current
+    return {
+        "python": str(python),
+        "python_found": python.is_file(),
+        "llama_cpp": service.llama_cpp_dir() is not None,
+        "visual_cpp": setup_tasks.visual_cpp(),
+        "git": shutil.which("git") is not None,
+        "task": task.to_dict() if task else None,
+    }
+
+
+class SetupBody(BaseModel):
+    cuda: str = Field(default="cu126", max_length=10)
+
+
+@router.post("/api/training/setup/{task}")
+async def run_setup(task: str, body: SetupBody, request: Request) -> dict:
+    """Run one prepared setup step (the training environment, or llama.cpp for GGUF export)."""
+    if task not in setup_tasks.TASKS:
+        raise AppError("TRAINING_INVALID", 404, field="task")
+    if request.app.state.training.busy():
+        raise AppError("TRAINING_BUSY", 409)
+    return request.app.state.setup.start(task, body.cuda).to_dict()
+
+
+@router.post("/api/training/setup-stop")
+def stop_setup(request: Request) -> dict:
+    task = request.app.state.setup.stop()
+    return {"task": task.to_dict() if task else None}
 
 
 @router.get("/api/myai/{ai_id}/runs")

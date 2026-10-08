@@ -21,8 +21,11 @@ if ($Cuda -notmatch '^cu\d{3}$') { throw "Cuda must look like cu126" }
 
 Write-Host "Training environment: $venv"
 if (-not (Test-Path $venv)) {
-    $exe, $rest = $Python -split ' ', 2
-    if ($rest) { & $exe $rest -m venv $venv } else { & $exe -m venv $venv }
+    if (Test-Path $Python) { & $Python -m venv $venv }       # a full path (may contain spaces)
+    else {
+        $exe, $rest = $Python -split ' ', 2                  # e.g. "py -3.11"
+        if ($rest) { & $exe $rest -m venv $venv } else { & $exe -m venv $venv }
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not create the virtual environment with '$Python'" }
 }
 $py = Join-Path $venv "Scripts\python.exe"

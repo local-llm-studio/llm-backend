@@ -10,6 +10,7 @@ import pytest
 import respx
 
 from app.agent import admin
+from app.errors import AppError
 from app.services import training as service
 
 FAKE = {
@@ -186,3 +187,49 @@ def test_events_after_a_progress_bar_on_the_same_line_are_read():
     assert service._event(line) == {"type": "log", "step": 18, "max_steps": 60, "loss": 0.27}
     assert service._event("{'loss': '0.3536'}") is None  # the trainer's own dict print, not ours
     assert service._event("plain text") is None
+
+
+def test_setup_runs_only_prepared_commands(client, monkeypatch):
+    from app.services import setup_tasks
+
+    argv = setup_tasks.command("train_env", "cu128")
+    assert argv[-2:] == ["-Cuda", "cu128"] and argv[argv.index("-File") + 1].endswith("setup_env.ps1")
+    for bad in ("cu12; rm", "128", "cu1280"):
+        with pytest.raises(AppError):
+            setup_tasks.command("train_env", bad)
+    assert client.post("/api/training/setup/anything", json={}).status_code == 404
+    # a task streams its output (pip's \r progress bars become separate lines) and ends
+    code = "import sys; sys.stdout.write('10%' + chr(13) + '50%' + chr(13) + '100%' + chr(10)); print('done')"
+    monkeypatch.setattr(setup_tasks, "command", lambda task, cuda: [sys.executable, "-c", code])
+    assert client.post("/api/training/setup/llama_cpp", json={}).json()["status"] == "running"
+    end = time.time() + 20
+    while time.time() < end:
+        task = client.get("/api/training/setup").json()["task"]
+        if task["status"] != "running":
+            break
+        time.sleep(0.1)
+    assert task["status"] == "finished", task
+    assert task["output"][-4:] == ["10%", "50%", "100%", "done"]
+    status = client.get("/api/training/setup").json()
+    assert set(status) >= {"python_found", "llama_cpp", "visual_cpp", "git"}
+
+
+def test_doctor_works_before_the_training_environment_exists(client, monkeypatch):
+    monkeypatch.setattr(service, "train_python", lambda values: Path("C:/no/such/python.exe"))
+    report = client.post("/api/training/doctor").json()
+    assert report["type"] == "doctor" and report["ready"] is False  # the app's Python: no training libraries
+
+
+def test_llama_cpp_zip_is_extracted_flat(tmp_path):
+    import zipfile
+
+    from training.setup_llama_cpp import safe_extract
+
+    zpath = tmp_path / "x.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("build/bin/llama-quantize.exe", b"exe")
+        z.writestr("../../evil.dll", b"x")
+    with zipfile.ZipFile(zpath) as z:
+        safe_extract(z, tmp_path / "bin")
+    assert sorted(p.name for p in (tmp_path / "bin").iterdir()) == ["evil.dll", "llama-quantize.exe"]
+    assert not (tmp_path.parent / "evil.dll").exists()

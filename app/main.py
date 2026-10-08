@@ -49,6 +49,7 @@ from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
+from .services.setup_tasks import SetupRunner
 from .services.training import TrainingManager
 from .services.updates import Updater
 from .system import SystemCache, free_vram_bytes
@@ -123,6 +124,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.approvals.cancel()
         app.state.pulls.shutdown()
         app.state.training.shutdown()
+        app.state.setup.shutdown()
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
         engine.dispose()
@@ -133,6 +135,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
     app.state.training = TrainingManager()
+    app.state.setup = SetupRunner()
     app.state.approvals = Approvals()
     app.state.evals = EvalRunner(get_engine, lambda: app.state.translator)
     app.state.agent_protected = protected_folders(cfg.data_dir)
