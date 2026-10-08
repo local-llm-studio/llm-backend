@@ -24,5 +24,6 @@ def cfg(tmp_path: Path) -> Settings:
 def client(cfg: Settings):
     with TestClient(create_app(cfg, PORT), base_url=f"http://127.0.0.1:{PORT}") as c:
         # Most tests count provider calls exactly; auto-titles add one. test_summaries turns it on.
-        c.patch("/api/settings", json={"chat.auto_title": False})
+        # Memory proposals add a note to every system prompt; test_memories turns it on.
+        c.patch("/api/settings", json={"chat.auto_title": False, "memory.propose": False})
         yield c

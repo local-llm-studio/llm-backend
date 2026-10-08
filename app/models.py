@@ -45,6 +45,7 @@ class Chat(SQLModel, table=True):
     use_corrections: bool = True
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
     agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
+    use_memory: bool = True  # Phase 7: enabled memories go into the system prompt
     agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
@@ -70,6 +71,7 @@ class Message(SQLModel, table=True):
     corrections_used: int | None = None
     sources_json: str | None = None  # document excerpts given to the model for this reply
     input_source: str = "text"  # 'voice' when the user message came from speech
+    memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
     created_at: datetime = Field(default_factory=now)
 
 
@@ -170,5 +172,18 @@ class PromptTemplate(SQLModel, table=True):
     model: str | None = None
     params_json: str = "{}"
     tags: str = "[]"
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Memory(SQLModel, table=True):
+    """A fact the user approved (Phase 7 item 36). `tags` is a JSON list of strings."""
+
+    __tablename__ = "memories"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    text: str
+    tags: str = "[]"
+    enabled: bool = True
+    source_chat_id: str | None = Field(default=None, foreign_key="chats.id", ondelete="SET NULL")
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)

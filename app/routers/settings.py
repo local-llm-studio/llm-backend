@@ -34,6 +34,8 @@ DEFAULTS: dict[str, Any] = {
     "rag.embed_provider": "ollama",
     "rag.embed_model": "",
     "rag.top_k": 4,
+    # Long-term memory: the model may suggest facts to remember (the user still decides)
+    "memory.propose": True,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",

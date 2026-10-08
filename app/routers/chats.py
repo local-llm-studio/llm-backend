@@ -22,8 +22,10 @@ from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
 from ..services import chat_tree, chatlogs, corrections, summaries
+from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services.streaming import request_stop, sse, stream_reply
+from . import memories as memories_router
 from . import settings as settings_router
 from .deps import SessionDep
 
@@ -42,6 +44,7 @@ class ChatPatch(BaseModel):
     use_corrections: bool | None = None
     use_knowledge: bool | None = None
     agent_mode: bool | None = None
+    use_memory: bool | None = None
     active_leaf_id: str | None = None
 
 
@@ -284,6 +287,20 @@ async def agent_state(chat_id: str, session: SessionDep) -> dict:
     return await _agent_state(session, chat, get_provider(chat.provider, session), chat.model)
 
 
+def _take_proposals(engine, reply_id: str) -> list[str] | None:
+    """Move <remember> facts out of the saved answer into memory_proposals (nothing is saved as a
+    memory). None when the reply had none."""
+    with Session(engine) as s:
+        msg = s.get(Message, reply_id)
+        if msg is None or "<remember>" not in msg.content.lower():
+            return None
+        msg.content, proposals = memory_service.extract_proposals(msg.content)
+        msg.memory_proposals = json.dumps(proposals, ensure_ascii=False) if proposals else None
+        s.add(msg)
+        s.commit()
+        return proposals
+
+
 def _start_reply(
     request: Request,
     session: Session,
@@ -308,10 +325,15 @@ def _start_reply(
     )
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
+    # Long-term memory (approved facts) and the note that the model may propose new ones.
+    want_memory = chat.kind == "chat" and chat.use_memory
+    facts = memories_router.enabled_facts(session) if want_memory else []
 
     def build_history() -> list[dict]:
         recent = summaries.history_with_summary(snap_chat, snap_path)
         history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)
+        if want_memory:
+            history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
         history = corrections.with_examples(history, matches)
         return rag_prompt.with_excerpts(history, sources["items"])
 
@@ -423,6 +445,11 @@ def _start_reply(
             )
         async for chunk in replies:
             yield chunk
+        if want_memory:
+            proposals = _take_proposals(engine, reply_id)
+            if proposals is not None:
+                _sync_files(request, chat_id)
+                yield sse("memory", {"message_id": reply_id, "proposals": proposals})
         if want_title:
             title = await _auto_title(engine, provider, model, chat_id, reply_id, question)
             if title:
