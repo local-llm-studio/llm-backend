@@ -147,7 +147,7 @@ how. In short:
   a warning first (best effort). Enabled facts go into chats that have **Use memory** on, within
   a token budget. Suggestions by the model are off by default (Memory page), because they add a
   note to every prompt and small models rarely use them.
-- **Attachments** (📎 or drop on the composer): images go only to models that can see them (LM
+- **Attachments** (📎, drop on the composer, or Ctrl+V of a screenshot or copied files): images go only to models that can see them (LM
   Studio "vision", Ollama `/api/show`); otherwise the composer says why. PDF, Word, text and code
   files are read into the message as untrusted text (PDF/Word need the `rag` extra). Files are
   stored once in `DATA_DIR\attachments`. Share leaves images out by default and can strip
