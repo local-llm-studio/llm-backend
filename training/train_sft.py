@@ -104,6 +104,15 @@ def run_paths(cfg: Config) -> dict[str, Path]:
     }
 
 
+def mixed_precision(model_dtype: str, native_bf16: bool) -> tuple[bool, bool, str]:
+    """(fp16, bf16, name) for the trainer, matching how the model was loaded. Unsloth loads some
+    models in float32 on a GPU without bf16 (Gemma 3: "float16 won't work"); asking the trainer
+    for fp16 then fails, so float32 models train without mixed precision."""
+    if "float32" in model_dtype:
+        return False, False, "fp32"
+    return (False, True, "bf16") if native_bf16 else (True, False, "fp16")
+
+
 def log_fields(state: Any, logs: dict[str, Any] | None, vram_peak: int, elapsed: float) -> dict[str, Any]:
     """One progress line. The trainer's own logs already hold keys such as epoch / loss; they are
     merged into one dict (passing a key twice as a keyword is an error)."""
@@ -167,6 +176,9 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=cfg.base_model, max_seq_length=cfg.max_seq_length, load_in_4bit=cfg.load_in_4bit, dtype=None
     )
+    # as the model was loaded (e.g. Gemma 3 in float32 on Turing): the trainer must agree
+    fp16, bf16, precision = mixed_precision(str(getattr(model, "dtype", "")), bf16)
+    emit("precision", model_dtype=str(getattr(model, "dtype", "")), precision=precision)
     model = FastLanguageModel.get_peft_model(
         model,
         r=cfg.lora_r,
@@ -219,7 +231,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             weight_decay=cfg.weight_decay,
             lr_scheduler_type="linear",
             optim="adamw_8bit",
-            fp16=not bf16,
+            fp16=fp16,
             bf16=bf16,
             logging_steps=cfg.logging_steps,
             eval_strategy="steps" if has_val else "no",
@@ -260,7 +272,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         "config": asdict(cfg),
         "dataset_card": json.loads(paths["card"].read_text(encoding="utf-8")),
         "gpu": torch.cuda.get_device_name(0),
-        "precision": "bf16" if bf16 else "fp16",
+        "precision": precision,
         "measured": {
             "seconds": round(elapsed, 1),
             "vram_peak_bytes": torch.cuda.max_memory_reserved(),
