@@ -1,13 +1,14 @@
-"""Model catalog for the Models page: a short list of recommended models and, when the user
+"""Model catalog for the Models page: recommended models per provider and, when the user
 presses Search, a Hugging Face search of GGUF models.
 
-Every entry is a GGUF repository on Hugging Face, so both providers can download it:
-- LM Studio: POST /api/v1/models/download {"model": "https://huggingface.co/<repo>", "quantization"}
-- Ollama:    pull "hf.co/<repo>:<quantization>"
+- Ollama: names from the official library (ollama.com/library), pulled as they are; models that
+  are only on Hugging Face are pulled as "hf.co/<repo>:<quantization>".
+- LM Studio: GGUF repositories on Hugging Face, downloaded with
+  POST /api/v1/models/download {"model": "https://huggingface.co/<repo>", "quantization"}.
 
-The recommended list was checked on 2026-10-08 against the Hugging Face API (repository exists,
-Q4_K_M file size, license). Searching sends only the search words to huggingface.co, and only
-when the user presses Search; nothing else about the user or the PC is sent.
+Both lists were checked on 2026-10-08: Ollama names and sizes against registry.ollama.ai, the
+Hugging Face repositories (Q4_K_M file size, license) against the Hugging Face API. Searching
+sends only the search words to huggingface.co, and only when the user presses Search.
 """
 
 import re
@@ -24,7 +25,7 @@ DEFAULT_QUANT = "Q4_K_M"
 
 # kind: chat | embedding. tags: tools, vision, th (strong Thai), sea (Southeast Asian incl. Lao),
 # multilingual, small. Sizes are the Q4_K_M file (vision models also need a small mmproj file).
-RECOMMENDED = [
+LMSTUDIO = [
     {"repo": "Qwen/Qwen3-4B-GGUF", "name": "Qwen3 4B", "kind": "chat", "size": 2_497_280_256,
      "license": "apache-2.0", "tags": ["tools", "multilingual"]},
     {"repo": "unsloth/gemma-4-E2B-it-GGUF", "name": "Gemma 4 E2B", "kind": "chat", "size": 3_106_738_272,
@@ -48,6 +49,55 @@ RECOMMENDED = [
     {"repo": "nomic-ai/nomic-embed-text-v1.5-GGUF", "name": "Nomic Embed Text v1.5", "kind": "embedding",
      "size": 84_106_624, "license": "apache-2.0", "tags": []},
 ]  # fmt: skip
+
+# Ollama: `model` is what is pulled. Sizes are the whole download (model + projector + template).
+OLLAMA = [
+    {"model": "qwen3:4b", "name": "Qwen3 4B", "kind": "chat", "size": 2_497_293_444,
+     "license": "apache-2.0", "tags": ["tools", "multilingual"]},
+    {"model": "gemma4:e2b", "name": "Gemma 4 E2B", "kind": "chat", "size": 4_587_156_264,
+     "license": "apache-2.0", "tags": ["tools", "vision", "multilingual"]},
+    {"model": "gemma3:4b", "name": "Gemma 3 4B", "kind": "chat", "size": 3_338_801_315,
+     "license": "gemma", "tags": ["vision", "multilingual"]},
+    {"model": "hf.co/scb10x/typhoon2.1-gemma3-4b-gguf:Q4_K_M", "name": "Typhoon 2.1 (Gemma 3 4B)", "kind": "chat",
+     "size": 2_489_764_704, "license": "gemma", "tags": ["th"]},
+    {"model": "hf.co/aisingapore/Llama-SEA-LION-v3.5-8B-R-GGUF:Q4_K_M", "name": "SEA-LION v3.5 8B", "kind": "chat",
+     "size": 4_920_735_840, "license": "llama3.1", "tags": ["sea", "large"]},
+    {"model": "granite4:micro", "name": "Granite 4.0 Micro", "kind": "chat", "size": 2_099_520_968,
+     "license": "apache-2.0", "tags": ["tools"]},
+    {"model": "llama3.2:3b", "name": "Llama 3.2 3B", "kind": "chat", "size": 2_019_392_628,
+     "license": "llama3.2", "tags": ["tools"]},
+    {"model": "phi4-mini:3.8b", "name": "Phi-4 mini", "kind": "chat", "size": 2_491_876_363,
+     "license": None, "tags": []},
+    {"model": "qwen3:1.7b", "name": "Qwen3 1.7B", "kind": "chat", "size": 1_359_292_957,
+     "license": "apache-2.0", "tags": ["small", "multilingual"]},
+    {"model": "bge-m3", "name": "BGE-M3", "kind": "embedding", "size": 1_157_672_268,
+     "license": "mit", "tags": ["multilingual"]},
+    {"model": "nomic-embed-text", "name": "Nomic Embed Text", "kind": "embedding", "size": 274_302_030,
+     "license": "apache-2.0", "tags": []},
+]  # fmt: skip
+
+RECOMMENDED = {"ollama": OLLAMA, "lmstudio": LMSTUDIO}
+
+
+def _norm(name: str) -> str:
+    """A comparable name: lower case, no namespace, no -GGUF / -it / -instruct / :latest."""
+    n = name.lower().rsplit("/", 1)[-1].removesuffix(":latest")
+    for suffix in ("-gguf", "-instruct", "-it"):
+        n = n.removesuffix(suffix)
+    return n.replace("_", "-")
+
+
+def mark_installed(provider: str, entries: list[dict], installed: list[str]) -> list[dict]:
+    """Best effort: an entry counts as installed when a model with the same name is present."""
+    have = {_norm(n) for n in installed} | {n.lower() for n in installed}
+    out = []
+    for e in entries:
+        key = e.get("model") or e.get("repo") or ""
+        want = _norm(key)
+        # LM Studio may add a prefix to the name (e.g. "text-embedding-nomic-embed-text-v1.5").
+        hit = key.lower() in have or want in have or any(h.endswith("-" + want) for h in have)
+        out.append({**e, "installed": hit})
+    return out
 
 
 def check_repo(repo: str) -> str:

@@ -46,12 +46,29 @@ def hf(seen):
     return httpx.MockTransport(handle)
 
 
-def test_recommended_list_is_well_formed(client):
-    r = client.get("/api/catalog").json()
-    assert r["quantization"] == "Q4_K_M" and len(r["models"]) >= 8
-    for m in r["models"]:
-        assert catalog.REPO.match(m["repo"]) and m["kind"] in ("chat", "embedding") and m["size"] > 0
-    assert any(m["kind"] == "embedding" and "multilingual" in m["tags"] for m in r["models"])
+@respx.mock
+def test_recommended_lists_per_provider_with_installed_marks(client):
+    respx.get(f"{OLLAMA}/api/tags").respond(
+        json={"models": [{"name": "qwen3:4b", "size": 1}, {"name": "bge-m3:latest", "size": 1}]}
+    )
+    respx.get(f"{LMS}/api/v1/models").respond(json={"models": [{"key": "google/gemma-4-e2b", "type": "llm"}]})
+    o = client.get("/api/catalog", params={"provider": "ollama"}).json()
+    names = {m["model"] for m in o["models"]}
+    assert {"qwen3:4b", "gemma3:4b", "bge-m3", "nomic-embed-text"} <= names and o["reachable"] is True
+    assert {m["model"] for m in o["models"] if m["installed"]} == {"qwen3:4b", "bge-m3"}
+    lms = client.get("/api/catalog", params={"provider": "lmstudio"}).json()
+    assert all(catalog.REPO.match(m["repo"]) for m in lms["models"])
+    assert [m["name"] for m in lms["models"] if m["installed"]] == ["Gemma 4 E2B"]
+    for m in o["models"] + lms["models"]:
+        assert m["kind"] in ("chat", "embedding") and m["size"] > 0
+    assert client.get("/api/catalog", params={"provider": "x"}).json()["error"]["code"] == "UNKNOWN_PROVIDER"
+
+
+@respx.mock
+def test_unreachable_provider_is_reported(client):
+    respx.get(f"{OLLAMA}/api/tags").mock(side_effect=httpx.ConnectError("refused"))
+    r = client.get("/api/catalog", params={"provider": "ollama"}).json()
+    assert r["reachable"] is False and not any(m["installed"] for m in r["models"])
 
 
 def test_search_sends_only_the_words(client):
@@ -113,7 +130,7 @@ def test_download_goes_to_the_provider(client):
     ).json()
     assert job["model"] == "hf.co/gpustack/bge-m3-GGUF:Q8_0"
     for _ in range(50):
-        if pull.called:
+        if pull.call_count >= 2:
             break
         time.sleep(0.02)
-    assert json.loads(pull.calls[0].request.content)["model"] == "hf.co/gpustack/bge-m3-GGUF:Q8_0"
+    assert json.loads(pull.calls[-1].request.content)["model"] == "hf.co/gpustack/bge-m3-GGUF:Q8_0"
