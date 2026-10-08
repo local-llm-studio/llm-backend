@@ -37,13 +37,19 @@ STAGES = ("doctor", "prepare", "train", "export", "register")
 
 
 def tools_root() -> Path:
-    """Where the training environment and llama.cpp live. From source: llm-backend (next to the
-    code). In the desktop app the code folder is replaced on every update, so: DATA_DIR."""
-    if os.environ.get("LLS_DESKTOP") == "1":
-        from ..config import settings
+    """Where the training environment and llama.cpp live: DATA_DIR, for the web version
+    (start.bat) and the desktop app alike, so they are set up once and survive app updates."""
+    from ..config import settings
 
-        return settings.data_dir
-    return BACKEND_ROOT
+    return settings.data_dir
+
+
+def _python_in(venv: Path) -> Path:
+    return (
+        venv
+        / ("Scripts" if sys.platform == "win32" else "bin")
+        / ("python.exe" if sys.platform == "win32" else "python")
+    )
 
 
 def venv_dir() -> Path:
@@ -51,28 +57,40 @@ def venv_dir() -> Path:
 
 
 def train_python(values: dict[str, Any]) -> Path:
+    """The setting training.python, else DATA_DIR/.venv-train; an older install next to the code
+    (llm-backend/.venv-train, before 2026-10-09) is still used until it is moved."""
     custom = values.get("training.python") or ""
     if custom:
         return Path(custom)
-    scripts = "Scripts" if sys.platform == "win32" else "bin"
-    exe = "python.exe" if sys.platform == "win32" else "python"
-    return venv_dir() / scripts / exe
+    shared = _python_in(venv_dir())
+    legacy = _python_in(BACKEND_ROOT / ".venv-train")
+    return legacy if not shared.is_file() and legacy.is_file() else shared
 
 
 def llama_cpp_folder() -> Path:
     return tools_root() / ".llama.cpp"
 
 
-def llama_cpp_dir() -> Path | None:
-    """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up (see the guide)."""
-    folder = llama_cpp_folder()
-    if (folder / "convert_hf_to_gguf.py").is_file() and any(
+def _llama_cpp_ok(folder: Path) -> bool:
+    return (folder / "convert_hf_to_gguf.py").is_file() and any(
         (folder / sub / name).is_file()
         for sub in ("bin", "build/bin/Release", "build/bin")
         for name in ("llama-quantize.exe", "llama-quantize")
-    ):
-        return folder
+    )
+
+
+def llama_cpp_dir() -> Path | None:
+    """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up: in DATA_DIR, or
+    an older one next to the code."""
+    for folder in (llama_cpp_folder(), BACKEND_ROOT / ".llama.cpp"):
+        if _llama_cpp_ok(folder):
+            return folder
     return None
+
+
+def legacy_tools() -> list[Path]:
+    """Tools still next to the code (set up before they moved to DATA_DIR): offered to move."""
+    return [p for p in (BACKEND_ROOT / ".venv-train", BACKEND_ROOT / ".llama.cpp") if p.is_dir()]
 
 
 def next_run(folder: Path) -> str:

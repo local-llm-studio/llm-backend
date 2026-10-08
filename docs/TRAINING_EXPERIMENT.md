@@ -68,7 +68,10 @@ powershell -ExecutionPolicy Bypass -File training\setup_env.ps1 -Python "py -3.1
 ```
 
 It creates `.venv-train`, installs PyTorch (CUDA) then Unsloth, runs the doctor and saves
-`training\installed-versions.txt`. Check the CUDA tag on <https://pytorch.org/get-started/locally/>.
+`installed-versions.txt` in it. **Since 2026-10-09 the app keeps it in the data folder**
+(`<DATA_DIR>\.venv-train`, shared by the web version and the desktop app): pass
+`-Venv "<DATA_DIR>\.venv-train"`, or use Create & Train > Overview > Get ready to train. Below,
+`.venv-train\Scripts\python` stands for that Python. Check the CUDA tag on <https://pytorch.org/get-started/locally/>.
 
 If the install fails on Windows (Triton, bitsandbytes, compiler errors), the usual way out is
 **WSL2** (Ubuntu) with the same steps on Linux; the AI folder can be reached from WSL as

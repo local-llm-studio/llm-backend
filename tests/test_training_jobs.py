@@ -242,12 +242,22 @@ def test_llama_cpp_zip_is_extracted_flat(tmp_path):
     assert not (tmp_path.parent / "evil.dll").exists()
 
 
-def test_desktop_keeps_training_tools_in_the_data_folder(monkeypatch, tmp_path):
+def test_tools_live_in_the_data_folder_and_an_old_install_is_still_found(monkeypatch, tmp_path):
     from app.config import settings
 
+    data, code = tmp_path / "data", tmp_path / "code"
+    (code / ".venv-train" / "Scripts").mkdir(parents=True)
+    (code / ".venv-train" / "Scripts" / "python.exe").write_bytes(b"")
+    monkeypatch.setattr(settings, "data_dir", data)
+    monkeypatch.setattr(service, "BACKEND_ROOT", code)
+    # an install next to the code (before) is used until it is moved, and offered to move
+    assert service.train_python({}).parent.parent == code / ".venv-train"
+    assert service.legacy_tools() == [code / ".venv-train"]
+    from training import move_tools
+
+    data.mkdir()
+    move_tools.main(["--to", str(data), "--from", str(code)])
+    assert service.train_python({}).parent.parent == data / ".venv-train" and service.legacy_tools() == []
+    # web and desktop: the same place
     monkeypatch.setenv("LLS_DESKTOP", "1")
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    assert service.venv_dir() == tmp_path / ".venv-train"  # survives app updates
-    assert service.llama_cpp_folder() == tmp_path / ".llama.cpp"
-    monkeypatch.delenv("LLS_DESKTOP")
-    assert service.venv_dir() == service.BACKEND_ROOT / ".venv-train"
+    assert service.venv_dir() == data / ".venv-train" and service.llama_cpp_folder() == data / ".llama.cpp"

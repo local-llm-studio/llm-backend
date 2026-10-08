@@ -59,12 +59,16 @@ Nothing machine-specific is stored in the code. Do the steps in order; 1-4 are e
 8. **Training** (optional, NVIDIA GPU): easiest in the app, **Create & Train > Overview > Get
    ready to train** (check the GPU, install the training environment, set up GGUF export; each
    with a button and its output on screen). Visual Studio Build Tools with *Desktop development
-   with C++* must be installed by hand. Or in a terminal:
+   with C++* must be installed by hand. The training environment and llama.cpp go into the
+   **data folder** (`<DATA_DIR>\.venv-train`, `<DATA_DIR>\.llama.cpp`), shared by the web version
+   and the desktop app and kept across app updates; an older install in `llm-backend` is still
+   used and the checklist offers to move it. Or in a terminal:
    ```bat
    cd llm-backend
-   powershell -ExecutionPolicy Bypass -File training\setup_env.ps1 -Python "py -3.11" -Cuda cu126
-   .venv-train\Scripts\python -m training.doctor
+   powershell -ExecutionPolicy Bypass -File training\setup_env.ps1 -Python "py -3.11" -Cuda cu126 -Venv "E:\LLM\LocalLLMStudio\.venv-train"
+   "E:\LLM\LocalLLMStudio\.venv-train\Scripts\python" -m training.doctor
    ```
+   (with your data folder in place of `E:\LLM\LocalLLMStudio`).
    The doctor must say `"ready": true`. Pick `-Cuda` from https://pytorch.org/get-started/locally/.
    Next steps: `docs/TRAINING_EXPERIMENT.md`.
 
@@ -124,4 +128,4 @@ pnpm test        :: on a PC low on RAM: pnpm exec vitest run --maxWorkers=1
 - **Training: out of memory**: unload chat models in LM Studio / Ollama first; then lower
   `max_seq_length` or `lora_r` in the run's `config.json`.
 - **Red underlines in `training\*.py` in VS Code**: VS Code uses the app's `.venv`; pick
-  `.venv-train\Scripts\python.exe` as the interpreter for those files.
+  `<DATA_DIR>\.venv-train\Scripts\python.exe` as the interpreter for those files.
