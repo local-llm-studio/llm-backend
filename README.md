@@ -56,8 +56,10 @@ Nothing machine-specific is stored in the code. Do the steps in order; 1-4 are e
    | Settings > Voice | without the old data folder, speech models download again (press Download) |
 7. **GPU speech** (optional): `.venv\Scripts\python -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`
    (without them speech runs on the CPU).
-8. **Training** (optional, NVIDIA GPU): install Visual Studio Build Tools with *Desktop
-   development with C++*, then
+8. **Training** (optional, NVIDIA GPU): easiest in the app, **Create & Train > Overview > Get
+   ready to train** (check the GPU, install the training environment, set up GGUF export; each
+   with a button and its output on screen). Visual Studio Build Tools with *Desktop development
+   with C++* must be installed by hand. Or in a terminal:
    ```bat
    cd llm-backend
    powershell -ExecutionPolicy Bypass -File training\setup_env.ps1 -Python "py -3.11" -Cuda cu126
