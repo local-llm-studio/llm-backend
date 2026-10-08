@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .common import emit
+from .common import emit, native_bf16
 
 LIBS = (
     "torch",
@@ -56,7 +56,7 @@ def gpu_from_torch() -> dict[str, Any] | None:
         info.update(
             name=torch.cuda.get_device_name(0),
             capability=list(torch.cuda.get_device_capability(0)),
-            bf16=torch.cuda.is_bf16_supported(),
+            bf16=native_bf16(torch.cuda.get_device_capability(0)),  # not emulation
             vram_total_bytes=total,
             vram_free_bytes=free,
         )

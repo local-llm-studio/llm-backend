@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .common import emit, fail, inside, load_ai, write_json
+from .common import emit, fail, inside, load_ai, native_bf16, write_json
 from .doctor import versions
 
 TARGET_MODULES = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
 
     if not torch.cuda.is_available():
         fail("NO_CUDA")
-    bf16 = torch.cuda.is_bf16_supported()  # Turing (GTX 16xx / RTX 20xx) has no bf16: fp16 then
+    bf16 = native_bf16(torch.cuda.get_device_capability(0))  # Turing (7.5): fp16
     torch.cuda.reset_peak_memory_stats()
     started = time.time()
     emit(

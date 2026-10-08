@@ -141,3 +141,10 @@ def test_unsloth_is_imported_before_transformers_and_trl():
     src = (Path(__file__).parents[1] / "training" / "train_sft.py").read_text(encoding="utf-8")
     first = src.index("from unsloth import")
     assert first < src.index("from transformers import") and first < src.index("from trl import")
+
+
+def test_bf16_only_where_it_is_native():
+    from training.common import native_bf16
+
+    assert native_bf16((7, 5)) is False  # GTX 1650 Ti: torch may say True (emulation); train in fp16
+    assert native_bf16([8, 6]) is True and native_bf16(None) is False
