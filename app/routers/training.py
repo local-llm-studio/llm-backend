@@ -182,17 +182,20 @@ def list_runs(ai_id: str, session: SessionDep) -> list[dict]:
     return service.runs(Path(_profile(session, ai_id).folder))
 
 
-def _run_versions(session: Session, ai_id: str, sha: str | None) -> list[AIVersion]:
+def _run_versions(session: Session, ai_id: str, sha: str | None, run: str) -> list[AIVersion]:
+    """The trained version registered from this run (not one from another run that happens to
+    have the very same file)."""
     if not sha:
         return []
-    return list(session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id, AIVersion.sha256 == sha)))
+    rows = session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id, AIVersion.sha256 == sha))
+    return [v for v in rows if json.loads(v.config_json or "{}").get("run") == run]
 
 
 @router.get("/api/myai/{ai_id}/runs/{run}/delete-preview")
 def delete_run_preview(ai_id: str, run: str, session: SessionDep) -> dict:
     profile = _profile(session, ai_id)
     parts = service.run_parts(Path(profile.folder), run)
-    ids = [v.id for v in _run_versions(session, ai_id, parts["sha256"])]
+    ids = [v.id for v in _run_versions(session, ai_id, parts["sha256"], run)]
     chats = session.exec(select(Chat.id).where(Chat.ai_version_id.in_(ids))).all() if ids else []  # type: ignore[union-attr]
     return {
         "bytes": parts["bytes"],
@@ -222,7 +225,7 @@ async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep
     except AppError:
         pass  # not running: nothing holds the file
     freed = await asyncio.to_thread(service.delete_run_files, parts)
-    gone = _run_versions(session, ai_id, parts["sha256"])
+    gone = _run_versions(session, ai_id, parts["sha256"], run)
     for v in gone:
         session.delete(v)
     session.flush()
@@ -240,5 +243,8 @@ async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep
             session.add(chat)
             moved += 1
     session.commit()
+    from .myai import refresh_deploys
+
+    await refresh_deploys(session, profile)  # the files left may now have other names in LM Studio
     myai_service.write_manifest(session, profile)
     return {"deleted": run, "bytes": freed, "chats_moved": moved}

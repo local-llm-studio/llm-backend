@@ -313,7 +313,10 @@ VERSION_FORMAT = "local-llm-studio.ai-version/1"
 def _exports(session: Session, profile: AIProfile) -> list[dict[str, Any]]:
     """Runs that training/export.py wrote to versions/<run>/version.json in the AI's folder."""
     base = Path(profile.folder) / "versions"
-    registered = {v.sha256 for v in service.versions(session, profile.id) if v.sha256}
+    by_sha = {}
+    for v in service.versions(session, profile.id):
+        if v.sha256:
+            by_sha[v.sha256] = json.loads(v.config_json or "{}").get("run")
     found = []
     for record in sorted(base.glob("*/version.json")) if base.is_dir() else []:
         try:
@@ -322,6 +325,7 @@ def _exports(session: Session, profile: AIProfile) -> list[dict[str, Any]]:
             continue
         if data.get("format") != VERSION_FORMAT or not RUN.fullmatch(str(data.get("run", ""))):
             continue
+        owner = by_sha.get(data.get("sha256"))
         found.append(
             {
                 "run": data["run"],
@@ -330,7 +334,9 @@ def _exports(session: Session, profile: AIProfile) -> list[dict[str, Any]]:
                 "base_model": data.get("base_model"),
                 "measured": data.get("measured"),
                 "ollama_model": (data.get("deploy") or {}).get("ollama"),
-                "registered": data.get("sha256") in registered,
+                "registered": owner == data["run"],
+                # the very same model file as a registered run (same base, data, settings, seed)
+                "duplicate_of": owner if owner and owner != data["run"] else None,
             }
         )
     return found
@@ -384,6 +390,32 @@ async def _deployed(session: Session, record: dict[str, Any], slug: str, provide
     return None
 
 
+async def refresh_deploys(session: Session, profile: AIProfile) -> None:
+    """LM Studio names a model by its folder while it holds one file, by the file path once there
+    are several: after files come or go, point each trained version (and its chats) at the name
+    LM Studio uses now. Versions it cannot find are left as they are."""
+    for v in service.versions(session, profile.id):
+        if v.kind not in service.TRAINED_KINDS:
+            continue
+        cfg = json.loads(v.config_json or "{}")
+        run = str(cfg.get("run") or "")
+        if not RUN.fullmatch(run):
+            continue
+        try:
+            record = json.loads(service.file_in(profile, f"versions/{run}/version.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, AppError):
+            continue
+        deployed = await _deployed(session, record, Path(profile.folder).name, "auto")
+        if deployed and (cfg.get("deploy_provider"), cfg.get("deploy_model")) != deployed:
+            cfg["deploy_provider"], cfg["deploy_model"] = deployed
+            v.config_json = json.dumps(cfg)
+            session.add(v)
+            for chat in session.exec(select(Chat).where(Chat.ai_version_id == v.id)):
+                chat.provider, chat.model = deployed
+                session.add(chat)
+    session.commit()
+
+
 @router.post("/api/myai/{ai_id}/register")
 async def register_export(ai_id: str, body: RegisterBody, session: SessionDep) -> dict:
     return await register_run(session, _get(session, ai_id), body.run, body.provider)
@@ -408,10 +440,25 @@ async def register_run(session: Session, profile: AIProfile, run: str, provider:
     sha = await asyncio.to_thread(service.sha256_file, gguf)
     if sha != record.get("sha256"):
         raise AppError("MYAI_HASH_MISMATCH", run=body.run)
-    for v in service.versions(session, profile.id):
-        if v.sha256 == sha:
-            return to_dict(session, profile, with_versions=True)  # already registered
     deployed = await _deployed(session, record, Path(profile.folder).name, body.provider)
+    for v in service.versions(session, profile.id):
+        if v.sha256 != sha:
+            continue
+        cfg = json.loads(v.config_json or "{}")
+        if cfg.get("run") != body.run:
+            # the same model file as another run (same base, data, settings and seed)
+            raise AppError("MYAI_DUPLICATE_RUN", 409, run=body.run, same_as=str(cfg.get("run") or ""))
+        if deployed and (cfg.get("deploy_provider"), cfg.get("deploy_model")) != deployed:
+            # already registered: LM Studio may now name it differently (e.g. a second file in the
+            # folder turns its key into the file path); follow it, and move its chats along
+            cfg["deploy_provider"], cfg["deploy_model"] = deployed
+            v.config_json = json.dumps(cfg)
+            session.add(v)
+            for chat in session.exec(select(Chat).where(Chat.ai_version_id == v.id)):
+                chat.provider, chat.model = deployed
+                session.add(chat)
+            session.commit()
+        return to_dict(session, profile, with_versions=True)
     if deployed is None:
         raise AppError("AI_DEPLOY_MISSING", 409, model=f"my-ai/{Path(profile.folder).name}/{gguf.name}")
     deploy_provider, model = deployed

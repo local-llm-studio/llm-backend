@@ -425,3 +425,48 @@ def test_the_base_model_is_the_hugging_face_model_it_is_trained_from(client):
     assert (ai["base_provider"], ai["base_model"]) == ("huggingface", "unsloth/Qwen3-1.7B")
     bad = client.post("/api/myai", json={**FINETUNE, "base_provider": "huggingface", "base_model": "../evil"}).json()
     assert bad["error"] == {"code": "PROFILE_INVALID", "params": {"field": "base_model"}}
+
+
+@respx.mock
+def test_two_runs_with_the_same_file_and_lm_studio_renaming_it(client):
+    ai = _create(client)
+    folder = Path(ai["folder"])
+    keys = {}
+
+    def lmstudio(_req):
+        import httpx
+
+        files = sorted(folder.glob("*.gguf"))
+        # one file: LM Studio names the model by its folder; two or more: by the file path
+        models = [
+            {
+                "type": "llm",
+                "publisher": "my-ai",
+                "size_bytes": f.stat().st_size,
+                "loaded_instances": [],
+                "key": ai["slug"] if len(files) == 1 else f"my-ai/{ai['slug']}/{f.name.lower()}",
+            }
+            for f in files
+        ]
+        keys["now"] = [m["key"] for m in models]
+        return httpx.Response(200, json={"models": models})
+
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lmstudio)
+    _export(ai, run="run-003", content=b"same model")
+    client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-003"})
+    chat = client.post("/api/chats").json()["id"]
+    assert client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()["model"] == ai["slug"]
+    # a second run that came out identical (same base, data, settings, seed)
+    _export(ai, run="run-004", content=b"same model")
+    r = client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-004"}).json()
+    assert r["error"] == {"code": "MYAI_DUPLICATE_RUN", "params": {"run": "run-004", "same_as": "run-003"}}
+    exports = {x["run"]: x for x in client.get(f"/api/myai/{ai['id']}/exports").json()}
+    assert exports["run-003"]["registered"] and exports["run-004"]["duplicate_of"] == "run-003"
+    # LM Studio now names run-003 by its file: registering again follows it, and its chats too
+    client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-003"})
+    moved = client.get(f"/api/chats/{chat}").json()["model"]
+    assert moved.endswith("run-003-q4_k_m.gguf") and moved in keys["now"]
+    # deleting the duplicate keeps run-003's trained version, and its name follows LM Studio again
+    client.delete(f"/api/myai/{ai['id']}/runs/run-004")
+    assert client.get("/api/myai").json()["items"][0]["trained"] is True
+    assert client.get(f"/api/chats/{chat}").json()["model"] == ai["slug"]  # one file left: the folder name
