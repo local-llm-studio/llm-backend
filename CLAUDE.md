@@ -126,6 +126,9 @@ On Git Bash, pass non-ASCII request bodies with `curl --data-binary @file.json`;
     `security.SecurityHeaders` (strict CSP unless a route sets its own), `services/updates.py`
     (off by default, only the version is sent, SHA256SUMS required, redirects only to GitHub
     hosts, never installs).
+  - `services/catalog.py` + `routers/catalog.py`: recommended GGUF repos (checked on HF) and an
+    on-request HF search (`/api/models?filter=gguf`); `/api/catalog/download` turns repo + quant
+    into the provider's name (`hf.co/...:Q4_K_M` for Ollama, link + `quantization` for LM Studio).
   - `tests/conftest.py` also turns `memory.propose` off (it adds a note to every system prompt).
 - `app/system.py` - `/api/system` readings (CPU from the registry, psutil, NVML for the first NVIDIA
   GPU, disk space for DATA_DIR and model folders). Each reading is `{status: ok|unavailable,

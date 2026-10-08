@@ -32,6 +32,7 @@ class PullJob:
     provider: str
     model: str
     can_cancel: bool
+    quantization: str | None = None  # LM Studio, with a Hugging Face link (Models page catalog)
     id: str = field(default_factory=new_id)
     status: str = "running"  # running | done | error | cancelled
     completed: int | None = None
@@ -48,18 +49,25 @@ class PullManager:
         self.jobs: dict[str, PullJob] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 
-    def start(self, provider: Provider, model: str) -> PullJob:
+    def start(self, provider: Provider, model: str, quantization: str | None = None) -> PullJob:
         for job in self.jobs.values():
             if job.provider == provider.name and job.model == model and job.status == "running":
                 return job  # already downloading
-        job = PullJob(provider.name, model, can_cancel=provider.capabilities().can_cancel_pull)
+        job = PullJob(
+            provider.name, model, can_cancel=provider.capabilities().can_cancel_pull, quantization=quantization
+        )
         self.jobs[job.id] = job
         self._tasks[job.id] = asyncio.create_task(self._run(provider, job))
         return job
 
     async def _run(self, provider: Provider, job: PullJob) -> None:
         try:
-            async for p in provider.pull(job.model):
+            stream = (
+                provider.pull(job.model, quantization=job.quantization)
+                if job.quantization
+                else provider.pull(job.model)
+            )
+            async for p in stream:
                 job.completed, job.total = p.completed, p.total or job.total
                 if p.done:
                     job.status = "done"

@@ -25,6 +25,7 @@ from .routers import (
     agent,
     attachments,
     backup,
+    catalog,
     chats,
     compare,
     evals,
@@ -164,6 +165,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(translate.router)
     app.include_router(extras.router)
     app.include_router(updates.router)
+    app.include_router(catalog.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

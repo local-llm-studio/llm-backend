@@ -109,9 +109,13 @@ class LMStudioProvider(Provider):
             raise self.http_error(r.status_code, r.text)
         return r.json()
 
-    async def pull(self, model: str) -> AsyncIterator[PullProgress]:
-        """POST /api/v1/models/download, then poll /api/v1/models/download/status/{job_id}."""
-        job = await self._post("/api/v1/models/download", {"model": model})
+    async def pull(self, model: str, quantization: str | None = None) -> AsyncIterator[PullProgress]:
+        """POST /api/v1/models/download, then poll /api/v1/models/download/status/{job_id}.
+
+        `model` is a catalog key or a Hugging Face link; `quantization` (e.g. Q4_K_M) only works
+        with a link (LM Studio REST docs)."""
+        body = {"model": model, **({"quantization": quantization} if quantization else {})}
+        job = await self._post("/api/v1/models/download", body)
         total = job.get("total_size_bytes")
         status = job.get("status")
         while True:

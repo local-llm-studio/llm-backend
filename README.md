@@ -42,6 +42,14 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
 - **Export for training** (Review page): JSONL from corrected answers, answers rated 👍, or every
   chat, with a date range and best-effort redaction.
 
+**Models to download** (Models page): a checked list of models that fit a normal PC (Qwen3,
+Gemma 4/3, Typhoon for Thai, SEA-LION, Granite, Llama 3.2, Phi-4 mini, and the BGE-M3 / Nomic
+embedding models for Knowledge), each one click to download, with its size, license and what it
+can do. **Search** looks up other GGUF models on Hugging Face and lets you pick the file size. All
+of them are Hugging Face GGUF repositories, so both providers can fetch them (LM Studio: link plus
+quantization; Ollama: `hf.co/<repo>:<quant>`). Searching sends only the typed words to
+huggingface.co, and only when you press Search.
+
 ## Knowledge (the `rag` extra, Phase 5)
 
 Ask questions about your own documents. Install the extra (the Knowledge page shows the same
