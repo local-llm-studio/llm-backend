@@ -158,3 +158,11 @@ def test_progress_line_merges_the_trainers_own_logs():
     state = SimpleNamespace(global_step=3, max_steps=30, epoch=0.1)
     fields = log_fields(state, {"loss": 1.5, "epoch": 0.11, "type": "x"}, 2**30, 12.34)
     assert fields == {"step": 3, "max_steps": 30, "epoch": 0.11, "loss": 1.5, "vram_peak_bytes": 2**30, "elapsed": 12.3}
+
+
+def test_find_quantize_takes_the_program_not_its_dll(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "llama-quantize-impl.dll").write_bytes(b"x")
+    assert export.find_quantize(tmp_path) is None
+    (tmp_path / "bin" / "llama-quantize.exe").write_bytes(b"x")
+    assert export.find_quantize(tmp_path).name == "llama-quantize.exe"

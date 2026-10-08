@@ -64,6 +64,19 @@ def version_record(
     }
 
 
+QUANTIZE_NAMES = ("llama-quantize.exe", "llama-quantize")
+
+
+def find_quantize(llama_cpp: Path) -> Path | None:
+    """The llama-quantize program itself: exact names only (llama-quantize-impl.dll is a library
+    next to it), the usual build / release folders first."""
+    for folder in ("bin", "build/bin/Release", "build/bin"):
+        for name in QUANTIZE_NAMES:
+            if (llama_cpp / folder / name).is_file():
+                return llama_cpp / folder / name
+    return next((p for p in llama_cpp.rglob("*") if p.name in QUANTIZE_NAMES and p.is_file()), None)
+
+
 def _unsloth_gguf(adapter: Path, work: Path, quant: str) -> Path:  # pragma: no cover - needs the GPU libraries
     from unsloth import FastLanguageModel
 
@@ -88,7 +101,7 @@ def _llamacpp_gguf(adapter: Path, work: Path, quant: str, llama_cpp: Path) -> Pa
     subprocess.run([sys.executable, str(convert), str(merged), "--outfile", str(f16), "--outtype", "f16"], check=True)
     if quant == "f16":
         return f16
-    quantize = next((p for p in llama_cpp.rglob("llama-quantize*") if p.is_file()), None)
+    quantize = find_quantize(llama_cpp)
     if quantize is None:
         fail("LLAMA_CPP_MISSING", path="llama-quantize")
     out = work / f"model-{quant}.gguf"
