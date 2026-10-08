@@ -36,18 +36,36 @@ LOG_TAIL = 40
 STAGES = ("doctor", "prepare", "train", "export", "register")
 
 
+def tools_root() -> Path:
+    """Where the training environment and llama.cpp live. From source: llm-backend (next to the
+    code). In the desktop app the code folder is replaced on every update, so: DATA_DIR."""
+    if os.environ.get("LLS_DESKTOP") == "1":
+        from ..config import settings
+
+        return settings.data_dir
+    return BACKEND_ROOT
+
+
+def venv_dir() -> Path:
+    return tools_root() / ".venv-train"
+
+
 def train_python(values: dict[str, Any]) -> Path:
     custom = values.get("training.python") or ""
     if custom:
         return Path(custom)
     scripts = "Scripts" if sys.platform == "win32" else "bin"
     exe = "python.exe" if sys.platform == "win32" else "python"
-    return BACKEND_ROOT / ".venv-train" / scripts / exe
+    return venv_dir() / scripts / exe
+
+
+def llama_cpp_folder() -> Path:
+    return tools_root() / ".llama.cpp"
 
 
 def llama_cpp_dir() -> Path | None:
     """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up (see the guide)."""
-    folder = BACKEND_ROOT / ".llama.cpp"
+    folder = llama_cpp_folder()
     if (folder / "convert_hf_to_gguf.py").is_file() and any(
         (folder / sub / name).is_file()
         for sub in ("bin", "build/bin/Release", "build/bin")

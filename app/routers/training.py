@@ -140,6 +140,7 @@ def setup_status(request: Request, session: SessionDep) -> dict:
         "python_found": python.is_file(),
         "llama_cpp": service.llama_cpp_dir() is not None,
         "visual_cpp": setup_tasks.visual_cpp(),
+        "base_python": setup_tasks.python_spec(),
         "git": shutil.which("git") is not None,
         "task": task.to_dict() if task else None,
     }

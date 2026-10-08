@@ -192,8 +192,15 @@ def test_events_after_a_progress_bar_on_the_same_line_are_read():
 def test_setup_runs_only_prepared_commands(client, monkeypatch):
     from app.services import setup_tasks
 
+    monkeypatch.setattr(setup_tasks, "python_spec", lambda: "py -3.11")
     argv = setup_tasks.command("train_env", "cu128")
-    assert argv[-2:] == ["-Cuda", "cu128"] and argv[argv.index("-File") + 1].endswith("setup_env.ps1")
+    assert argv[argv.index("-Cuda") + 1] == "cu128" and argv[argv.index("-File") + 1].endswith("setup_env.ps1")
+    assert argv[argv.index("-Venv") + 1].endswith(".venv-train")
+    monkeypatch.setattr(setup_tasks, "python_spec", lambda: None)
+    with pytest.raises(AppError) as e:
+        setup_tasks.command("train_env", "cu126")
+    assert e.value.code == "PYTHON_FOR_TRAINING_MISSING"  # e.g. only the desktop's embedded Python
+    monkeypatch.setattr(setup_tasks, "python_spec", lambda: "py -3.11")
     for bad in ("cu12; rm", "128", "cu1280"):
         with pytest.raises(AppError):
             setup_tasks.command("train_env", bad)
@@ -233,3 +240,14 @@ def test_llama_cpp_zip_is_extracted_flat(tmp_path):
         safe_extract(z, tmp_path / "bin")
     assert sorted(p.name for p in (tmp_path / "bin").iterdir()) == ["evil.dll", "llama-quantize.exe"]
     assert not (tmp_path.parent / "evil.dll").exists()
+
+
+def test_desktop_keeps_training_tools_in_the_data_folder(monkeypatch, tmp_path):
+    from app.config import settings
+
+    monkeypatch.setenv("LLS_DESKTOP", "1")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    assert service.venv_dir() == tmp_path / ".venv-train"  # survives app updates
+    assert service.llama_cpp_folder() == tmp_path / ".llama.cpp"
+    monkeypatch.delenv("LLS_DESKTOP")
+    assert service.venv_dir() == service.BACKEND_ROOT / ".venv-train"

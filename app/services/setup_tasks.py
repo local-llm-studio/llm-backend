@@ -18,7 +18,7 @@ from pathlib import Path
 
 from ..errors import AppError
 from ..models import now
-from .training import BACKEND_ROOT
+from .training import BACKEND_ROOT, llama_cpp_folder, venv_dir
 
 log = logging.getLogger(__name__)
 
@@ -31,17 +31,38 @@ VSWHERE = (
 )
 
 
-def python_spec() -> str:
-    """How setup_env.ps1 should start Python: the py launcher's 3.11 if there, else this Python."""
-    if shutil.which("py"):
-        return "py -3.11"
-    return sys.executable
+SUPPORTED = ("3.12", "3.11", "3.10")  # what Unsloth supports (3.13 is not)
+
+
+def python_spec() -> str | None:
+    """A Python that can make the training environment: the py launcher's 3.12 / 3.11 / 3.10, or
+    this Python if it is one of those and has venv (the desktop app's embedded Python has not)."""
+    launcher = shutil.which("py")
+    if launcher:
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        try:
+            out = subprocess.run(
+                [launcher, "-0p"], capture_output=True, text=True, timeout=15, creationflags=flags
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        for version in SUPPORTED:
+            if re.search(rf"-V:{re.escape(version)}(?![0-9])|-{re.escape(version)}-64(?![0-9])", out):
+                return f"py -{version}"
+    here = f"{sys.version_info.major}.{sys.version_info.minor}"
+    has_venv = (Path(sys.base_prefix) / "Lib" / "venv").is_dir()
+    if here in SUPPORTED and has_venv:
+        return sys.executable
+    return None
 
 
 def command(task: str, cuda: str) -> list[str]:
     if task == "train_env":
         if not CUDA.fullmatch(cuda):
             raise AppError("TRAINING_INVALID", field="cuda")
+        spec = python_spec()
+        if spec is None:
+            raise AppError("PYTHON_FOR_TRAINING_MISSING", 409)
         script = BACKEND_ROOT / "training" / "setup_env.ps1"
         shell = shutil.which("powershell") or "powershell"
         return [
@@ -52,12 +73,14 @@ def command(task: str, cuda: str) -> list[str]:
             "-File",
             str(script),
             "-Python",
-            python_spec(),
+            spec,
             "-Cuda",
             cuda,
+            "-Venv",
+            str(venv_dir()),
         ]
     if task == "llama_cpp":
-        return [sys.executable, "-m", "training.setup_llama_cpp"]
+        return [sys.executable, "-m", "training.setup_llama_cpp", "--folder", str(llama_cpp_folder())]
     raise AppError("TRAINING_INVALID", field="task")
 
 

@@ -11,12 +11,13 @@
 
 param(
     [string]$Python = "py -3.11",
-    [string]$Cuda = "cu126"
+    [string]$Cuda = "cu126",
+    [string]$Venv = ""   # default: llm-backend\.venv-train (the desktop app passes one in its data folder)
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot          # llm-backend
-$venv = Join-Path $root ".venv-train"
+$venv = if ($Venv) { $Venv } else { Join-Path $root ".venv-train" }
 if ($Cuda -notmatch '^cu\d{3}$') { throw "Cuda must look like cu126" }
 
 Write-Host "Training environment: $venv"
@@ -42,5 +43,6 @@ if ($LASTEXITCODE -ne 0) { throw "Unsloth install failed (see docs/TRAINING_EXPE
 Write-Host "Checking the environment..."
 Push-Location $root
 try { & $py -m training.doctor --out $root } finally { Pop-Location }
-& $py -m pip freeze | Out-File -Encoding utf8 (Join-Path $root "training\installed-versions.txt")
-Write-Host "Exact versions saved to training\installed-versions.txt"
+$versions = Join-Path $venv "installed-versions.txt"
+& $py -m pip freeze | Out-File -Encoding utf8 $versions
+Write-Host "Exact versions saved to $versions"
