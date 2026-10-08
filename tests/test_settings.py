@@ -27,3 +27,13 @@ def test_unknown_key_and_wrong_type(client):
     assert client.patch("/api/settings", json={"ui.language": "fr"}).json()["error"]["code"] == "INVALID_SETTING"
     r = client.patch("/api/settings", json={"storage.save_to_files": "yes"})
     assert r.json()["error"]["code"] == "INVALID_SETTING"
+
+
+def test_ui_mode_and_last_pages(client):
+    values = client.get("/api/settings").json()["values"]
+    assert (values["ui.mode"], values["ui.page.chat"], values["ui.page.studio"]) == ("chat", "chat", "overview")
+    assert client.patch("/api/settings", json={"ui.mode": "studio", "ui.page.studio": "evals"}).status_code == 200
+    assert client.get("/api/settings").json()["values"]["ui.page.studio"] == "evals"
+    # a page of the other mode, or an unknown mode, is refused
+    for bad in ({"ui.page.chat": "evals"}, {"ui.page.studio": "settings"}, {"ui.mode": "lab"}):
+        assert client.patch("/api/settings", json=bad).json()["error"]["code"] == "INVALID_SETTING"

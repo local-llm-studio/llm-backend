@@ -24,6 +24,10 @@ SHORTCUT = re.compile(r"^((Ctrl|Alt|Shift|Super)\+){1,3}([A-Z0-9]|F([1-9]|1[0-2]
 DEFAULTS: dict[str, Any] = {
     "ui.language": "en",
     "ui.theme": "system",
+    # Header mode switcher: the last mode and the last page in each mode (UI preferences only)
+    "ui.mode": "chat",
+    "ui.page.chat": "chat",
+    "ui.page.studio": "overview",
     "providers.ollama.base_url": "http://localhost:11434",
     "providers.lmstudio.base_url": "http://localhost:1234",
     "storage.save_to_files": True,
@@ -76,6 +80,9 @@ DEFAULTS: dict[str, Any] = {
 CHOICES = {
     "ui.language": {"en", "lo", "th"},
     "ui.theme": {"system", "light", "dark"},
+    "ui.mode": {"chat", "studio"},
+    "ui.page.chat": {"chat", "memory", "knowledge", "review", "models"},
+    "ui.page.studio": {"overview", "templates", "compare", "evals", "stats"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},

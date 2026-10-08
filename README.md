@@ -10,9 +10,11 @@ Status: **Phase 2 (voice and system info)** built, waiting for review. Phase 1 (
 The header switches between two **modes**, and holds the Settings gear and (while Agent mode is
 allowed) the Agent badge:
 
-- **Chat**: conversations · *library*: **My AI**, Memory, Knowledge, Review answers · *manage*:
+- **Chat** (Alt+1): conversations, and what chats use: Memory, Knowledge, Review answers,
   Models.
-- **AI Lab**: Compare, Evaluate models, Usage stats.
+- **Create & Train** (Alt+2): Overview (this computer's GPU, VRAM, RAM and disk), **My AI**,
+  Compare, Evaluate models, Usage stats. Training is not built yet.
+- The app comes back to the last mode and page after a restart.
 - **Settings** (one page, in tabs): General, Providers, Voice, System, Agent (with the Activity
   log), Data and backup, Updates and about.
 
@@ -45,7 +47,7 @@ and which is this app: `docs/ARCHITECTURE.md`.
   from memory; delete (Ollama only: LM Studio has no delete API). The free space shown is for the
   provider's model folder (`OLLAMA_MODELS`, or LM Studio's "downloadsFolder").
 - **Branch** under any message: a new chat with the conversation up to that point.
-- **Compare models** (AI Lab): one prompt to 2-3 models, run one after another, answers side by
+- **Compare models** (Create & Train): one prompt to 2-3 models, run one after another, answers side by
   side with time and tok/s, 👍/👎, and **Continue as chat**. Warns when the models together are
   larger than the GPU's VRAM.
 - **Chat titles**: after the first reply the model names the chat (Settings > Chats). A name you
