@@ -35,6 +35,7 @@ from .routers import (
     review,
     stats,
     templates,
+    translate,
     voice,
 )
 from .routers import settings as settings_router
@@ -44,6 +45,7 @@ from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
 from .system import SystemCache, free_vram_bytes
+from .translate.service import Translator
 from .voice.models import Downloads
 from .voice.stt import WhisperService
 from .voice.tts import LaoTTS
@@ -68,7 +70,7 @@ async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
 def _unload_idle_once(app: FastAPI) -> None:
     minutes = _setting("voice.idle_unload_minutes")
     if minutes:
-        for service in (app.state.whisper, app.state.tts):
+        for service in (app.state.whisper, app.state.tts, app.state.translator):
             if service.unload_if_idle(minutes * 60):
                 _free_cuda_memory()
 
@@ -123,7 +125,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.system_cache = SystemCache()
     app.state.pulls = PullManager()
     app.state.approvals = Approvals()
-    app.state.evals = EvalRunner(get_engine)
+    app.state.evals = EvalRunner(get_engine, lambda: app.state.translator)
     app.state.agent_protected = protected_folders(cfg.data_dir)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
@@ -132,6 +134,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         models_root, size=lambda: _setting("voice.whisper_model"), free_vram_bytes=free_vram_bytes
     )
     app.state.tts = LaoTTS(models_root)
+    app.state.translator = Translator(models_root)
     app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
@@ -150,6 +153,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(memories.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)
+    app.include_router(translate.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
 

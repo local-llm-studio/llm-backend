@@ -46,6 +46,7 @@ class Chat(SQLModel, table=True):
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
     agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
     use_memory: bool = True  # Phase 7: enabled memories go into the system prompt
+    pivot_lang: str = ""  # Phase 7: '' off, 'en' or 'th': Lao goes through this language
     agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
@@ -72,6 +73,7 @@ class Message(SQLModel, table=True):
     sources_json: str | None = None  # document excerpts given to the model for this reply
     input_source: str = "text"  # 'voice' when the user message came from speech
     memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
+    pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
     created_at: datetime = Field(default_factory=now)
 
 
@@ -231,6 +233,7 @@ class EvalRun(SQLModel, table=True):
     set_id: str = Field(foreign_key="eval_sets.id", ondelete="CASCADE", index=True)
     models_json: str = "[]"  # [{"provider", "model"}]
     judge_json: str | None = None  # {"provider", "model"} or null
+    pivot_lang: str = ""  # '' = direct; 'en' / 'th' = through the pivot translation
     status: str = "running"
     error_json: str | None = None
     started_at: datetime = Field(default_factory=now)

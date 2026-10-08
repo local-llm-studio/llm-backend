@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -137,6 +138,8 @@ class RunBody(BaseModel):
     set_id: str
     targets: list[Target] = Field(min_length=1, max_length=8)
     judge: Target | None = None
+    # Lao prompts through the pivot translation (to compare with a direct run).
+    pivot_lang: Literal["", "en", "th"] = ""
 
 
 def _run_dict(run: EvalRun, progress: dict | None) -> dict:
@@ -145,6 +148,7 @@ def _run_dict(run: EvalRun, progress: dict | None) -> dict:
         "set_id": run.set_id,
         "models": json.loads(run.models_json),
         "judge": json.loads(run.judge_json) if run.judge_json else None,
+        "pivot_lang": run.pivot_lang,
         "status": run.status,
         "error": json.loads(run.error_json) if run.error_json else None,
         "started_at": run.started_at.isoformat(),
@@ -161,10 +165,19 @@ async def start_run(body: RunBody, request: Request, session: SessionDep) -> dic
             raise AppError("UNKNOWN_PROVIDER", provider=t.provider)
     if not session.exec(select(EvalItem.id).where(EvalItem.set_id == body.set_id)).first():
         raise AppError("EVAL_SET_EMPTY")
+    if body.pivot_lang:
+        status = request.app.state.translator.status()
+        if not status["installed"]:
+            raise AppError(
+                "TRANSLATE_EXTRA_MISSING", 501, module=status["missing_module"], command=status["install_command"]
+            )
+        if not status["downloaded"]:
+            raise AppError("TRANSLATE_MODEL_MISSING", 409)
     run = EvalRun(
         set_id=body.set_id,
         models_json=json.dumps([t.model_dump() for t in body.targets]),
         judge_json=json.dumps(body.judge.model_dump()) if body.judge else None,
+        pivot_lang=body.pivot_lang,
     )
     session.add(run)
     session.commit()

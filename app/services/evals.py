@@ -20,6 +20,7 @@ from ..errors import AppError
 from ..models import EvalItem, EvalResult, EvalRun, now
 from ..providers import get_provider
 from ..providers.base import THINK_BLOCK, ChatParams
+from ..translate.service import is_lao
 
 log = logging.getLogger(__name__)
 
@@ -82,8 +83,9 @@ def parse_judge(reply: str) -> float | None:
 class EvalRunner:
     """One asyncio task per run. Progress is kept in memory."""
 
-    def __init__(self, engine_fn):
+    def __init__(self, engine_fn, translator_fn=None):
         self._engine = engine_fn
+        self._translator = translator_fn  # Lao pivot runs (item 37)
         self.progress: dict[str, dict] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 
@@ -137,6 +139,7 @@ class EvalRunner:
                     return
                 targets = json.loads(run.models_json)
                 judge = json.loads(run.judge_json) if run.judge_json else None
+                pivot = run.pivot_lang
                 items = list(
                     s.exec(select(EvalItem).where(EvalItem.set_id == run.set_id).order_by(col(EvalItem.ordinal)))
                 )
@@ -152,11 +155,17 @@ class EvalRunner:
                     self.progress[run_id]["model"] = target["model"]
                 with Session(self._engine()) as s:
                     provider = get_provider(target["provider"], s)
+                label = f"{target['model']} · pivot {pivot}" if pivot else target["model"]
                 result = EvalResult(
-                    run_id=run_id, item_id=item_id, model=target["model"], provider=target["provider"], prompt=prompt
+                    run_id=run_id, item_id=item_id, model=label, provider=target["provider"], prompt=prompt
                 )
                 try:
-                    result.output, result.latency_ms, tps = await self._answer(provider, target["model"], prompt)
+                    if pivot and is_lao(prompt):
+                        result.output, result.latency_ms, tps = await self._pivot_answer(
+                            provider, target["model"], prompt, pivot
+                        )
+                    else:
+                        result.output, result.latency_ms, tps = await self._answer(provider, target["model"], prompt)
                     result.tokens_per_sec = round(tps, 1) if tps else None
                     score, detail = run_checks(result.output, checks)
                     result.auto_score, result.checks_json = (
@@ -183,6 +192,15 @@ class EvalRunner:
         finally:
             self._tasks.pop(run_id, None)
             self.progress.pop(run_id, None)
+
+    async def _pivot_answer(self, provider, model: str, prompt: str, lang: str) -> tuple[str, int, float | None]:
+        """Lao prompt → pivot language → model → back to Lao. Latency includes both translations."""
+        translator = self._translator()
+        started = time.monotonic()
+        question = await asyncio.to_thread(translator.translate, prompt, lang)
+        answer, _ms, tps = await self._answer(provider, model, question)
+        lao = await asyncio.to_thread(translator.translate, answer, "lo") if answer else ""
+        return lao, int((time.monotonic() - started) * 1000), tps
 
     async def _unload(self, provider_name: str, model: str) -> None:
         """Free VRAM before the next model. Best effort: some providers cannot unload."""

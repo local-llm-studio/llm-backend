@@ -17,6 +17,11 @@ log = logging.getLogger(__name__)
 
 WHISPER_SIZES = ("tiny", "base", "small", "medium", "large-v3")
 TTS_REPO = "facebook/mms-tts-lao"
+# Lao pivot translation (Phase 7 item 37): MADLAD-400-3B-MT, Apache-2.0, int8 CTranslate2
+# conversion by Nextcloud, pinned to the revision that was checked (about 3.0 GB).
+TRANSLATE_REPO = "Nextcloud-AI/madlad400-3b-mt-ct2-int8"
+TRANSLATE_REVISION = "aa32bbdeba7880eff2096ec044cb155a340a9400"
+REVISIONS = {TRANSLATE_REPO: TRANSLATE_REVISION}
 MARKER = ".complete"
 # Keep this much free after the download (bytes), so the disk is not filled to the brim.
 DISK_HEADROOM = 1024**3
@@ -30,10 +35,14 @@ def repo_for(kind: str, size: str | None = None) -> str:
         return f"Systran/faster-whisper-{size}"
     if kind == "tts":
         return TTS_REPO
+    if kind == "translate":
+        return TRANSLATE_REPO
     raise AppError("INVALID_SETTING", key="kind")
 
 
 def model_dir(models_root: Path, kind: str, size: str | None = None) -> Path:
+    if kind == "translate":
+        return models_root / "translate" / "madlad400-3b-mt-ct2-int8"
     return models_root / "whisper" / size if kind == "whisper" else models_root / "tts" / "mms-tts-lao"  # type: ignore[operator]
 
 
@@ -83,7 +92,7 @@ class Downloads:
     def repo_size(self, repo: str) -> int:
         from huggingface_hub import HfApi
 
-        info = HfApi().model_info(repo, files_metadata=True)
+        info = HfApi().model_info(repo, revision=REVISIONS.get(repo), files_metadata=True)
         return sum((s.size or 0) for s in info.siblings or [])
 
     def start(self, kind: str, size: str | None) -> Job:
@@ -118,7 +127,7 @@ class Downloads:
 
         try:
             log.info("Downloading %s into %s", repo, job.path)
-            snapshot_download(repo_id=repo, local_dir=job.path)
+            snapshot_download(repo_id=repo, revision=REVISIONS.get(repo), local_dir=job.path)
             (job.path / MARKER).write_text("ok", encoding="utf-8")
             job.state = "done"
             log.info("Downloaded %s", repo)

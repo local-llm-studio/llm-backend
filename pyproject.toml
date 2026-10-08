@@ -42,6 +42,12 @@ rag = [
 agent = [
   "send2trash>=1.8",          # 2.1.0 on PyPI 2026-10-08
 ]
+# Phase 7 (Lao pivot translation): MADLAD-400-3B-MT (Apache-2.0), int8 CTranslate2 conversion.
+translate = [
+  "ctranslate2>=4.4",         # 4.8.2 installed 2026-10-08 (also used by faster-whisper)
+  "sentencepiece>=0.2",       # 0.2.2 on PyPI 2026-10-08; the model's tokenizer
+  "huggingface-hub>=0.23",    # explicit model download into DATA_DIR/models/translate
+]
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]

@@ -83,6 +83,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "sources": json.loads(m.sources_json) if m.sources_json else None,
         "input_source": m.input_source,
         "memory_proposals": json.loads(m.memory_proposals) if m.memory_proposals else [],
+        "pivot": json.loads(m.pivot_json) if m.pivot_json else None,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:
@@ -122,6 +123,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "use_knowledge": c.use_knowledge,
         "agent_mode": c.agent_mode,
         "use_memory": c.use_memory,
+        "pivot_lang": c.pivot_lang,
         "agent_grants": json.loads(c.agent_grants_json) if c.agent_grants_json else None,
         "summary": c.summary,
         "summary_upto_id": c.summary_upto_id,

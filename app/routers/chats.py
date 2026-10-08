@@ -26,6 +26,7 @@ from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services.streaming import request_stop, sse, stream_reply
+from ..translate import service as translate_service
 from . import attachments as attachments_router
 from . import memories as memories_router
 from . import settings as settings_router
@@ -47,6 +48,7 @@ class ChatPatch(BaseModel):
     use_knowledge: bool | None = None
     agent_mode: bool | None = None
     use_memory: bool | None = None
+    pivot_lang: Literal["", "en", "th"] | None = None
     active_leaf_id: str | None = None
 
 
@@ -217,7 +219,12 @@ def _sync_files(request: Request, chat_id: str) -> None:
 
 def _snapshot(m: Message) -> SimpleNamespace:
     keys = ("id", "role", "content", "status", "prompt_tokens", "completion_tokens")
-    return SimpleNamespace(**{k: getattr(m, k) for k in keys})
+    snap = SimpleNamespace(**{k: getattr(m, k) for k in keys})
+    # Pivot translation: the model saw (and wrote) the pivot-language text, so it gets that back.
+    if m.pivot_json:
+        pj = json.loads(m.pivot_json)
+        snap.content = pj.get("pivot") or pj.get("original") or snap.content
+    return snap
 
 
 async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespace | None:
@@ -290,6 +297,36 @@ async def agent_state(chat_id: str, session: SessionDep) -> dict:
     return await _agent_state(session, chat, get_provider(chat.provider, session), chat.model)
 
 
+def _save_pivot(engine, message_id: str, data: dict) -> None:
+    with Session(engine) as s:
+        msg = s.get(Message, message_id)
+        if msg:
+            msg.pivot_json = json.dumps(data, ensure_ascii=False)
+            s.add(msg)
+            s.commit()
+
+
+async def _translate_back(engine, translator, reply_id: str, lang: str) -> dict:
+    """Translate the finished answer to Lao; keep the model's own text as `original`."""
+    with Session(engine) as s:
+        msg = s.get(Message, reply_id)
+        original = msg.content if msg else ""
+    if not original.strip():
+        return {"message_id": reply_id, "error": None}
+    try:
+        lao = await asyncio.to_thread(translator.translate, original, "lo")
+    except AppError as e:
+        return {"message_id": reply_id, "error": e.code}  # the answer stays in the pivot language
+    with Session(engine) as s:
+        msg = s.get(Message, reply_id)
+        if msg:
+            msg.content = lao
+            msg.pivot_json = json.dumps({"lang": lang, "original": original}, ensure_ascii=False)
+            s.add(msg)
+            s.commit()
+    return {"message_id": reply_id, "error": None}
+
+
 def _take_proposals(engine, reply_id: str) -> list[str] | None:
     """Move <remember> facts out of the saved answer into memory_proposals (nothing is saved as a
     memory). None when the reply had none."""
@@ -336,6 +373,9 @@ def _start_reply(
         if a.kind == "image"
     ]
     vision = {"ok": False}
+    # Lao pivot translation: a Lao question goes to the model in English or Thai, and the answer
+    # comes back translated to Lao (both texts are kept).
+    pivot = {"lang": chat.pivot_lang if chat.kind == "chat" and translate_service.is_lao(parent.content) else ""}
     snap_chat = SimpleNamespace(
         system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
     )
@@ -396,7 +436,7 @@ def _start_reply(
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
-    chat_id, reply_id, question = chat.id, reply.id, parent.content
+    chat_id, reply_id, question, parent_id = chat.id, reply.id, parent.content, parent.id
     engine = get_engine()
 
     async def prepare():
@@ -419,6 +459,17 @@ def _start_reply(
                     s.add(msg)
                     s.commit()
             start["assistant_message"]["sources"] = sources
+        if pivot["lang"]:
+            yield sse("translating", {"step": "question", "lang": pivot["lang"]})
+            try:
+                text = await asyncio.to_thread(request.app.state.translator.translate, question, pivot["lang"])
+            except AppError as e:
+                pivot.update(lang="", error=e.code)  # answer directly; say why
+                start["pivot"] = {"error": e.code}
+            else:
+                _save_pivot(engine, parent_id, {"lang": pivot["lang"], "pivot": text})
+                snap_path[-1].content = text
+                start["pivot"] = {"lang": pivot["lang"], "question": text}
         if images:
             try:
                 vision["ok"] = await provider.supports_vision(model)
@@ -482,6 +533,11 @@ def _start_reply(
             if proposals is not None:
                 _sync_files(request, chat_id)
                 yield sse("memory", {"message_id": reply_id, "proposals": proposals})
+        if pivot["lang"]:
+            yield sse("translating", {"step": "answer", "lang": pivot["lang"]})
+            back = await _translate_back(engine, request.app.state.translator, reply_id, pivot["lang"])
+            _sync_files(request, chat_id)
+            yield sse("translated", back)
         if want_title:
             title = await _auto_title(engine, provider, model, chat_id, reply_id, question)
             if title:
