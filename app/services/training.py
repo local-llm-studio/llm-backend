@@ -371,10 +371,13 @@ class TrainingManager:
 
 
 def _event(line: str) -> dict[str, Any] | None:
-    if not line.startswith("{"):
+    """A JSON event in a line. tqdm's progress bar has no newline, so an event can come after
+    it on the same line ("30%|███ | 18/60 [...]{"type": "log", ...}")."""
+    start = line.find('{"type"')
+    if start < 0:
         return None
     try:
-        event = json.loads(line)
+        event = json.loads(line[start:])
     except ValueError:
         return None
     return event if isinstance(event, dict) and "type" in event else None

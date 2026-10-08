@@ -179,3 +179,10 @@ def test_training_python_setting_must_be_a_python(client, tmp_path):
         client.patch("/api/settings", json={"training.python": str(other)}).json()["error"]["code"] == "INVALID_SETTING"
     )
     assert client.patch("/api/settings", json={"training.python": sys.executable}).status_code == 200
+
+
+def test_events_after_a_progress_bar_on_the_same_line_are_read():
+    line = ' 30%|###       | 18/60 [01:07<01:54,  2.66s/it]{"type": "log", "step": 18, "max_steps": 60, "loss": 0.27}'
+    assert service._event(line) == {"type": "log", "step": 18, "max_steps": 60, "loss": 0.27}
+    assert service._event("{'loss': '0.3536'}") is None  # the trainer's own dict print, not ours
+    assert service._event("plain text") is None
