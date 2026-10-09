@@ -1,15 +1,20 @@
 """Voice Studio: voices, consent, and (V3) recording sessions and takes."""
 
 import json
-from typing import Literal
+import shutil
+from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
+from .. import __version__
 from ..errors import AppError
-from ..models import Voice, now
+from ..models import Voice, VoiceSession, VoiceTake, now
 from ..services import voices as service
+from ..voice.wavinfo import Limits
+from . import settings as settings_router
 from .deps import SessionDep
 
 router = APIRouter()
@@ -101,3 +106,160 @@ def delete_preview(voice_id: str, request: Request, session: SessionDep) -> dict
 def delete_voice(voice_id: str, request: Request, session: SessionDep) -> dict:
     service.delete(session, _dir(request), _get(session, voice_id))
     return {"deleted": voice_id}
+
+
+# --- V3: recording sessions and takes -------------------------------------------------------
+
+
+class SessionBody(BaseModel):
+    device_label: str = Field(default="", max_length=300)
+    sample_rate: int = Field(ge=8000, le=384000)
+    channels: int = Field(ge=1, le=8)
+    requested: dict[str, Any] = Field(default_factory=dict)
+    applied: dict[str, Any] = Field(default_factory=dict)
+    room_note: str = Field(default="", max_length=300)
+    distance_note: str = Field(default="", max_length=300)
+    notes: str = Field(default="", max_length=2000)
+
+
+class TakeUpdate(BaseModel):
+    review_status: Literal["unreviewed", "accepted", "rejected"] | None = None
+    text: str | None = Field(default=None, min_length=1, max_length=service.MAX_TEXT)
+    trim_start_ms: int | None = Field(default=None, ge=0)
+    trim_end_ms: int | None = Field(default=None, ge=0)
+
+
+class ToLabBody(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def _take(session: Session, voice: Voice, take_id: str) -> VoiceTake:
+    take = session.get(VoiceTake, take_id)
+    if take is None or take.voice_id != voice.id:
+        raise AppError("VOICE_TAKE_NOT_FOUND", 404, take_id=take_id)
+    return take
+
+
+def _small(value: dict[str, Any]) -> str:
+    """Constraint readouts from the browser: plain values only, size-limited."""
+    clean = {str(k)[:60]: v for k, v in value.items() if isinstance(v, (bool, int, float, str)) and len(str(v)) <= 200}
+    return json.dumps(dict(list(clean.items())[:30]))
+
+
+@router.get("/api/voices/{voice_id}/sessions")
+def list_sessions(voice_id: str, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    takes = service.takes_of(session, voice.id)
+    return {"items": [service.session_dict(s, takes) for s in service.sessions_of(session, voice.id)]}
+
+
+@router.post("/api/voices/{voice_id}/sessions")
+def start_session(voice_id: str, body: SessionBody, session: SessionDep) -> dict:
+    """A new recording sitting. Returns what differs from the earlier sessions (another
+    microphone, sample rate or audio processing makes the voice less consistent)."""
+    voice = _get(session, voice_id)
+    service.require_consent(voice)
+    earlier = service.sessions_of(session, voice.id)
+    rec = VoiceSession(
+        voice_id=voice.id,
+        device_label=body.device_label,
+        sample_rate=body.sample_rate,
+        channels=body.channels,
+        requested_constraints_json=_small(body.requested),
+        applied_constraints_json=_small(body.applied),
+        room_note=body.room_note,
+        distance_note=body.distance_note,
+        notes=body.notes,
+        app_version=__version__,
+    )
+    differences = service.session_differences(earlier, rec)
+    session.add(rec)
+    session.commit()
+    return {**service.session_dict(rec, []), "differences": differences}
+
+
+@router.get("/api/voices/{voice_id}/takes")
+def list_takes(voice_id: str, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    return {"items": [service.take_dict(t) for t in service.takes_of(session, voice.id)]}
+
+
+@router.post("/api/voices/{voice_id}/takes")
+async def add_take(
+    voice_id: str,
+    request: Request,
+    session: SessionDep,
+    session_id: str,
+    language: str,
+    text: str = Query(max_length=service.MAX_TEXT),
+) -> dict:
+    """One recorded sentence as WAV (PCM, mono) in the request body."""
+    voice = _get(session, voice_id)
+    rec = session.get(VoiceSession, session_id)
+    if rec is None:
+        raise AppError("VOICE_SESSION_INVALID", 404)
+    audio = await request.body()
+    values = settings_router.read_all(session)
+    limits = Limits(min_s=float(values["voices.take_min_s"]), max_s=float(values["voices.take_max_s"]))
+    take = service.save_take(session, _dir(request), voice, rec, language, text, audio, limits)
+    return service.take_dict(take)
+
+
+@router.get("/api/voices/{voice_id}/takes/{take_id}/audio")
+def take_audio(voice_id: str, take_id: str, request: Request, session: SessionDep) -> FileResponse:
+    voice = _get(session, voice_id)
+    take = _take(session, voice, take_id)
+    path = service.file_in(_dir(request), voice, take.audio_path)
+    if not path.is_file():
+        raise AppError("VOICE_TAKE_NOT_FOUND", 404, take_id=take_id)
+    return FileResponse(path, media_type="audio/wav")
+
+
+@router.patch("/api/voices/{voice_id}/takes/{take_id}")
+def update_take(voice_id: str, take_id: str, body: TakeUpdate, request: Request, session: SessionDep) -> dict:
+    """Review status, the transcript (what was actually said) and a non-destructive trim
+    (points stored with the take; the original file is not changed)."""
+    voice = _get(session, voice_id)
+    take = _take(session, voice, take_id)
+    if body.review_status is not None:
+        take.review_status = body.review_status
+    if body.text is not None:
+        take.text = body.text.strip()
+    if body.trim_start_ms is not None or body.trim_end_ms is not None:
+        start = body.trim_start_ms or 0
+        end = take.duration_ms if body.trim_end_ms is None else body.trim_end_ms
+        if not 0 <= start < end <= take.duration_ms:
+            raise AppError("VOICE_TRIM_INVALID", start=start, end=end, duration=take.duration_ms)
+        quality = json.loads(take.quality_json or "{}")
+        quality["trim"] = {"start_ms": start, "end_ms": end}
+        take.quality_json = json.dumps(quality)
+    session.add(take)
+    session.commit()
+    service.write_files(session, _dir(request), voice)
+    return service.take_dict(take)
+
+
+@router.delete("/api/voices/{voice_id}/takes/{take_id}")
+def delete_take(voice_id: str, take_id: str, request: Request, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    service.delete_take(session, _dir(request), voice, _take(session, voice, take_id))
+    return {"deleted": take_id}
+
+
+@router.post("/api/voices/{voice_id}/takes/{take_id}/to-lab")
+def take_to_lab(voice_id: str, take_id: str, body: ToLabBody, request: Request, session: SessionDep) -> dict:
+    """Copy an accepted take and its transcript to DATA_DIR/voice-lab/refs/ as a reference clip
+    for the engine experiment (V1). Existing files are never overwritten."""
+    voice = _get(session, voice_id)
+    service.require_consent(voice)
+    take = _take(session, voice, take_id)
+    if take.review_status != "accepted":
+        raise AppError("VOICE_TAKE_NOT_ACCEPTED", 409)
+    refs = _dir(request) / "voice-lab" / "refs"
+    refs.mkdir(parents=True, exist_ok=True)
+    wav, txt = refs / f"{body.name}.wav", refs / f"{body.name}.txt"
+    if wav.exists() or txt.exists():
+        raise AppError("VOICE_FILE_EXISTS", 409, file=wav.name)
+    shutil.copyfile(service.file_in(_dir(request), voice, take.audio_path), wav)
+    txt.write_text(take.text + "\n", encoding="utf-8")
+    return {"wav": str(wav), "text": str(txt)}

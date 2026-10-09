@@ -11,9 +11,8 @@ import argparse
 import json
 from pathlib import Path
 
+from app.voice.wavinfo import Limits, WavError, analyse, read_wav, script_counts
 from training.common import sha256_file
-
-from .wavinfo import Limits, WavError, analyse, read_wav, script_counts
 
 # Reference length per engine, only as written in the engine's own documentation (checked
 # 2026-10-10). None: the documentation gives no length.

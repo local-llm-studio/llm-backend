@@ -157,6 +157,15 @@ how. In short:
   files are read into the message as untrusted text (PDF/Word need the `rag` extra). Files are
   stored once in `DATA_DIR\attachments`. Share leaves images out by default and can strip
   EXIF/GPS.
+- **Voices** (Create & Train, `VoiceStudio_1.md`): a voice belongs to a named person. Own voice:
+  a confirmation; another person: date and a note or an attached consent file (no recording
+  without it). Folders `DATA_DIR/voices/<id>/` (not in backups). Recording sessions store the
+  microphone, sample rate and the audio processing requested (all off) and actually applied, room
+  and distance notes, and warn when a session differs from earlier ones or the microphone changes.
+  Takes are saved as uncompressed WAV (16-bit PCM, mono, the device's rate) and never overwritten;
+  each is checked (clipping, too quiet, noise floor, edge silence, sudden noise, length; heuristics,
+  flagged not refused), then accepted or rejected by you. Trimming is stored as points. An accepted
+  take can be copied to `voice-lab/refs/` for the engine experiment (`VOICE_EXPERIMENT.md`).
 - **Evaluate models** (Create & Train): your own prompt sets in Lao, Thai and English, run against
   several models one after another (each unloaded before the next). **Your rating is the
   score**; automatic checks (contains, regex, exact) and an optional LLM judge are hints only.

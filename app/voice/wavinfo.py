@@ -159,6 +159,7 @@ class Limits:
     noisy_floor_dbfs: float = -50.0  # edge silence louder than this: noisy room or hum
     min_edge_ms: int = 200  # need this much silence at the edges to measure the noise floor
     long_silence_s: float = 2.0  # leading or trailing silence longer than this
+    spike_db: float = 15.0  # a 20 ms frame this much louder than the median speech frame: a sudden noise
     min_rate: int = 16000
     min_s: float | None = None  # length range, from the engine's documentation when known
     max_s: float | None = None
@@ -182,6 +183,8 @@ def analyse(wav: Wav, limits: Limits | None = None) -> dict[str, Any]:
     edge_ms = len(edge) * 1000 // wav.rate if wav.rate else 0
     noise = dbfs(_rms(edge)) if edge_ms >= lim.min_edge_ms else None
     speech = [x for i in loud for x in s[i * n : (i + 1) * n]]
+    median = sorted(frames[i] for i in loud)[len(loud) // 2] if loud else None
+    spikes = [i for i in loud if frames[i] - median > lim.spike_db] if median is not None else []
     speech_db = dbfs(_rms(speech))
     report: dict[str, Any] = {
         "duration_s": round(duration, 2),
@@ -197,6 +200,7 @@ def analyse(wav: Wav, limits: Limits | None = None) -> dict[str, Any]:
         "speech_minus_noise_db": round(speech_db - noise, 1) if speech_db is not None and noise is not None else None,
         "leading_silence_s": round(lead_frames * FRAME_MS / 1000, 2),
         "trailing_silence_s": round(trail_frames * FRAME_MS / 1000, 2),
+        "sudden_noises_at_s": [round(i * FRAME_MS / 1000, 2) for i in spikes][:20],
         "limits": lim.__dict__,
     }
     warnings = []
@@ -218,6 +222,8 @@ def analyse(wav: Wav, limits: Limits | None = None) -> dict[str, Any]:
         warnings.append("NOISY")
     if loud and max(report["leading_silence_s"], report["trailing_silence_s"]) > lim.long_silence_s:
         warnings.append("LONG_SILENCE")
+    if spikes:
+        warnings.append("SUDDEN_NOISE")
     if lim.min_s is not None and duration < lim.min_s:
         warnings.append("TOO_SHORT")
     if lim.max_s is not None and duration > lim.max_s:

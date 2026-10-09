@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from app.voice.wavinfo import Limits, WavError, analyse, read_lines, read_wav, script_counts, write_wav16
 from voice_lab import blind, check_clip, synth
-from voice_lab.wavinfo import Limits, WavError, analyse, read_lines, read_wav, script_counts, write_wav16
 
 RATE = 16000
 
@@ -39,7 +39,7 @@ def test_a_clean_clip_has_no_warnings(tmp_path):
 
 
 def test_problems_are_reported():
-    from voice_lab.wavinfo import Wav
+    from app.voice.wavinfo import Wav
 
     clipped = Wav(RATE, 1, 16, "pcm", hiss(0.3, 0.0005) + [1.0] * 100 + tone(1, 0.9) + hiss(0.3, 0.0005))
     assert "CLIPPED" in analyse(clipped)["warnings"]
@@ -53,6 +53,11 @@ def test_problems_are_reported():
     assert "LONG_SILENCE" in analyse(long_lead)["warnings"]
     silent = Wav(RATE, 1, 16, "pcm", [0.0] * RATE)
     assert "NO_SPEECH" in analyse(silent)["warnings"]
+    burst = tone(1, 0.05) + tone(0.02, 0.9) + tone(1, 0.05)
+    click = Wav(RATE, 1, 16, "pcm", hiss(0.3, 0.0005) + burst + hiss(0.3, 0.0005))
+    report = analyse(click)
+    assert "SUDDEN_NOISE" in report["warnings"] and report["sudden_noises_at_s"]
+    assert "SUDDEN_NOISE" not in analyse(Wav(RATE, 1, 16, "pcm", clean_clip()))["warnings"]
     short = analyse(Wav(RATE, 1, 16, "pcm", clean_clip()), Limits(min_s=5.0))
     assert "TOO_SHORT" in short["warnings"]
 

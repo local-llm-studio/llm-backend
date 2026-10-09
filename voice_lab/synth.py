@@ -30,9 +30,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.voice.wavinfo import read_lines, write_wav16
 from training.common import sha256_file, write_json
-
-from .wavinfo import read_lines, write_wav16
 
 # Checked on the model pages on 2026-10-10. A note, not legal advice.
 LICENSE = {

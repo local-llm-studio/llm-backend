@@ -79,6 +79,9 @@ DEFAULTS: dict[str, Any] = {
     # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
     "voice.handsfree_idle_minutes": 10,
     "voice.barge_in": False,
+    # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
+    "voices.take_min_s": 1,
+    "voices.take_max_s": 20,
 }
 
 CHOICES = {
@@ -93,6 +96,8 @@ CHOICES = {
     "voice.mic_mode": {"press", "always"},
     "voice.mic_sensitivity": {"low", "medium", "high"},
     "voice.handsfree_idle_minutes": {0, 5, 10, 30},
+    "voices.take_min_s": {1, 2, 3},
+    "voices.take_max_s": {10, 15, 20, 30},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
     "backup.schedule": {"off", "daily", "weekly"},

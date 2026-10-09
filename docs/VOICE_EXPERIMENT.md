@@ -49,6 +49,8 @@ E:\LLM\LocalLLMStudio\voice-lab\
 
 Speak naturally, in the tone you want the app to use. Write the sentences yourself, in everyday Lao.
 
+**Or record in the app:** Create & Train › Voices › your voice › start a session, record, and **Accept** the good take. Then use **ref_short / ref_mid / ref_long** under it, which copies the WAV and its transcript into `voice-labefs\`. The app records uncompressed WAV with the browser's processing off; the Windows checklist still applies.
+
 ## 2. Check the clips
 
 The check reads the file only and never changes it:
