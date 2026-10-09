@@ -151,3 +151,30 @@ def test_an_accepted_take_goes_to_the_lab_once(client, cfg, tmp_path):
     )
     assert client.post(url, json={"name": "ref_short"}).status_code == 409
     assert client.post(url, json={"name": "../x"}).status_code == 422
+
+
+def test_speech_recognition_is_a_hint_that_never_changes_the_take(client, tmp_path):
+    class FakeWhisper:
+        def __init__(self):
+            self.calls = []
+
+        def transcribe(self, path, language):
+            self.calls.append((Path(path).name, language))
+            return {"text": "ສະບາຍດີ ທຸກ", "language": "lo", "device": "cpu"}
+
+    fake = FakeWhisper()
+    client.app.state.whisper = fake
+    v = _create(client)
+    s = _session(client, v["id"])
+    take = _take(client, v["id"], s["id"], _wav(tmp=tmp_path)).json()
+    client.patch(f"/api/voices/{v['id']}/takes/{take['id']}", json={"review_status": "rejected"})
+    out = client.post(f"/api/voices/{v['id']}/takes/{take['id']}/asr-hint").json()
+    hint = out["quality"]["asr_hint"]
+    assert (
+        hint["text"] == "ສະບາຍດີ ທຸກ" and hint["language_setting"] == "lo" and hint["model"] and hint["device"] == "cpu"
+    )
+    assert out["text"] == "ສະບາຍດີ" and out["review_status"] == "rejected"  # unchanged
+    assert fake.calls == [(f"{take['id']}.wav", "lo")]
+    client.patch("/api/settings", json={"voices.asr_hint.lo": False})
+    off = client.post(f"/api/voices/{v['id']}/takes/{take['id']}/asr-hint")
+    assert off.status_code == 409 and off.json()["error"]["code"] == "VOICE_HINT_OFF"

@@ -166,6 +166,12 @@ how. In short:
   each is checked (clipping, too quiet, noise floor, edge silence, sudden noise, length; heuristics,
   flagged not refused), then accepted or rejected by you. Trimming is stored as points. An accepted
   take can be copied to `voice-lab/refs/` for the engine experiment (`VOICE_EXPERIMENT.md`).
+  *Sentence lists* (`scripts/`, one sentence per line): sentences, reading time at a set speed
+  (heuristic), distinct characters and tone marks (not phonetic coverage); a Lao list is read only
+  when written by you or checked by a Lao reader; per sentence how often it was recorded/accepted.
+  *Speech recognition hint* per take (Whisper, on demand, can be turned off per language): the heard
+  text next to the transcript with differences marked, the model and language recorded; it never
+  changes a take.
 - **Evaluate models** (Create & Train): your own prompt sets in Lao, Thai and English, run against
   several models one after another (each unloaded before the next). **Your rating is the
   score**; automatic checks (contains, regex, exact) and an optional LLM judge are hints only.

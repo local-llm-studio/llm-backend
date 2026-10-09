@@ -84,6 +84,10 @@ DEFAULTS: dict[str, Any] = {
     "voices.take_max_s": 20,
     # reading speed used to estimate how long a script takes to read (characters per second; a heuristic)
     "voices.read_chars_per_s": 10,
+    # Voice Studio: offer the speech-recognition hint per language (weak in Lao; a hint only)
+    "voices.asr_hint.lo": True,
+    "voices.asr_hint.th": True,
+    "voices.asr_hint.en": True,
 }
 
 CHOICES = {

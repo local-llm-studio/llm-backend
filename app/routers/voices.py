@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..errors import AppError
@@ -320,3 +321,30 @@ def delete_script(voice_id: str, name: str, request: Request, session: SessionDe
     voice = _get(session, voice_id)
     service.delete_script(_dir(request), voice, name)
     return {"items": service.scripts(_dir(request), voice, _cps(session))}
+
+
+@router.post("/api/voices/{voice_id}/takes/{take_id}/asr-hint")
+async def asr_hint(voice_id: str, take_id: str, request: Request, session: SessionDep) -> dict:
+    """What Whisper hears in the take, shown next to the transcript as a hint only. It never
+    changes the take's text or review status. The model and language setting used are kept."""
+    voice = _get(session, voice_id)
+    take = _take(session, voice, take_id)
+    values = settings_router.read_all(session)
+    if not values.get(f"voices.asr_hint.{take.language}", False):
+        raise AppError("VOICE_HINT_OFF", 409, language=take.language)
+    path = service.file_in(_dir(request), voice, take.audio_path)
+    result = await run_in_threadpool(request.app.state.whisper.transcribe, str(path), take.language)
+    session.refresh(take)
+    quality = json.loads(take.quality_json or "{}")
+    quality["asr_hint"] = {
+        "text": result.get("text", ""),
+        "model": values["voice.whisper_model"],
+        "language_setting": take.language,
+        "detected_language": result.get("language"),
+        "device": result.get("device"),
+        "at": now().isoformat(),
+    }
+    take.quality_json = json.dumps(quality, ensure_ascii=False)
+    session.add(take)
+    session.commit()
+    return service.take_dict(take)
