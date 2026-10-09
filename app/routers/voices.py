@@ -263,3 +263,60 @@ def take_to_lab(voice_id: str, take_id: str, body: ToLabBody, request: Request, 
     shutil.copyfile(service.file_in(_dir(request), voice, take.audio_path), wav)
     txt.write_text(take.text + "\n", encoding="utf-8")
     return {"wav": str(wav), "text": str(txt)}
+
+
+# --- V3: script bank -----------------------------------------------------------------------
+
+
+class ScriptApprove(BaseModel):
+    reviewer: str = Field(min_length=1, max_length=120)
+
+
+def _cps(session: Session) -> float:
+    return float(settings_router.read_all(session)["voices.read_chars_per_s"])
+
+
+@router.get("/api/voices/{voice_id}/scripts")
+def list_scripts(voice_id: str, request: Request, session: SessionDep) -> dict:
+    return {"items": service.scripts(_dir(request), _get(session, voice_id), _cps(session))}
+
+
+@router.post("/api/voices/{voice_id}/scripts")
+async def add_script(
+    voice_id: str,
+    request: Request,
+    session: SessionDep,
+    name: str,
+    language: str,
+    written_by_me: bool = False,
+    reviewer: str = Query("", max_length=120),
+) -> dict:
+    """A sentence list (UTF-8 text, one sentence per line) in the body, kept in scripts/."""
+    voice = _get(session, voice_id)
+    raw = await request.body()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise AppError("VOICE_SCRIPT_INVALID", reason="encoding") from e
+    service.add_script(_dir(request), voice, name, language, text, written_by_me, reviewer)
+    return {"items": service.scripts(_dir(request), voice, _cps(session))}
+
+
+@router.get("/api/voices/{voice_id}/scripts/{name}")
+def get_script(voice_id: str, name: str, request: Request, session: SessionDep) -> dict:
+    return service.script_detail(session, _dir(request), _get(session, voice_id), name)
+
+
+@router.post("/api/voices/{voice_id}/scripts/{name}/approve")
+def approve_script(voice_id: str, name: str, body: ScriptApprove, request: Request, session: SessionDep) -> dict:
+    """A Lao reader checked the list (VoiceStudio_1.md: Lao scripts need a Lao reader)."""
+    voice = _get(session, voice_id)
+    service.approve_script(_dir(request), voice, name, body.reviewer)
+    return {"items": service.scripts(_dir(request), voice, _cps(session))}
+
+
+@router.delete("/api/voices/{voice_id}/scripts/{name}")
+def delete_script(voice_id: str, name: str, request: Request, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    service.delete_script(_dir(request), voice, name)
+    return {"items": service.scripts(_dir(request), voice, _cps(session))}

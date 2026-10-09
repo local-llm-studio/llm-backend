@@ -82,6 +82,8 @@ DEFAULTS: dict[str, Any] = {
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
     "voices.take_min_s": 1,
     "voices.take_max_s": 20,
+    # reading speed used to estimate how long a script takes to read (characters per second; a heuristic)
+    "voices.read_chars_per_s": 10,
 }
 
 CHOICES = {
@@ -98,6 +100,7 @@ CHOICES = {
     "voice.handsfree_idle_minutes": {0, 5, 10, 30},
     "voices.take_min_s": {1, 2, 3},
     "voices.take_max_s": {10, 15, 20, 30},
+    "voices.read_chars_per_s": {6, 8, 10, 12, 15},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
     "backup.schedule": {"off", "daily", "weekly"},

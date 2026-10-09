@@ -362,3 +362,127 @@ def delete_take(session: Session, data_dir: Path, voice: Voice, take: VoiceTake)
     session.delete(take)
     session.commit()
     write_files(session, data_dir, voice)
+
+
+# --- V3: script bank -----------------------------------------------------------------------
+
+SCRIPT_NAME = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+MAX_SCRIPT_BYTES = 1024 * 1024
+MAX_SENTENCES = 5000
+# tone marks: Lao U+0EC8-0ECB, Thai U+0E48-0E4B
+TONE_MARKS = {"lo": [chr(c) for c in range(0x0EC8, 0x0ECC)], "th": [chr(c) for c in range(0x0E48, 0x0E4C)]}
+
+
+def script_lines(text: str) -> list[str]:
+    """One sentence per line; blank lines and lines starting with # are skipped."""
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def script_stats(lines: list[str], language: str, chars_per_s: float) -> dict[str, Any]:
+    """Counts only. Reading time is chars / a reading speed (a heuristic setting); coverage is
+    distinct characters and tone marks, not phonetic coverage."""
+    text = "".join(lines)
+    letters = [ch for ch in text if not ch.isspace()]
+    marks = TONE_MARKS.get(language, [])
+    return {
+        "sentences": len(lines),
+        "characters": len(letters),
+        "distinct_characters": len(set(letters)),
+        "reading_seconds": round(len(letters) / chars_per_s) if chars_per_s > 0 else None,
+        "chars_per_second": chars_per_s,
+        "tone_marks": {f"U+{ord(m):04X}": text.count(m) for m in marks},
+    }
+
+
+def _script_paths(data_dir: Path, voice: Voice, name: str) -> tuple[Path, Path]:
+    if not SCRIPT_NAME.fullmatch(name):
+        raise AppError("VOICE_SCRIPT_INVALID", reason="name")
+    return file_in(data_dir, voice, f"scripts/{name}.txt"), file_in(data_dir, voice, f"scripts/{name}.json")
+
+
+def add_script(
+    data_dir: Path, voice: Voice, name: str, language: str, text: str, written_by_me: bool, reviewer: str
+) -> dict[str, Any]:
+    """Store a sentence list. A Lao list must come from the user or be approved by a Lao reader
+    (VoiceStudio_1.md): written_by_me approves it; otherwise a reviewer approves it later."""
+    if not LANG_OF_TAKE.fullmatch(language):
+        raise AppError("VOICE_SCRIPT_INVALID", reason="language")
+    if len(text.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        raise AppError("VOICE_SCRIPT_INVALID", reason="size")
+    lines = script_lines(text)
+    if not lines or len(lines) > MAX_SENTENCES:
+        raise AppError("VOICE_SCRIPT_INVALID", reason="sentences", limit=MAX_SENTENCES)
+    txt, meta = _script_paths(data_dir, voice, name)
+    if txt.exists() or meta.exists():
+        raise AppError("VOICE_FILE_EXISTS", 409, file=txt.name)
+    txt.parent.mkdir(parents=True, exist_ok=True)
+    txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # only Lao needs the approval; Thai and English lists are usable as they are
+    approved = written_by_me or bool(reviewer.strip()) or language != "lo"
+    record = {
+        "name": name,
+        "language": language,
+        "source": "mine" if written_by_me else "other",
+        "approved": approved,
+        "approved_by": "me" if written_by_me else reviewer.strip(),
+        "approved_at": now().isoformat() if approved else None,
+        "imported_at": now().isoformat(),
+    }
+    meta.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
+def approve_script(data_dir: Path, voice: Voice, name: str, reviewer: str) -> dict[str, Any]:
+    _, meta = _script_paths(data_dir, voice, name)
+    record = _read_meta(meta)
+    if not reviewer.strip():
+        raise AppError("VOICE_SCRIPT_INVALID", reason="reviewer")
+    record.update(approved=True, approved_by=reviewer.strip(), approved_at=now().isoformat())
+    meta.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    return record
+
+
+def _read_meta(meta: Path) -> dict[str, Any]:
+    try:
+        return json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AppError("VOICE_SCRIPT_NOT_FOUND", 404, file=meta.stem) from e
+
+
+def scripts(data_dir: Path, voice: Voice, chars_per_s: float) -> list[dict[str, Any]]:
+    folder = file_in(data_dir, voice, "scripts")
+    out = []
+    for meta in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        if not SCRIPT_NAME.fullmatch(meta.stem) or not meta.with_suffix(".txt").is_file():
+            continue
+        record = _read_meta(meta)
+        lines = script_lines(meta.with_suffix(".txt").read_text(encoding="utf-8"))
+        out.append({**record, "stats": script_stats(lines, record.get("language", ""), chars_per_s)})
+    return out
+
+
+def script_detail(session: Session, data_dir: Path, voice: Voice, name: str) -> dict[str, Any]:
+    """The sentences with how often each was recorded and accepted (matched by exact text)."""
+    txt, meta = _script_paths(data_dir, voice, name)
+    record = _read_meta(meta)
+    if not txt.is_file():
+        raise AppError("VOICE_SCRIPT_NOT_FOUND", 404, file=name)
+    takes = takes_of(session, voice.id)
+    rows = []
+    for i, line in enumerate(script_lines(txt.read_text(encoding="utf-8")), 1):
+        mine = [t for t in takes if t.text == line]
+        rows.append(
+            {
+                "index": i,
+                "text": line,
+                "takes": len(mine),
+                "accepted": sum(1 for t in mine if t.review_status == "accepted"),
+            }
+        )
+    return {**record, "sentences": rows}
+
+
+def delete_script(data_dir: Path, voice: Voice, name: str) -> None:
+    txt, meta = _script_paths(data_dir, voice, name)
+    txt.unlink(missing_ok=True)
+    meta.unlink(missing_ok=True)
