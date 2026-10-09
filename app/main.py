@@ -42,6 +42,7 @@ from .routers import (
     translate,
     updates,
     voice,
+    voices,
 )
 from .routers import settings as settings_router
 from .routers import system as system_router
@@ -176,6 +177,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(system_router.router)
     app.include_router(voice.router)
+    app.include_router(voices.router)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str):

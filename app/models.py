@@ -289,3 +289,56 @@ class EvalResult(SQLModel, table=True):
     manual_rating: str | None = None  # 'good' | 'ok' | 'bad' — the main score
     judge_score: float | None = None  # 1-5 from an LLM judge: a hint, never ground truth
     notes: str = ""
+
+
+class Voice(SQLModel, table=True):
+    """Voice Studio: a voice that belongs to a named person. `id` is a short safe code that also
+    names its folder (never the display name). `consent_json` records the speaker's consent; no
+    recording, dataset or model is made without it."""
+
+    __tablename__ = "voices"
+    id: str = Field(primary_key=True)
+    folder_path: str
+    name: str
+    speaker_name: str
+    languages_json: str = "[]"
+    consent_json: str = "{}"
+    status: str = "draft"  # draft | recording | ready | archived
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class VoiceSession(SQLModel, table=True):
+    """One recording sitting: the microphone and the audio settings asked for and applied."""
+
+    __tablename__ = "voice_sessions"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    voice_id: str = Field(foreign_key="voices.id", ondelete="CASCADE", index=True)
+    started_at: datetime = Field(default_factory=now)
+    device_label: str = ""
+    sample_rate: int
+    channels: int
+    requested_constraints_json: str = "{}"
+    applied_constraints_json: str = "{}"
+    room_note: str = ""
+    distance_note: str = ""
+    notes: str = ""
+    app_version: str = ""
+
+
+class VoiceTake(SQLModel, table=True):
+    """One recorded sentence. The WAV in recordings/ is the original and is never overwritten;
+    trimming is stored as points in quality_json."""
+
+    __tablename__ = "voice_takes"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    voice_id: str = Field(foreign_key="voices.id", ondelete="CASCADE", index=True)
+    session_id: str | None = Field(default=None, foreign_key="voice_sessions.id", ondelete="SET NULL")
+    language: str
+    text: str
+    audio_path: str  # relative to the voice folder
+    duration_ms: int
+    sample_rate: int
+    quality_json: str = "{}"
+    review_status: str = "unreviewed"  # unreviewed | accepted | rejected
+    created_at: datetime = Field(default_factory=now)
