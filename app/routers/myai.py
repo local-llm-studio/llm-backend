@@ -8,14 +8,14 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
-from ..services import corrections
+from ..services import corrections, dataset_view
 from ..services import myai as service
 from ..services.training import HF_REPO
 from . import settings as settings_router
@@ -513,6 +513,26 @@ class FromReviewBody(BaseModel):
 @router.get("/api/myai/{ai_id}/dataset")
 def get_dataset(ai_id: str, session: SessionDep) -> dict:
     return service.dataset_summary(_get(session, ai_id))
+
+
+@router.get("/api/myai/{ai_id}/dataset/view")
+def view_files(ai_id: str, session: SessionDep) -> dict:
+    """The files the data viewer can open: the last split (train / val / test), then sources."""
+    return {"files": dataset_view.files(_get(session, ai_id))}
+
+
+@router.get("/api/myai/{ai_id}/dataset/view/{file}")
+def view_rows(
+    ai_id: str,
+    file: str,
+    session: SessionDep,
+    q: str = Query("", max_length=dataset_view.MAX_QUERY),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=dataset_view.MAX_LIMIT),
+    problems: bool = False,
+) -> dict:
+    """One page of a dataset file, read only: search, problems flagged as prepare would."""
+    return dataset_view.rows(_get(session, ai_id), file, q, offset, limit, problems)
 
 
 @router.post("/api/myai/{ai_id}/dataset/records")

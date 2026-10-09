@@ -131,6 +131,11 @@ how. In short:
   - *Training data* per AI in `datasets/source/`: **Add from Review answers** (corrected answers
     and answers rated good, redacted best effort) and **Use as training data** under a Compare
     answer (edit it first if needed; marked with the model that wrote it).
+  - **View data** (read only): the last split (train / val / test) and the source files, 25 rows
+    a page read from disk as needed, search (Lao / Thai / English), "only rows with a problem",
+    and each row's whole conversation. Problems are judged with `training/prepare.py`'s own
+    rules (duplicate, not JSON, not a conversation, no final answer, too long), so a marked row
+    is one prepare leaves out.
   - *Evaluation set* per AI (Edit): its questions are never trained on (`--exclude`), and
     **Compare versions** runs it on the base model and the trained versions in Evaluate.
   - *Training job*: **Check this PC** (the doctor), then **Start training** runs doctor → prepare →
