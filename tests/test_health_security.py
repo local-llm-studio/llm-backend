@@ -1,5 +1,6 @@
 import pytest
 
+from app import __version__
 from app.errors import AppError
 from app.security import validate_base_url
 
@@ -7,7 +8,7 @@ from app.security import validate_base_url
 def test_health(client):
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "version": "0.1.0", "port": 8765}
+    assert r.json() == {"ok": True, "version": __version__, "port": 8765}
 
 
 def test_same_origin_allowed(client):
