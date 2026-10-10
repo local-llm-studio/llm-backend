@@ -338,3 +338,17 @@ def test_a_new_run_can_start_from_a_finished_runs_adapter(client, fake_env):
     assert cfg["lora_r"] == 32  # the adapter's rank, not the form's
     runs = {r["run"]: r for r in client.get(f"/api/myai/{ai['id']}/runs").json()}
     assert runs["run-002"]["from_run"] == "run-001" and runs["run-001"]["adapter"] is True
+
+
+@respx.mock
+def test_unloading_before_training_also_stops_the_apps_voice_engine_and_whisper(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": []})
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    respx.get("http://localhost:11434/api/ps").respond(json={"models": []})
+    stopped = []
+    client.app.state.voice_engines.shutdown = lambda: stopped.append("voice")
+    client.app.state.whisper.unload = lambda: stopped.append("whisper")
+    client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "unload_models": True})
+    _wait(client)
+    assert stopped == ["voice", "whisper"]

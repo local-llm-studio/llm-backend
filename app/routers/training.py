@@ -107,6 +107,9 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
     providers = [get_provider(name, session) for name in ("lmstudio", "ollama")]
 
     async def unload() -> None:
+        # the app's own GPU users too: a voice engine (Voices) and Whisper; they start again when used
+        request.app.state.voice_engines.shutdown()
+        await asyncio.to_thread(request.app.state.whisper.unload)
         for provider in providers:
             try:
                 for model in await provider.list_loaded():
