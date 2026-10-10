@@ -1,9 +1,12 @@
 """FastAPI app factory and the `python -m app.main` entry point."""
 
 import asyncio
+import faulthandler
 import logging
 import os
 import sys
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -129,6 +132,10 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
         engine.dispose()
+        # a worker thread that never returns would keep the process (and app.lock) alive; only the
+        # real server arms this (run()), never an app made in tests
+        if getattr(app.state, "exit_watchdog", False):
+            start_exit_watchdog(cfg.data_dir, app)
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.port = port or cfg.port
@@ -207,10 +214,39 @@ SHUTDOWN_SECONDS = 5  # longest wait for open connections when the app stops
 RESTART_EXIT_CODE = 75  # "start me again": the desktop shell restarts the backend on this code
 
 
-def restart_after_exit() -> None:
-    """Called after the server stopped and app.lock was released. The desktop shell starts the
-    backend again itself; started by start.bat / start-hidden.vbs, the backend starts its own
-    replacement (same Python, same folder; a new console window when it had one)."""
+EXIT_WATCHDOG_SECONDS = 15  # after shutdown starts, the process ends within this, whatever still runs
+HANG_LOG = "shutdown-hang.log"
+
+
+def start_exit_watchdog(data_dir: Path, app: FastAPI, seconds: float = EXIT_WATCHDOG_SECONDS) -> threading.Timer:
+    """Python waits at exit for every worker thread; one that hangs (a blocked call) kept the
+    backend running after Ctrl+C and kept app.lock. If the process is still alive `seconds` after
+    shutdown began, write every thread's stack to DATA_DIR/shutdown-hang.log (to find the cause)
+    and end the process; Windows releases app.lock with it."""
+
+    def fire() -> None:
+        try:
+            with (data_dir / HANG_LOG).open("a", encoding="utf-8") as f:
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                f.write(f"\n--- {stamp}: still running {seconds:g} s after shutdown began\n")
+                f.flush()
+                faulthandler.dump_traceback(file=f, all_threads=True)
+        except OSError:
+            pass
+        restart = bool(getattr(app.state, "restart", False))
+        if restart:
+            _spawn_replacement()
+        os._exit(RESTART_EXIT_CODE if restart else 0)
+
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _spawn_replacement() -> None:
+    """Started by start.bat / start-hidden.vbs: start a new backend (same Python, same folder; a
+    new console window when it had one). The desktop shell restarts the backend itself."""
     import subprocess
 
     if os.environ.get("LLS_DESKTOP") != "1":
@@ -223,6 +259,11 @@ def restart_after_exit() -> None:
         subprocess.Popen(
             [sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parents[1]), creationflags=flags
         )
+
+
+def restart_after_exit() -> None:
+    """Called after the server stopped and app.lock was released."""
+    _spawn_replacement()
     raise SystemExit(RESTART_EXIT_CODE)
 
 
@@ -265,6 +306,7 @@ def run() -> None:
             )
         )
         application.state.server = server  # Settings > Restart backend stops it (routers/system.py)
+        application.state.exit_watchdog = True
         server.run()
     finally:
         lock.release()

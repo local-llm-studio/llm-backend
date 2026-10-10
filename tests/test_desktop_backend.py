@@ -70,3 +70,34 @@ def test_install_runs_the_fixed_list_once_at_a_time(client):
     job = client.get("/api/extras").json()["job"]
     assert job["state"] == "done" and job["log"] == ["Successfully installed sqlite-vec"]
     assert calls == [["sqlite-vec>=0.1.6", "pypdf>=5.0", "defusedxml>=0.7"]]
+
+
+def test_a_hanging_thread_cannot_keep_the_backend_alive(tmp_path, monkeypatch):
+    """After shutdown began, the watchdog writes every thread's stack and ends the process."""
+    import threading
+
+    from fastapi import FastAPI
+
+    from app import main
+
+    exits = []
+    done = threading.Event()
+
+    def fake_exit(code):
+        exits.append(code)
+        done.set()
+
+    monkeypatch.setattr(main.os, "_exit", fake_exit)
+    stuck = threading.Event()
+    threading.Thread(target=stuck.wait, name="stuck-worker", daemon=True).start()
+    app = FastAPI()
+    main.start_exit_watchdog(tmp_path, app, seconds=0.1)
+    assert done.wait(5)
+    stuck.set()
+    assert exits == [0]
+    log = (tmp_path / main.HANG_LOG).read_text(encoding="utf-8")
+    assert "still running" in log and "Thread" in log and "wait" in log
+
+
+def test_apps_made_in_tests_do_not_arm_the_watchdog(client):
+    assert not getattr(client.app.state, "exit_watchdog", False)
