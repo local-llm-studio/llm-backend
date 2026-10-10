@@ -230,6 +230,7 @@ class TrainJob:
     elapsed: float | None = None
     registered: bool = False
     warning: str | None = None  # e.g. exported but not registered yet
+    warning_params: dict[str, Any] = field(default_factory=dict)
     error: dict[str, Any] | None = None
     log: list[str] = field(default_factory=list)
     started_at: str = field(default_factory=lambda: now().isoformat())
@@ -388,6 +389,7 @@ class TrainingManager:
                 except AppError as e:
                     if e.code != "AI_DEPLOY_MISSING" or attempt == 5:
                         job.warning = e.code
+                        job.warning_params = e.params
                         break
                     await asyncio.sleep(5)
             job.status = "finished"
