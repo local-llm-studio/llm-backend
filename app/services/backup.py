@@ -44,9 +44,7 @@ def _counts(db: Path) -> dict:
     try:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         return {
-            t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-            for t in COUNTED + ("memories",)
-            if t in tables
+            t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in COUNTED + ("memories",) if t in tables
         }  # noqa: S608 — fixed names
     finally:
         con.close()

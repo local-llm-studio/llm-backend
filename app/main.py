@@ -58,6 +58,7 @@ from .services.training import TrainingManager
 from .services.updates import Updater
 from .system import SystemCache, free_vram_bytes
 from .translate.service import Translator
+from .voice.engines import Engines
 from .voice.models import Downloads
 from .voice.stt import WhisperService
 from .voice.tts import LaoTTS
@@ -82,7 +83,7 @@ async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
 def _unload_idle_once(app: FastAPI) -> None:
     minutes = _setting("voice.idle_unload_minutes")
     if minutes:
-        for service in (app.state.whisper, app.state.tts, app.state.translator):
+        for service in (app.state.whisper, app.state.tts, app.state.translator, app.state.voice_engines):
             if service.unload_if_idle(minutes * 60):
                 _free_cuda_memory()
 
@@ -131,6 +132,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.setup.shutdown()
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
+        app.state.voice_engines.shutdown()
         engine.dispose()
         # a worker thread that never returns would keep the process (and app.lock) alive; only the
         # real server arms this (run()), never an app made in tests
@@ -155,6 +157,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     )
     app.state.tts = LaoTTS(models_root)
     app.state.translator = Translator(models_root)
+    app.state.voice_engines = Engines(cfg.data_dir)  # Voice Studio: engines in their own environments
     app.state.installer = Installer()
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None

@@ -342,3 +342,33 @@ class VoiceTake(SQLModel, table=True):
     quality_json: str = "{}"
     review_status: str = "unreviewed"  # unreviewed | accepted | rejected
     created_at: datetime = Field(default_factory=now)
+
+
+class VoiceModel(SQLModel, table=True):
+    """What speaks with a voice: kind 'reference' (a reference clip an engine clones from) or
+    'finetuned' (a trained model). Files in the voice's models/<id>/ with a manifest and hash."""
+
+    __tablename__ = "voice_models"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    voice_id: str = Field(foreign_key="voices.id", ondelete="CASCADE", index=True)
+    engine: str
+    kind: str  # reference | finetuned
+    artifact_path: str  # relative to the voice folder
+    sha256: str
+    license_note: str = ""
+    measured_json: str = "{}"
+    created_at: datetime = Field(default_factory=now)
+
+
+class VoiceEval(SQLModel, table=True):
+    """A listening session (V6). The session row (rater "") holds the hidden key and status in
+    scores_json; each rater's scores are a row with the same session_id."""
+
+    __tablename__ = "voice_evals"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    voice_id: str = Field(foreign_key="voices.id", ondelete="CASCADE", index=True)
+    model_id: str | None = Field(default=None, foreign_key="voice_models.id", ondelete="SET NULL")
+    session_id: str | None = None
+    rater: str = ""
+    scores_json: str = "{}"
+    created_at: datetime = Field(default_factory=now)

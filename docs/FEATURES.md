@@ -173,6 +173,16 @@ how. In short:
   *Sentence lists* (`scripts/`, one sentence per line): sentences, reading time at a set speed
   (heuristic), distinct characters and tone marks (not phonetic coverage); a Lao list is read only
   when written by you or checked by a Lao reader; per sentence how often it was recorded/accepted.
+  *Voice made from recordings* (V5): an accepted take becomes a reference voice for an engine
+  (OmniVoice or SE-Bridge-TTS, each in its own environment under `voice-lab/`, run as
+  `voice_lab.worker` and stopped when idle); its clip is hashed and checked before every use; Try
+  speaks any sentence. *Listening test* (V6): held-out sentences (never a reference) spoken by the
+  voice and by the current Lao voice, shuffled with a stored seed, names hidden until finished;
+  listeners score 1-5 (understandable, natural, like the reference, pronunciation and tones) with
+  notes; the summary gives means with n, exact agreement and says small samples prove little;
+  approving makes the voice ready. *Reading* (V7): Settings › Voice chooses the voice per
+  language among ready voices; read-aloud uses it, cached by a hash of text and voice, with the
+  current voice as fallback (Thai/English: the system voice); never for a voice without consent.
   *Speech recognition hint* per take (Whisper, on demand, can be turned off per language): the heard
   text next to the transcript with differences marked, the model and language recorded; it never
   changes a take.

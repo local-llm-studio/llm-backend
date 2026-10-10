@@ -1,24 +1,33 @@
 """Voice: status, explicit model downloads, transcription and Lao text-to-speech."""
 
+import logging
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from ..errors import AppError
+from ..models import Voice, VoiceModel
+from ..services import voice_speak
+from ..services import voices as voices_service
 from . import settings as settings_router
 from .deps import SessionDep
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
 
 class TTSBody(BaseModel):
     text: str
+    lang: Literal["lo", "th", "en"] = "lo"
+    # a voice model (Voice Studio); default: the one chosen in Settings for this language
+    voice: str | None = Field(default=None, max_length=64)
 
 
 class DownloadBody(BaseModel):
@@ -69,8 +78,49 @@ async def transcribe(request: Request, lang: str = "auto") -> dict:
         path.unlink(missing_ok=True)
 
 
+def _ready_model(session, model_id: str) -> tuple[Voice, VoiceModel]:
+    """A voice model the app may read with: its voice has consent, is ready (an approved
+    listening session) and this model is the approved one."""
+    model = session.get(VoiceModel, model_id)
+    voice = session.get(Voice, model.voice_id) if model else None
+    if model is None or voice is None:
+        raise AppError("VOICE_MODEL_NOT_FOUND", 404, model_id=model_id)
+    voices_service.require_consent(voice)
+    if voice.status != "ready" or model.id not in voice_speak.approved_model_ids(session, voice):
+        raise AppError("VOICE_NOT_READY", 409, voice_id=voice.id, voice_status=voice.status)
+    return voice, model
+
+
 @router.post("/api/voice/tts")
-async def tts(body: TTSBody, request: Request) -> Response:
-    """Lao speech as WAV. Thai and English are spoken by the browser."""
+async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
+    """Speech as WAV. With a voice of Voice Studio (chosen per language in Settings, or given):
+    that voice; if it is missing, not ready or its engine fails, the current voice instead (Lao:
+    MMS-TTS here; Thai and English: the browser, told by TTS_NO_VOICE)."""
+    model_id = body.voice or settings_router.read_all(session).get(f"voice.speaker.{body.lang}") or None
+    fallback = None
+    if model_id:
+        try:
+            voice, model = _ready_model(session, model_id)
+            wav, meta = await run_in_threadpool(
+                voice_speak.speak,
+                request.app.state.cfg.data_dir,
+                request.app.state.voice_engines,
+                voice,
+                model,
+                body.text,
+                body.lang,
+            )
+            headers = {
+                "X-Voice": model.id,
+                "X-Voice-Cached": str(meta["cached"]).lower(),
+                "X-Voice-Seconds": str(meta["seconds"]),
+            }
+            return Response(content=wav, media_type="audio/wav", headers=headers)
+        except AppError as e:
+            fallback = e.code
+            log.warning("Voice %s not used (%s); falling back to the current voice", model_id, e.code)
+    if body.lang != "lo":
+        raise AppError("TTS_NO_VOICE", 409, lang=body.lang, reason=fallback or "")
     wav = await run_in_threadpool(request.app.state.tts.speak, body.text)
-    return Response(content=wav, media_type="audio/wav")
+    headers = {"X-Voice": "default", **({"X-Voice-Fallback": fallback} if fallback else {})}
+    return Response(content=wav, media_type="audio/wav", headers=headers)

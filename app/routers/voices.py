@@ -1,18 +1,21 @@
 """Voice Studio: voices, consent, and (V3) recording sessions and takes."""
 
 import json
+import os
+import re
 import shutil
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..errors import AppError
-from ..models import Voice, VoiceSession, VoiceTake, now
+from ..models import Voice, VoiceModel, VoiceSession, VoiceTake, now
+from ..services import voice_speak
 from ..services import voices as service
 from ..voice.wavinfo import Limits
 from . import settings as settings_router
@@ -350,3 +353,194 @@ async def asr_hint(voice_id: str, take_id: str, request: Request, session: Sessi
     session.add(take)
     session.commit()
     return service.take_dict(take)
+
+
+# --- V5-V6: voice models and listening evaluation --------------------------------------------
+
+
+class ModelBody(BaseModel):
+    engine: Literal["omnivoice", "sebridge"]
+    take_id: str = Field(max_length=64)
+
+
+class TryBody(BaseModel):
+    text: str = Field(min_length=1, max_length=voice_speak.MAX_SPEAK_CHARS)
+
+
+class EvalBody(BaseModel):
+    model_id: str = Field(max_length=64)
+    script: str = Field(max_length=60)
+    count: int = Field(default=8, ge=1, le=voice_speak.EVAL_MAX_ITEMS)
+    seed: int | None = Field(default=None, ge=0, le=2**31)
+
+
+class RatingItem(BaseModel):
+    item: str = Field(max_length=10)
+    intelligibility: int | None = Field(default=None, ge=1, le=5)
+    naturalness: int | None = Field(default=None, ge=1, le=5)
+    similarity: int | None = Field(default=None, ge=1, le=5)
+    pronunciation: int | None = Field(default=None, ge=1, le=5)
+    dropped_or_added: str = Field(default="", max_length=500)
+    tone_errors: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=1000)
+
+
+class RatingsBody(BaseModel):
+    rater: str = Field(min_length=1, max_length=120)
+    ratings: list[RatingItem] = Field(min_length=1, max_length=2 * voice_speak.EVAL_MAX_ITEMS)
+
+
+class DecideBody(BaseModel):
+    approve: bool
+
+
+def _model(session: Session, voice: Voice, model_id: str) -> VoiceModel:
+    m = session.get(VoiceModel, model_id)
+    if m is None or m.voice_id != voice.id:
+        raise AppError("VOICE_MODEL_NOT_FOUND", 404, model_id=model_id)
+    return m
+
+
+@router.get("/api/voices/speakers")
+def speakers(session: SessionDep) -> dict:
+    """Voices the app may read with (V7): ready, consent recorded, an approved voice model."""
+    out = []
+    for voice in service.all_voices(session):
+        if voice.status != "ready" or not service.consent_ok(voice):
+            continue
+        approved = voice_speak.approved_model_ids(session, voice)
+        for m in voice_speak.models_of(session, voice.id):
+            if m.id in approved:
+                language = json.loads(m.measured_json or "{}").get("language", "lo")
+                out.append(
+                    {
+                        "model_id": m.id,
+                        "voice_id": voice.id,
+                        "voice_name": voice.name,
+                        "engine": m.engine,
+                        "language": language,
+                    }
+                )
+    return {"items": out}
+
+
+@router.get("/api/voices/engines")
+def engines_status(request: Request) -> dict:
+    """Which cloning engines are installed in DATA_DIR/voice-lab (and loaded now)."""
+    return request.app.state.voice_engines.status()
+
+
+@router.get("/api/voices/{voice_id}/models")
+def list_models(voice_id: str, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    approved = voice_speak.approved_model_ids(session, voice)
+    return {
+        "items": [
+            {**voice_speak.model_dict(m), "approved": m.id in approved}
+            for m in voice_speak.models_of(session, voice.id)
+        ]
+    }
+
+
+@router.post("/api/voices/{voice_id}/models")
+def create_model(voice_id: str, body: ModelBody, request: Request, session: SessionDep) -> dict:
+    """V5, zero-shot: an accepted take becomes the reference voice for an engine."""
+    voice = _get(session, voice_id)
+    take = _take(session, voice, body.take_id)
+    return voice_speak.model_dict(voice_speak.create_reference(session, _dir(request), voice, body.engine, take))
+
+
+@router.delete("/api/voices/{voice_id}/models/{model_id}")
+def delete_model(voice_id: str, model_id: str, request: Request, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    voice_speak.delete_model(session, _dir(request), voice, _model(session, voice, model_id))
+    return {"deleted": model_id}
+
+
+@router.get("/api/voices/{voice_id}/models/{model_id}/reference")
+def model_reference(voice_id: str, model_id: str, request: Request, session: SessionDep) -> FileResponse:
+    voice = _get(session, voice_id)
+    ref, _ = voice_speak.reference_of(_dir(request), voice, _model(session, voice, model_id))
+    return FileResponse(ref, media_type="audio/wav")
+
+
+@router.post("/api/voices/{voice_id}/models/{model_id}/try")
+async def try_model(voice_id: str, model_id: str, body: TryBody, request: Request, session: SessionDep) -> Response:
+    """Hear a sentence in this voice (also before it is approved; the app's reading uses only
+    approved voices)."""
+    voice = _get(session, voice_id)
+    model = _model(session, voice, model_id)
+    language = json.loads(model.measured_json or "{}").get("language", "lo")
+    wav, meta = await run_in_threadpool(
+        voice_speak.speak, _dir(request), request.app.state.voice_engines, voice, model, body.text, language
+    )
+    return Response(
+        wav,
+        media_type="audio/wav",
+        headers={"X-Voice-Seconds": str(meta["seconds"]), "X-Voice-Cached": str(meta["cached"]).lower()},
+    )
+
+
+@router.get("/api/voices/{voice_id}/evals")
+def list_evals(voice_id: str, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    return {"items": [voice_speak.eval_public(session, r) for r in voice_speak.evals_of(session, voice.id)]}
+
+
+@router.post("/api/voices/{voice_id}/evals")
+async def create_eval(voice_id: str, body: EvalBody, request: Request, session: SessionDep) -> dict:
+    """V6: a blind session on held-out sentences (never used as a reference), the voice model
+    against the current Lao voice; order shuffled with a stored seed."""
+    voice = _get(session, voice_id)
+    model = _model(session, voice, body.model_id)
+    seed = body.seed if body.seed is not None else int.from_bytes(os.urandom(3), "big")
+    row = await run_in_threadpool(
+        voice_speak.create_eval,
+        session,
+        _dir(request),
+        request.app.state.voice_engines,
+        request.app.state.tts,
+        voice,
+        model,
+        body.script,
+        body.count,
+        seed,
+    )
+    return voice_speak.eval_public(session, row)
+
+
+@router.get("/api/voices/{voice_id}/evals/{eval_id}/items/{item}/audio")
+def eval_audio(voice_id: str, eval_id: str, item: str, request: Request, session: SessionDep) -> FileResponse:
+    voice = _get(session, voice_id)
+    row = voice_speak._session_row(session, voice, eval_id)
+    if not re.fullmatch(r"A\d{3}", item):
+        raise AppError("VOICE_EVAL_INVALID", item=item)
+    path = service.file_in(_dir(request), voice, f"eval/{row.id}/{item}.wav")
+    if not path.is_file():
+        raise AppError("VOICE_EVAL_NOT_FOUND", 404, eval_id=eval_id)
+    return FileResponse(path, media_type="audio/wav")
+
+
+@router.post("/api/voices/{voice_id}/evals/{eval_id}/ratings")
+def add_ratings(voice_id: str, eval_id: str, body: RatingsBody, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    row = voice_speak._session_row(session, voice, eval_id)
+    voice_speak.add_ratings(session, voice, row, body.rater.strip(), [r.model_dump() for r in body.ratings])
+    return voice_speak.eval_public(session, row)
+
+
+@router.post("/api/voices/{voice_id}/evals/{eval_id}/finish")
+def finish_eval(voice_id: str, eval_id: str, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    row = voice_speak._session_row(session, voice, eval_id)
+    voice_speak.finish(session, row)
+    return voice_speak.eval_public(session, row)
+
+
+@router.post("/api/voices/{voice_id}/evals/{eval_id}/decide")
+def decide_eval(voice_id: str, eval_id: str, body: DecideBody, request: Request, session: SessionDep) -> dict:
+    """Approving a finished session makes the voice ready, so the app may read with it."""
+    voice = _get(session, voice_id)
+    row = voice_speak._session_row(session, voice, eval_id)
+    voice_speak.decide(session, _dir(request), voice, row, body.approve)
+    return voice_speak.eval_public(session, row)

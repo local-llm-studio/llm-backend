@@ -88,6 +88,10 @@ DEFAULTS: dict[str, Any] = {
     "voices.asr_hint.lo": True,
     "voices.asr_hint.th": True,
     "voices.asr_hint.en": True,
+    # Voice Studio V7: the voice model that reads each language ("" = the current voice)
+    "voice.speaker.lo": "",
+    "voice.speaker.th": "",
+    "voice.speaker.en": "",
 }
 
 CHOICES = {
@@ -133,6 +137,10 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         return check_feed_url(str(value))
     if key == "desktop.mic_shortcut" and value:
         if not isinstance(value, str) or not SHORTCUT.match(value):
+            raise AppError("INVALID_SETTING", key=key)
+        return value
+    if key.startswith("voice.speaker.") and value:
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
             raise AppError("INVALID_SETTING", key=key)
         return value
     if key == "training.python" and value:
