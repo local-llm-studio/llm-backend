@@ -132,12 +132,29 @@ def stop(request: Request) -> dict:
 
 
 @router.get("/api/training/base-models")
-def base_models() -> list[dict]:
-    """Base models to train from, checked on Hugging Face (license tag, size)."""
-    return [
-        {k: v for k, v in m.items() if k != "template"} | {"answers_only": bool(m["template"])}
+async def base_models() -> list[dict]:
+    """Base models to train from, checked on Hugging Face (license tag, size), each with its size
+    on disk if already downloaded; then other chat models found in the Hugging Face cache."""
+    have = await asyncio.to_thread(training_catalog.downloaded)
+    listed = [
+        {k: v for k, v in m.items() if k != "template"}
+        | {"answers_only": bool(m["template"]), "downloaded_bytes": have.get(m["repo"])}
         for m in training_catalog.BASE_MODELS
     ]
+    known = {m["repo"] for m in training_catalog.BASE_MODELS}
+    extra = [
+        {
+            "repo": repo,
+            "params_b": None,
+            "license": None,
+            "note": "downloaded",
+            "answers_only": False,
+            "downloaded_bytes": size,
+        }
+        for repo, size in sorted(have.items())
+        if repo not in known
+    ]
+    return listed + extra
 
 
 @router.get("/api/training/setup")

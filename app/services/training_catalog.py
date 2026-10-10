@@ -6,6 +6,9 @@ None trains on the whole text. `params_b` is the size in billions of parameters;
 only the 0.5B model was measured (docs/TRAINING_EXPERIMENT.md), the rest is a rough guide.
 """
 
+import json
+import os
+from pathlib import Path
 from typing import Any
 
 TEMPLATES: dict[str, dict[str, str]] = {
@@ -69,3 +72,53 @@ def find(repo: str) -> dict[str, Any] | None:
 def responses_only(repo: str) -> dict[str, str] | None:
     model = find(repo)
     return TEMPLATES.get(model["template"]) if model and model["template"] else None
+
+
+# --- What is already downloaded (the Hugging Face cache on this PC) ------------------------
+
+# Unsloth downloads a 4-bit copy next to the repository it was asked for; both count for it.
+QUANT_SUFFIXES = ("-unsloth-bnb-4bit", "-bnb-4bit")
+# chat models only; speech models (Whisper, MMS-TTS) are in the same cache
+_NOT_TEXT = ("Whisper", "Speech", "Vits", "Wav2Vec")
+
+
+def hub_cache() -> Path:
+    """Where huggingface_hub keeps downloads (the same rules as the library)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]) / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _is_chat_model(snapshot: Path) -> bool:
+    try:
+        archs = json.loads((snapshot / "config.json").read_text(encoding="utf-8")).get("architectures") or []
+    except (OSError, ValueError):
+        return False
+    return any(
+        (a.endswith("ForCausalLM") or a.endswith("ForConditionalGeneration")) and not any(n in a for n in _NOT_TEXT)
+        for a in archs
+    )
+
+
+def downloaded(hub: Path | None = None) -> dict[str, int]:
+    """Chat models with weights in the cache, by repository, with their size on disk (bytes).
+    Read only; nothing is downloaded or changed."""
+    hub = hub or hub_cache()
+    out: dict[str, int] = {}
+    for d in sorted(hub.glob("models--*--*")) if hub.is_dir() else []:
+        repo = d.name.removeprefix("models--").replace("--", "/", 1)
+        snapshots = [s for s in (d / "snapshots").glob("*") if s.is_dir()]
+        if not any(_is_chat_model(s) for s in snapshots):
+            continue
+        if not any(p.suffix in (".safetensors", ".bin") for s in snapshots for p in s.iterdir()):
+            continue
+        files = (d / "blobs").glob("*") if (d / "blobs").is_dir() else (p for s in snapshots for p in s.rglob("*"))
+        size = sum(f.stat().st_size for f in files if f.is_file())
+        for suffix in QUANT_SUFFIXES:
+            if repo.endswith(suffix):
+                repo = repo.removesuffix(suffix)
+                break
+        out[repo] = out.get(repo, 0) + size
+    return out

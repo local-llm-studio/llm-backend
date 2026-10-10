@@ -185,3 +185,26 @@ def test_mixed_precision_follows_how_the_model_was_loaded():
     assert mixed_precision("torch.float32", False) == (False, False, "fp32")  # Gemma 3 on a GTX 16xx
     assert mixed_precision("torch.float16", False) == (True, False, "fp16")  # Qwen on a GTX 16xx
     assert mixed_precision("torch.bfloat16", True) == (False, True, "bf16")  # an RTX 30xx or newer
+
+
+def test_downloaded_chat_models_are_found_in_the_hugging_face_cache(tmp_path):
+    from app.services.training_catalog import downloaded
+
+    def model(name, archs, weights=True, blob=1000):
+        d = tmp_path / f"models--{name.replace('/', '--')}"
+        snap = d / "snapshots" / "abc"
+        snap.mkdir(parents=True)
+        (snap / "config.json").write_text(json.dumps({"architectures": archs}), encoding="utf-8")
+        if weights:
+            (snap / "model.safetensors").write_bytes(b"x")
+        (d / "blobs").mkdir()
+        (d / "blobs" / "b1").write_bytes(b"x" * blob)
+
+    model("unsloth/gemma-3-1b-it", ["Gemma3ForCausalLM"], blob=2000)
+    model("unsloth/gemma-3-1b-it-unsloth-bnb-4bit", ["Gemma3ForCausalLM"], blob=500)
+    model("someone/my-model", ["LlamaForCausalLM"])
+    model("openai/whisper-small", ["WhisperForConditionalGeneration"])  # speech, not chat
+    model("facebook/mms-tts-lao", ["VitsModel"])
+    model("x/tokenizer-only", ["Qwen2ForCausalLM"], weights=False)
+    assert downloaded(tmp_path) == {"unsloth/gemma-3-1b-it": 2500, "someone/my-model": 1000}
+    assert downloaded(tmp_path / "missing") == {}
