@@ -208,3 +208,85 @@ def test_downloaded_chat_models_are_found_in_the_hugging_face_cache(tmp_path):
     model("x/tokenizer-only", ["Qwen2ForCausalLM"], weights=False)
     assert downloaded(tmp_path) == {"unsloth/gemma-3-1b-it": 2500, "someone/my-model": 1000}
     assert downloaded(tmp_path / "missing") == {}
+
+
+FAKE_HF = {
+    "GnLOLot/MiniCPM5-1B-Thinking-GGUF": {
+        "id": "GnLOLot/MiniCPM5-1B-Thinking-GGUF",
+        "cardData": {"base_model": "GnLOLot/MiniCPM5-1B-Thinking"},
+    },
+    "GnLOLot/MiniCPM5-1B-Thinking": {
+        "id": "GnLOLot/MiniCPM5-1B-Thinking",
+        "cardData": {"license": "apache-2.0"},
+        "config": {"architectures": ["LlamaForCausalLM"]},
+        "siblings": [{"rfilename": "model.safetensors", "size": 2161290944}, {"rfilename": "config.json", "size": 748}],
+    },
+    "lmstudio-community/gemma-4-E2B-it-GGUF": {"id": "x", "cardData": {"base_model": ["google/gemma-4-E2B-it"]}},
+    "google/gemma-4-E2B-it": {
+        "id": "google/gemma-4-E2B-it",
+        "gated": "manual",
+        "config": {"architectures": ["Gemma4ForConditionalGeneration"]},
+        "siblings": [{"rfilename": "model.safetensors", "size": 10}],
+    },
+    "someone/only-gguf-GGUF": {"id": "y", "cardData": {"base_model": "someone/only-gguf"}},
+    "someone/only-gguf": {
+        "id": "someone/only-gguf",
+        "config": {"architectures": ["LlamaForCausalLM"]},
+        "siblings": [{"rfilename": "a.gguf"}],
+    },
+    "nobody/no-card-GGUF": {"id": "z", "cardData": {}},
+}
+
+
+def _lmstudio(tmp_path):
+    root = tmp_path / "lmstudio"
+    for repo in [*FAKE_HF, "missing/offline-GGUF"]:
+        if repo.endswith("-GGUF"):
+            (root / repo).mkdir(parents=True)
+            (root / repo / "m.gguf").write_bytes(b"x")
+    (root / "my-ai" / "lao-1").mkdir(parents=True)
+    (root / "my-ai" / "lao-1" / "x.gguf").write_bytes(b"x")  # the user's own models: not looked up
+    (root / "Qwen" / "no-gguf-here").mkdir(parents=True)
+    return root
+
+
+def test_the_original_of_each_downloaded_gguf_is_found(tmp_path):
+    from app.services import training_catalog as tc
+
+    root = _lmstudio(tmp_path)
+    ggufs = tc.lmstudio_ggufs(root)
+    assert "my-ai/lao-1" not in ggufs and "Qwen/no-gguf-here" not in ggufs and len(ggufs) == 5
+    found = {o["gguf"]: o for o in tc.find_originals(ggufs, FAKE_HF.get)}
+    mini = found["GnLOLot/MiniCPM5-1B-Thinking-GGUF"]
+    assert mini["status"] == "trainable" and mini["original"] == "GnLOLot/MiniCPM5-1B-Thinking"
+    assert mini["weights_bytes"] == 2161290944 and mini["license"] == "apache-2.0"
+    gemma = found["lmstudio-community/gemma-4-E2B-it-GGUF"]
+    assert gemma["status"] == "trainable" and gemma["gated"] is True  # needs a Hugging Face login
+    assert found["someone/only-gguf-GGUF"]["status"] == "no_weights"
+    assert found["nobody/no-card-GGUF"]["status"] == "no_base_model"
+    assert found["missing/offline-GGUF"]["status"] == "lookup_failed"
+
+
+def test_originals_are_looked_up_only_on_request_and_then_offered(client, tmp_path, monkeypatch):
+    from app import system
+    from app.services import training_catalog as tc
+
+    root = _lmstudio(tmp_path)
+    calls = []
+    monkeypatch.setattr(system, "_lmstudio_folder", lambda: root)
+    monkeypatch.setattr(tc, "hf_fetch", lambda repo: calls.append(repo) or FAKE_HF.get(repo))
+    monkeypatch.setattr(tc, "downloaded", lambda hub=None: {})
+    before = client.get("/api/training/base-models").json()
+    assert calls == [] and not any(m["note"] == "original" for m in before)  # no network until asked
+    assert client.get("/api/training/originals").json()["items"] == []
+    found = client.post("/api/training/originals").json()
+    assert found["checked_at"] and len(found["items"]) == 5
+    calls.clear()
+    after = {m["repo"]: m for m in client.get("/api/training/base-models").json()}
+    assert calls == []  # the list uses the saved answer
+    mini = after["GnLOLot/MiniCPM5-1B-Thinking"]
+    assert mini["note"] == "original" and mini["from_gguf"] == "GnLOLot/MiniCPM5-1B-Thinking-GGUF"
+    assert mini["weights_bytes"] == 2161290944 and mini["answers_only"] is False
+    assert mini["params_b"] == 1.1 and mini["params_estimated"] is True  # from 2.16 GB at 2 bytes each
+    assert after["google/gemma-4-E2B-it"]["gated"] is True
+    assert "someone/only-gguf" not in after

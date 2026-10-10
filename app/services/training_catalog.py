@@ -8,6 +8,7 @@ only the 0.5B model was measured (docs/TRAINING_EXPERIMENT.md), the rest is a ro
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -122,3 +123,115 @@ def downloaded(hub: Path | None = None) -> dict[str, int]:
                 break
         out[repo] = out.get(repo, 0) + size
     return out
+
+
+# --- Originals of the GGUF models downloaded for chat ---------------------------------------
+# A GGUF file is for running a model, not for training it. LM Studio keeps downloads as
+# <folder>/<publisher>/<repo>/<file>.gguf, so the folder names are the Hugging Face repository;
+# its model card names the model it was made from ("base_model"), which can be trained when it
+# has safetensors weights. Looked up only when the user asks (network); the answer is kept.
+
+ORIGINALS_FILE = "training-originals.json"
+HF_API = "https://huggingface.co/api/models/"
+_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+MAX_LOOKUPS = 30
+_SKIP = {"my-ai", "blobs", "manifests", "manifests-v2", ".locks"}
+
+
+def lmstudio_ggufs(root: Path) -> list[str]:
+    """Repositories with a .gguf file in LM Studio's folder (the user's own My AI folder skipped)."""
+    out = []
+    for publisher in sorted(root.iterdir()) if root.is_dir() else []:
+        if not publisher.is_dir() or publisher.name in _SKIP:
+            continue
+        for repo in sorted(publisher.iterdir()):
+            name = f"{publisher.name}/{repo.name}"
+            if repo.is_dir() and _REPO.fullmatch(name) and any(repo.glob("*.gguf")):
+                out.append(name)
+    return out
+
+
+def _base_of(card: dict[str, Any]) -> str | None:
+    base = card.get("base_model")
+    if isinstance(base, list):
+        base = next((b for b in base if isinstance(b, str)), None)
+    return base if isinstance(base, str) and _REPO.fullmatch(base) else None
+
+
+def describe_original(info: dict[str, Any]) -> dict[str, Any]:
+    """What a repository offers for training, from the Hugging Face API's model info."""
+    files = [s for s in info.get("siblings", []) if isinstance(s, dict)]
+    weights = [s for s in files if str(s.get("rfilename", "")).endswith(".safetensors")]
+    archs = (info.get("config") or {}).get("architectures") or []
+    card = info.get("cardData") or {}
+    return {
+        "repo": info.get("id"),
+        "license": card.get("license") if isinstance(card.get("license"), str) else None,
+        "architectures": [a for a in archs if isinstance(a, str)][:3],
+        "weights_bytes": sum(int(s.get("size") or 0) for s in weights),
+        "has_weights": bool(weights),
+        "chat_model": any(a.endswith(("ForCausalLM", "ForConditionalGeneration")) for a in archs if isinstance(a, str)),
+        "gated": bool(info.get("gated")),
+    }
+
+
+def find_originals(ggufs: list[str], fetch) -> list[dict[str, Any]]:  # noqa: ANN001
+    """For each GGUF repository, its original (if any). `fetch(repo)` returns the API's model
+    info dict or None."""
+    out = []
+    for gguf in ggufs[:MAX_LOOKUPS]:
+        info = fetch(gguf)
+        if info is None:
+            out.append({"gguf": gguf, "status": "lookup_failed"})
+            continue
+        base = _base_of(info.get("cardData") or {})
+        if base is None:
+            out.append({"gguf": gguf, "status": "no_base_model"})
+            continue
+        original = fetch(base)
+        if original is None:
+            out.append({"gguf": gguf, "original": base, "status": "lookup_failed"})
+            continue
+        d = describe_original(original)
+        status = (
+            "trainable"
+            if d["has_weights"] and d["chat_model"]
+            else "no_weights"
+            if not d["has_weights"]
+            else "not_chat"
+        )
+        out.append({"gguf": gguf, "original": base, "status": status, **{k: v for k, v in d.items() if k != "repo"}})
+    return out
+
+
+def hf_fetch(repo: str) -> dict[str, Any] | None:
+    import httpx
+
+    if not _REPO.fullmatch(repo):
+        return None
+    try:
+        r = httpx.get(HF_API + repo, params={"blobs": "true"}, timeout=20.0, follow_redirects=False)
+    except httpx.HTTPError:
+        return None
+    if r.status_code != 200:
+        return None
+    try:
+        data = r.json()
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def load_originals(data_dir: Path) -> dict[str, Any]:
+    try:
+        return json.loads((data_dir / ORIGINALS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"checked_at": None, "items": []}
+
+
+def save_originals(data_dir: Path, items: list[dict[str, Any]], checked_at: str) -> dict[str, Any]:
+    data = {"checked_at": checked_at, "items": items}
+    tmp = data_dir / (ORIGINALS_FILE + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(data_dir / ORIGINALS_FILE)
+    return data

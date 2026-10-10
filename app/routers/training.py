@@ -131,8 +131,14 @@ def stop(request: Request) -> dict:
     return {"job": job.to_dict() if job else None}
 
 
+def _estimate_b(weights_bytes: Any) -> float | None:
+    """Billions of parameters, guessed from the weights' size at 2 bytes each (bf16 / fp16, how
+    most models are published); a rough guide, shown as an estimate."""
+    return round(weights_bytes / 2e9, 1) if isinstance(weights_bytes, int) and weights_bytes > 0 else None
+
+
 @router.get("/api/training/base-models")
-async def base_models() -> list[dict]:
+async def base_models(request: Request) -> list[dict]:
     """Base models to train from, checked on Hugging Face (license tag, size), each with its size
     on disk if already downloaded; then other chat models found in the Hugging Face cache."""
     have = await asyncio.to_thread(training_catalog.downloaded)
@@ -142,6 +148,28 @@ async def base_models() -> list[dict]:
         for m in training_catalog.BASE_MODELS
     ]
     known = {m["repo"] for m in training_catalog.BASE_MODELS}
+    # originals of the GGUF models downloaded for chat (found earlier on the user's request)
+    found = training_catalog.load_originals(request.app.state.cfg.data_dir).get("items", [])
+    originals = []
+    for o in found:
+        repo = o.get("original")
+        if o.get("status") != "trainable" or not repo or repo in known or repo in {x["repo"] for x in originals}:
+            continue
+        originals.append(
+            {
+                "repo": repo,
+                "params_b": _estimate_b(o.get("weights_bytes")),
+                "params_estimated": True,
+                "license": o.get("license"),
+                "note": "original",
+                "answers_only": False,
+                "downloaded_bytes": have.get(repo),
+                "from_gguf": o.get("gguf"),
+                "weights_bytes": o.get("weights_bytes"),
+                "gated": bool(o.get("gated")),
+            }
+        )
+    known |= {x["repo"] for x in originals}
     extra = [
         {
             "repo": repo,
@@ -154,7 +182,25 @@ async def base_models() -> list[dict]:
         for repo, size in sorted(have.items())
         if repo not in known
     ]
-    return listed + extra
+    return listed + originals + extra
+
+
+@router.get("/api/training/originals")
+def originals(request: Request) -> dict:
+    """What the last lookup found (kept on this PC; no network)."""
+    return training_catalog.load_originals(request.app.state.cfg.data_dir)
+
+
+@router.post("/api/training/originals")
+async def find_originals(request: Request) -> dict:
+    """Look up on Hugging Face the original of each GGUF model in LM Studio's folder (the model it
+    was made from, which can be trained when it has safetensors weights). Only on request."""
+    from ..models import now
+    from ..system import _lmstudio_folder
+
+    ggufs = training_catalog.lmstudio_ggufs(_lmstudio_folder())
+    items = await asyncio.to_thread(training_catalog.find_originals, ggufs, training_catalog.hf_fetch)
+    return training_catalog.save_originals(request.app.state.cfg.data_dir, items, now().isoformat())
 
 
 @router.get("/api/training/setup")
