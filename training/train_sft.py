@@ -10,13 +10,18 @@ config.json (written by hand or by the app later; see docs/TRAINING_EXPERIMENT.m
    "max_seq_length": 512, "load_in_4bit": true, "lora_r": 16, "lora_alpha": 16,
    "learning_rate": 2e-4, "epochs": 1, "max_steps": -1, "batch_size": 1, "grad_accum": 8,
    "warmup_steps": 5, "eval_steps": 25, "save_steps": 25, "seed": 3407,
-   "responses_only": null | {"instruction_part": "...", "response_part": "..."}}
+   "responses_only": null | {"instruction_part": "...", "response_part": "..."},
+   "init_adapter": null | "training/run-001/adapter", "from_run": null | "run-001"}
+
+With init_adapter the run starts from that finished run's LoRA adapter (same base model) and
+trains it further, instead of new adapters on the base model. The optimizer starts fresh.
 
 Run it only with chat models unloaded: training needs the GPU memory they hold.
 """
 
 import argparse
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -51,6 +56,8 @@ class Config:
     logging_steps: int = 1
     seed: int = 3407
     responses_only: dict[str, str] | None = None
+    init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
+    from_run: str | None = None
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
 
     @classmethod
@@ -86,6 +93,8 @@ class Config:
                 fail("BAD_CONFIG", field=name)
         if self.responses_only is not None and set(self.responses_only) != {"instruction_part", "response_part"}:
             fail("BAD_CONFIG", field="responses_only")
+        if self.init_adapter is not None and not re.fullmatch(r"training/[A-Za-z0-9_-]+/adapter", self.init_adapter):
+            fail("BAD_CONFIG", field="init_adapter")
 
 
 def run_paths(cfg: Config) -> dict[str, Path]:
@@ -147,6 +156,9 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     resume_from = last_checkpoint(paths["checkpoints"]) if args.resume else None
     if args.resume and resume_from is None:
         fail("NO_CHECKPOINT", run=cfg.run)
+    init_adapter = inside(paths["folder"], cfg.init_adapter) if cfg.init_adapter else None
+    if init_adapter is not None and not (init_adapter / "adapter_config.json").is_file():
+        fail("ADAPTER_MISSING", path=cfg.init_adapter)
 
     # Unsloth must be imported before transformers / trl so its patches apply. The isort markers
     # stop ruff from sorting it below them.
@@ -171,24 +183,37 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         gpu=torch.cuda.get_device_name(0),
         precision="bf16" if bf16 else "fp16",
         resume_from=str(resume_from) if resume_from else None,
+        from_run=cfg.from_run,
     )
 
+    # Unsloth loads the base model and the saved LoRA adapter when given the adapter's folder
+    # (its "continue training from LoRA weights" path)
     model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=cfg.base_model, max_seq_length=cfg.max_seq_length, load_in_4bit=cfg.load_in_4bit, dtype=None
+        model_name=str(init_adapter) if init_adapter else cfg.base_model,
+        max_seq_length=cfg.max_seq_length,
+        load_in_4bit=cfg.load_in_4bit,
+        dtype=None,
     )
     # as the model was loaded (e.g. Gemma 3 in float32 on Turing): the trainer must agree
     fp16, bf16, precision = mixed_precision(str(getattr(model, "dtype", "")), bf16)
     emit("precision", model_dtype=str(getattr(model, "dtype", "")), precision=precision)
-    model = FastLanguageModel.get_peft_model(
-        model,
-        r=cfg.lora_r,
-        lora_alpha=cfg.lora_alpha,
-        lora_dropout=cfg.lora_dropout,
-        target_modules=cfg.target_modules,
-        bias="none",
-        use_gradient_checkpointing="unsloth",
-        random_state=cfg.seed,
-    )
+    if init_adapter is None:
+        model = FastLanguageModel.get_peft_model(
+            model,
+            r=cfg.lora_r,
+            lora_alpha=cfg.lora_alpha,
+            lora_dropout=cfg.lora_dropout,
+            target_modules=cfg.target_modules,
+            bias="none",
+            use_gradient_checkpointing="unsloth",
+            random_state=cfg.seed,
+        )
+    else:
+        FastLanguageModel.for_training(model)
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    emit("adapters", trainable_params=trainable, from_run=cfg.from_run)
+    if trainable == 0:
+        fail("ADAPTER_NOT_TRAINABLE", path=cfg.init_adapter)
 
     def to_text(batch: dict[str, Any]) -> dict[str, list[str]]:
         # the model's own chat template turns each conversation into the exact training text
@@ -273,6 +298,8 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         "dataset_card": json.loads(paths["card"].read_text(encoding="utf-8")),
         "gpu": torch.cuda.get_device_name(0),
         "precision": precision,
+        "from_run": cfg.from_run,
+        "trainable_params": trainable,
         "measured": {
             "seconds": round(elapsed, 1),
             "vram_peak_bytes": torch.cuda.max_memory_reserved(),

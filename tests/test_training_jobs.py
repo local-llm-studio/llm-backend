@@ -41,6 +41,8 @@ for step in range(1, 4):
 else:
     status = "finished"
 (run_dir / "adapter").mkdir(exist_ok=True)
+adapter = {"r": cfg["lora_r"], "lora_alpha": cfg["lora_alpha"]}
+(run_dir / "adapter" / "adapter_config.json").write_text(json.dumps(adapter))
 (run_dir / "result.json").write_text(json.dumps({"status": status, "measured": {"seconds": 1}, "config": cfg}))
 print(json.dumps({"type": "done", "status": status}))
 """,
@@ -301,3 +303,38 @@ def test_base_model_list(client):
 
     assert training_catalog.responses_only("someone/custom-model") is None  # unknown family: whole text
     assert training_catalog.responses_only("unsloth/gemma-3-1b-it")["response_part"] == "<start_of_turn>model" + chr(10)
+
+
+@respx.mock
+def test_a_new_run_can_start_from_a_finished_runs_adapter(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": []})
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "lora_r": 32})
+    assert _wait(client)["status"] == "finished"
+    # the same base model only, and a finished run with an adapter
+    other = client.post(
+        f"/api/myai/{ai['id']}/train", json={**BODY, "base_model": "unsloth/gemma-3-1b-it", "from_run": "run-001"}
+    )
+    assert (
+        other.json()["error"]["code"] == "TRAINING_FROM_RUN_INVALID"
+        and other.json()["error"]["params"]["reason"] == "other_base"
+    )
+    assert (
+        client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_run": "run-009"}).json()["error"]["params"][
+            "reason"
+        ]
+        == "no_adapter"
+    )
+    assert (
+        client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_run": "../x"}).json()["error"]["code"]
+        == "TRAINING_INVALID"
+    )
+    job = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_run": "run-001", "lora_r": 8}).json()
+    assert job["run"] == "run-002"
+    assert _wait(client)["status"] == "finished"
+    cfg = json.loads((Path(ai["folder"]) / "training/run-002/config.json").read_text())
+    assert cfg["init_adapter"] == "training/run-001/adapter" and cfg["from_run"] == "run-001"
+    assert cfg["lora_r"] == 32  # the adapter's rank, not the form's
+    runs = {r["run"]: r for r in client.get(f"/api/myai/{ai['id']}/runs").json()}
+    assert runs["run-002"]["from_run"] == "run-001" and runs["run-001"]["adapter"] is True

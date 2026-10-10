@@ -117,7 +117,18 @@ def test_training_config_is_checked(tmp_path):
     path.write_text(json.dumps(good), encoding="utf-8")
     cfg = Config.load(path)
     assert cfg.load_in_4bit and cfg.batch_size == 1 and cfg.max_seq_length == 512
-    for bad in ({"run": "../x"}, {"lora_r": 0}, {"surprise": 1}, {"responses_only": {"a": "b"}}):
+    path.write_text(
+        json.dumps({**good, "init_adapter": "training/run-001/adapter", "from_run": "run-001"}), encoding="utf-8"
+    )
+    assert Config.load(path).init_adapter == "training/run-001/adapter"
+    for bad in (
+        {"run": "../x"},
+        {"lora_r": 0},
+        {"surprise": 1},
+        {"responses_only": {"a": "b"}},
+        {"init_adapter": "../other-ai/training/run-001/adapter"},
+        {"init_adapter": "C:/x/adapter"},
+    ):
         path.write_text(json.dumps({**good, **bad}), encoding="utf-8")
         with pytest.raises(SystemExit):
             Config.load(path)

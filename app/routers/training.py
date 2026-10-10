@@ -36,6 +36,7 @@ class TrainBody(BaseModel):
     learning_rate: float = Field(default=2e-4, gt=0, le=0.01)
     unload_models: bool = True
     resume_run: str | None = None
+    from_run: str | None = None  # start from this finished run's adapter (train it further)
 
 
 def _manager(request: Request) -> service.TrainingManager:

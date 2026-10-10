@@ -109,6 +109,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
         config = _read_json(run_dir / "config.json") or {}
         checkpoints = [p for p in (run_dir / "checkpoints").glob("checkpoint-*") if p.is_dir()]
         exported = (folder / "versions" / run_dir.name / "version.json").is_file()
+        adapter = (run_dir / "adapter" / "adapter_config.json").is_file()
         if result:
             status = result.get("status", "finished")
         elif job and job.get("status") in ("failed", "stopped"):
@@ -126,6 +127,8 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                     k: v for k, v in ((result or {}).get("metrics") or {}).items() if k in ("train_loss", "eval_loss")
                 },
                 "exported": exported,
+                "adapter": adapter,
+                "from_run": config.get("from_run"),
                 "error": (job or {}).get("error"),
             }
         )
@@ -205,6 +208,8 @@ class TrainParams:
     learning_rate: float = 2e-4
     unload_models: bool = True
     resume_run: str | None = None  # continue this run from its last checkpoint
+    # a new run that starts from this finished run's adapter (trains it further) instead of the base
+    from_run: str | None = None
     # learn only the answers: chat markers of the model family (training_catalog), or None
     responses_only: dict[str, str] | None = None
 
@@ -213,6 +218,27 @@ class TrainParams:
             raise AppError("TRAINING_INVALID", field="base_model")
         if self.resume_run is not None and not RUN.fullmatch(self.resume_run):
             raise AppError("TRAINING_INVALID", field="resume_run")
+        if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
+            raise AppError("TRAINING_INVALID", field="from_run")
+
+
+def from_run_adapter(folder: Path, run: str, base_model: str) -> dict[str, Any]:
+    """The finished run a new run starts from: its adapter must exist, and it must have been
+    trained from the same base model. Returns its LoRA rank (the new run keeps it)."""
+    run_dir = folder / "training" / run
+    adapter = _read_json(run_dir / "adapter" / "adapter_config.json")
+    config = _read_json(run_dir / "config.json") or {}
+    result = _read_json(run_dir / "result.json") or {}
+    if adapter is None or result.get("status") != "finished":
+        raise AppError("TRAINING_FROM_RUN_INVALID", 409, run=run, reason="no_adapter")
+    if config.get("base_model") != base_model:
+        raise AppError(
+            "TRAINING_FROM_RUN_INVALID", 409, run=run, reason="other_base", base=str(config.get("base_model"))
+        )
+    return {
+        "lora_r": int(adapter.get("r") or config.get("lora_r") or 16),
+        "lora_alpha": int(adapter.get("lora_alpha") or config.get("lora_alpha") or 16),
+    }
 
 
 @dataclass
@@ -281,6 +307,8 @@ class TrainingManager:
         else:
             if not inputs:
                 raise AppError("DATASET_EMPTY", 409)
+            if params.from_run:
+                from_run_adapter(folder, params.from_run, params.base_model)
             run = next_run(folder)
         self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
         self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
@@ -360,6 +388,11 @@ class TrainingManager:
                     "seed": 3407,
                     "responses_only": p.responses_only,
                 }
+                if p.from_run:
+                    # train further from that run's adapter (same base model, same LoRA rank)
+                    config.update(from_run_adapter(folder, p.from_run, p.base_model))
+                    config["init_adapter"] = f"training/{p.from_run}/adapter"
+                    config["from_run"] = p.from_run
                 (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
             if p.unload_models:
                 await unload()  # training needs the VRAM the chat models hold

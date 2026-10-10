@@ -136,6 +136,10 @@ how. In short:
     and each row's whole conversation. Problems are judged with `training/prepare.py`'s own
     rules (duplicate, not JSON, not a conversation, no final answer, too long), so a marked row
     is one prepare leaves out.
+  - **Start from** (Train): a new run starts from the base model (new adapters), or from a
+    finished run of the same base model, whose LoRA adapter it trains further (`init_adapter` in
+    the run's config; same LoRA rank; the optimizer starts fresh). The run list shows "from run-N".
+    The same data and settings from the base model give the same model file again (seed 3407).
   - *Evaluation set* per AI (Edit): its questions are never trained on (`--exclude`), and
     **Compare versions** runs it on the base model and the trained versions in Evaluate.
   - *Training job*: **Check this PC** (the doctor), then **Start training** runs doctor → prepare →
