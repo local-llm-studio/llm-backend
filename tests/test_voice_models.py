@@ -240,6 +240,9 @@ def test_engine_worker_protocol_with_a_fake_process(tmp_path):
     py.parent.mkdir(parents=True)
     py.write_bytes(b"")
     (lab / "models" / spec.model).mkdir(parents=True)
+    for f in spec.files:
+        (lab / "models" / spec.model / f).parent.mkdir(parents=True, exist_ok=True)
+        (lab / "models" / spec.model / f).write_bytes(b"x")
     fake = (
         "import json,sys\n"
         "print('some library banner')\n"
@@ -275,3 +278,23 @@ def test_an_engine_that_is_not_installed_is_reported(tmp_path):
     with pytest.raises(AppError) as e:
         engines_mod.Engines(tmp_path).get("omnivoice").speak("x", tmp_path / "r.wav", "", "lo", tmp_path / "o.wav")
     assert e.value.code == "VOICE_ENGINE_UNSUPPORTED"
+
+
+def test_a_model_still_downloading_is_not_installed(tmp_path):
+    spec = engines_mod.ENGINES["omnivoice"]
+    lab = tmp_path / "voice-lab"
+    py = lab / "envs" / spec.venv / "Scripts" / "python.exe"
+    py.parent.mkdir(parents=True)
+    py.write_bytes(b"")
+    model = lab / "models" / spec.model
+    (model / "audio_tokenizer").mkdir(parents=True)
+    (model / "config.json").write_text("{}")
+    assert engines_mod.installed(tmp_path, spec)["installed"] is False  # weights missing
+    for f in spec.files:
+        (model / f).write_bytes(b"x")
+    partial = model / ".cache" / "huggingface" / "download"
+    partial.mkdir(parents=True)
+    (partial / "abc.incomplete").write_bytes(b"x")
+    assert engines_mod.installed(tmp_path, spec)["installed"] is False  # a download in progress
+    (partial / "abc.incomplete").unlink()
+    assert engines_mod.installed(tmp_path, spec)["installed"] is True

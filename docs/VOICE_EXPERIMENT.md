@@ -106,6 +106,8 @@ This engine needs downloads; ask before running them.
 cd E:\LLM\LocalLLMStudio\voice-lab
 git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git envs\CosyVoice
 py -3.11 -m venv envs\.venv-cosyvoice
+envs\.venv-cosyvoice\Scripts\python -m pip install "setuptools<70" wheel
+envs\.venv-cosyvoice\Scripts\python -m pip install --no-build-isolation openai-whisper==20231117
 envs\.venv-cosyvoice\Scripts\python -m pip install -r envs\CosyVoice\requirements.txt
 envs\.venv-cosyvoice\Scripts\python -m pip install huggingface_hub
 envs\.venv-cosyvoice\Scripts\hf download FunAudioLLM/CosyVoice2-0.5B --local-dir models\CosyVoice2-0.5B
@@ -151,6 +153,16 @@ In V1 we only check that the conversion and a few training steps run on this PC.
 ### XTTS-v2: not tested
 
 Its 17 languages do not include Lao (huggingface.co/coqui/XTTS-v2).
+
+### Scripts used on this PC
+
+`voice-lab\envs\setup_omnivoice.sh` and `setup_sebridge.sh` (Git Bash) run the commands above with the pip and Hugging Face caches on E: (drive C: was nearly full). Their logs are next to them.
+
+Notes from the installs on 2026-10-10:
+- torch 2.8.0+cu128 reports CUDA on the GTX 1650 Ti.
+- `openai-whisper==20231117` (pinned by CosyVoice) does not build with current setuptools (`pkg_resources` is missing). It is built first against `setuptools<70` without build isolation.
+
+In the app, Create & Train › Voices › *Voice made from recordings* uses these environments directly (`voice_lab.worker`).
 
 ## 5. Blind listening test
 

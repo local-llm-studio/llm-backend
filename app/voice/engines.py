@@ -36,6 +36,8 @@ class EngineSpec:
     ref_min_s: float | None = None
     ref_max_s: float | None = None
     needs_ref_text: bool = False
+    # files that must be complete in the model folder (a download in progress has only some)
+    files: tuple[str, ...] = ()
 
 
 ENGINES: dict[str, EngineSpec] = {
@@ -47,6 +49,7 @@ ENGINES: dict[str, EngineSpec] = {
         ref_min_s=3.0,
         ref_max_s=10.0,
         needs_ref_text=True,
+        files=("config.json", "model.safetensors", "audio_tokenizer/model.safetensors"),
     ),
     "sebridge": EngineSpec(
         "sebridge",
@@ -54,6 +57,7 @@ ENGINES: dict[str, EngineSpec] = {
         "CosyVoice2-0.5B",
         extra=(("--checkpoint", "models/SE-Bridge-TTS/lao_tts.pt"), ("--cosyvoice-repo", "envs/CosyVoice")),
         license_note="isabeth/SE-Bridge-TTS: license 'other' (terms not published); CosyVoice2-0.5B: Apache-2.0",
+        files=("cosyvoice2.yaml", "llm.pt", "flow.pt", "hift.pt", "campplus.onnx", "speech_tokenizer_v2.onnx"),
     ),
 }
 
@@ -68,9 +72,11 @@ def python_of(data_dir: Path, spec: EngineSpec) -> Path:
 
 def installed(data_dir: Path, spec: EngineSpec) -> dict[str, Any]:
     lab = lab_dir(data_dir)
+    model = lab / "models" / spec.model
+    downloading = (model / ".cache").is_dir() and any((model / ".cache").rglob("*.incomplete"))
     parts = {
         "python": python_of(data_dir, spec).is_file(),
-        "model": (lab / "models" / spec.model).is_dir(),
+        "model": model.is_dir() and not downloading and all((model / f).is_file() for f in spec.files),
         **{flag.strip("-"): (lab / rel).exists() for flag, rel in spec.extra},
     }
     return {"installed": all(parts.values()), "parts": parts}
