@@ -287,19 +287,21 @@ async def add_script(
     voice_id: str,
     request: Request,
     session: SessionDep,
-    name: str,
     language: str,
+    name: str | None = None,
+    title: str = Query("", max_length=120),
     written_by_me: bool = False,
     reviewer: str = Query("", max_length=120),
 ) -> dict:
-    """A sentence list (UTF-8 text, one sentence per line) in the body, kept in scripts/."""
+    """A sentence list (UTF-8 text, one sentence per line) in the body, kept in scripts/. The
+    title can be in any language; the file name is generated unless a safe `name` is given."""
     voice = _get(session, voice_id)
     raw = await request.body()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as e:
         raise AppError("VOICE_SCRIPT_INVALID", reason="encoding") from e
-    service.add_script(_dir(request), voice, name, language, text, written_by_me, reviewer)
+    service.add_script(_dir(request), voice, name, language, text, written_by_me, reviewer, title)
     return {"items": service.scripts(_dir(request), voice, _cps(session))}
 
 

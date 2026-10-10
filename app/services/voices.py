@@ -400,11 +400,32 @@ def _script_paths(data_dir: Path, voice: Voice, name: str) -> tuple[Path, Path]:
     return file_in(data_dir, voice, f"scripts/{name}.txt"), file_in(data_dir, voice, f"scripts/{name}.json")
 
 
+def new_script_name(data_dir: Path, voice: Voice) -> str:
+    """A safe file name for a list; the title the user gives (any language) is kept separately."""
+    base = "list-" + now().strftime("%Y%m%d-%H%M%S")
+    name, n = base, 1
+    while (
+        file_in(data_dir, voice, f"scripts/{name}.txt").exists()
+        or file_in(data_dir, voice, f"scripts/{name}.json").exists()
+    ):
+        n += 1
+        name = f"{base}-{n}"
+    return name
+
+
 def add_script(
-    data_dir: Path, voice: Voice, name: str, language: str, text: str, written_by_me: bool, reviewer: str
+    data_dir: Path,
+    voice: Voice,
+    name: str | None,
+    language: str,
+    text: str,
+    written_by_me: bool,
+    reviewer: str,
+    title: str = "",
 ) -> dict[str, Any]:
     """Store a sentence list. A Lao list must come from the user or be approved by a Lao reader
     (VoiceStudio_1.md): written_by_me approves it; otherwise a reviewer approves it later."""
+    name = name or new_script_name(data_dir, voice)
     if not LANG_OF_TAKE.fullmatch(language):
         raise AppError("VOICE_SCRIPT_INVALID", reason="language")
     if len(text.encode("utf-8")) > MAX_SCRIPT_BYTES:
@@ -421,6 +442,7 @@ def add_script(
     approved = written_by_me or bool(reviewer.strip()) or language != "lo"
     record = {
         "name": name,
+        "title": title.strip() or name,
         "language": language,
         "source": "mine" if written_by_me else "other",
         "approved": approved,

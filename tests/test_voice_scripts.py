@@ -67,3 +67,14 @@ def test_sentences_show_what_was_recorded_and_accepted(client, tmp_path):
         ("ນ້ຳ ແມ່ນ ບໍ່?", 0, 0),
     ]
     assert client.get(f"/api/voices/{v['id']}/scripts/nope").status_code == 404
+
+
+def test_a_title_in_any_language_gets_a_safe_generated_file_name(client):
+    v = _create(client)
+    url = f"/api/voices/{v['id']}/scripts"
+    params = {"language": "lo", "title": "ຊື່ຂອງຂ້ອຍ", "written_by_me": True}
+    items = client.post(url, params=params, content="ສະບາຍດີ\n".encode()).json()["items"]
+    again = client.post(url, params=params, content="ຂອບໃຈ\n".encode()).json()["items"]
+    assert items[0]["title"] == "ຊື່ຂອງຂ້ອຍ" and items[0]["name"].startswith("list-")
+    assert len({s["name"] for s in again}) == 2
+    assert all(p.name.isascii() for p in (Path(v["folder"]) / "scripts").iterdir())
