@@ -126,6 +126,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs an 
     ap.add_argument("--cosyvoice-repo")
     ap.add_argument("--device", default="cuda:0")
     args = ap.parse_args(argv)
+    # The app sends UTF-8 (Lao, Thai). On Windows a piped stdin is read in the system code page
+    # by default, which garbles those texts before they reach the engine.
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
     t0 = time.perf_counter()
