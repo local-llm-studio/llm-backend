@@ -194,6 +194,7 @@ def _finish(
         "error_code": error.code if error else None,
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
+        "first_token_ms": int((first_token_at - started) * 1000) if first_token_at else None,
         **(thinking.fields() if thinking else {}),
     }
     _save(engine, assistant_id, **fields)

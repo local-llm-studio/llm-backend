@@ -252,6 +252,8 @@ async def test_reasoning_is_streamed_saved_and_timed_but_kept_out_of_the_answer(
     assert row.reasoning == "..." * 5
     # measured from the first to the last piece: 4 gaps of ~0.05 s
     assert row.reasoning_ms is not None and 100 <= row.reasoning_ms < 2000
+    # the first piece (thinking) came after ~0.05 s: the wait before anything arrived
+    assert row.first_token_ms is not None and 30 <= row.first_token_ms < row.reasoning_ms + 1000
     assert message_dict(row)["reasoning"] == "..." * 5
     assert '"reasoning": "' in out[-1]  # the done event carries it too
     # the next request's history has the answer only, never the thinking

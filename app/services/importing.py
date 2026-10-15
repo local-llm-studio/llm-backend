@@ -129,6 +129,7 @@ def _import_full(session: Session, c: dict) -> bool:
                 error_code=_str(m.get("error_code"), 64) or None,
                 reasoning=_str(m.get("reasoning")) or None,
                 reasoning_ms=m.get("reasoning_ms") if isinstance(m.get("reasoning_ms"), int) else None,
+                first_token_ms=m.get("first_token_ms") if isinstance(m.get("first_token_ms"), int) else None,
                 created_at=_dt(m.get("created_at")),
             )
         )

@@ -79,6 +79,7 @@ class Message(SQLModel, table=True):
     pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
     reasoning: str | None = None  # the model's thinking before the answer; never sent back to it
     reasoning_ms: int | None = None  # first to last reasoning piece, measured
+    first_token_ms: int | None = None  # request to the first piece (model load + reading the prompt)
     created_at: datetime = Field(default_factory=now)
 
 

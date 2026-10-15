@@ -86,6 +86,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "pivot": json.loads(m.pivot_json) if m.pivot_json else None,
         "reasoning": m.reasoning,
         "reasoning_ms": m.reasoning_ms,
+        "first_token_ms": m.first_token_ms,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:
