@@ -25,6 +25,7 @@ from ..errors import AppError
 from ..models import Chat, now
 from ..providers.base import ChatEvent, ChatParams, Provider, ToolCallRequest
 from ..services.streaming import Thinking, _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
+from ..services.think_split import ThinkSplitter
 from . import admin, audit, policy, schema
 from . import config as agent_config
 from .approvals import APPROVAL_SECONDS, Approvals
@@ -283,18 +284,39 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
     usage = ChatEvent(done=True)
     messages = list(history)
     specs = [t.spec() for t in run.tools.values()] or None
+    round_text = ""
+
+    def take(kind: str, text: str) -> str:
+        """Add a piece of thinking or answer text (rounds after the first start on a new
+        paragraph); save now and then. Returns the SSE event."""
+        nonlocal content, unsaved, last_flush, round_text
+        if kind == "reasoning":
+            thinking.add(text)
+            return sse("thinking", {"text": text})
+        piece = ("\n\n" + text) if not round_text and content else text
+        round_text += text
+        content += piece
+        unsaved += len(piece)
+        if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
+            _save(run.engine, run.reply_id, content=content, **thinking.fields())
+            unsaved, last_flush = 0, time.monotonic()
+        return sse("delta", {"text": piece})
 
     yield sse("start", start_payload)
     try:
         while True:
             round_text = ""
             calls: list[ToolCallRequest] = []
+            # each round is a new answer: a <think> block may open it, as in a plain chat
+            splitter = ThinkSplitter()
             agen = run.provider.stream_chat(run.model, messages, run.params, tools=specs)
             try:
                 while True:
                     try:
                         ev = await _next_or_stop(agen, stop)
                     except StopAsyncIteration:
+                        for kind, text in splitter.finish():
+                            yield take(kind, text)
                         break
                     if ev.done:
                         usage.prompt_tokens = ev.prompt_tokens or usage.prompt_tokens
@@ -307,19 +329,12 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
                     if first_token_at is None:
                         first_token_at = time.monotonic()
                     if ev.reasoning:
-                        thinking.add(ev.reasoning)
-                        yield sse("thinking", {"text": ev.reasoning})
+                        yield take("reasoning", ev.reasoning)
                         continue
                     if not ev.text:
                         continue
-                    piece = ("\n\n" + ev.text) if not round_text and content else ev.text
-                    round_text += ev.text
-                    content += piece
-                    unsaved += len(piece)
-                    if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
-                        _save(run.engine, run.reply_id, content=content, **thinking.fields())
-                        unsaved, last_flush = 0, time.monotonic()
-                    yield sse("delta", {"text": piece})
+                    for kind, text in splitter.feed(ev.text):
+                        yield take(kind, text)
             finally:
                 await agen.aclose()
             if not calls:

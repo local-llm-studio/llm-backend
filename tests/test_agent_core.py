@@ -490,3 +490,17 @@ async def test_admin_blocks_every_tool(client, tools, monkeypatch):
     monkeypatch.setattr(admin, "is_elevated", lambda: True)
     events = await drive(run)
     assert events[-1][1]["code"] == "AGENT_ADMIN_REFUSED" and ran == []
+
+
+async def test_a_think_block_in_each_round_is_thinking_not_answer(client, tools):
+    t, ran, _ = tools
+    first = [ChatEvent(text="<thi"), ChatEvent(text="nk>read it first</think>")] + call("fake_read", {"path": "a.txt"})
+    second = [ChatEvent(text="<think>now answer</think>\nDone.")]
+    provider = FakeProvider([first, second])
+    run = setup(client, provider, t, policy_={"T0": "auto"})
+    events = await drive(run)
+    done = events[-1][1]["message"]
+    assert done["content"] == "Done."
+    assert done["reasoning"] == "read it firstnow answer"
+    # the answer text sent back with the tool call has no thinking in it
+    assert "think" not in provider.sent[1]["messages"][-2].get("content", "")
