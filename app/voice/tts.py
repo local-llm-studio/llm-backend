@@ -77,7 +77,7 @@ def to_wav(samples: Sequence[float], rate: int) -> bytes:
     return buf.getvalue()
 
 
-Synth = Callable[[str], Sequence[float]]
+Synth = Callable[[str, float], Sequence[float]]  # (text, speed: 1.0 = normal)
 
 
 def _default_loader(path: Path) -> tuple[Synth, int]:
@@ -98,12 +98,12 @@ def _default_loader(path: Path) -> tuple[Synth, int]:
         except ImportError as e:
             raise AppError("TTS_UROMAN_REQUIRED", 501, command="pip install uroman") from e
 
-    def synth(text: str) -> Sequence[float]:
+    def synth(text: str, speed: float = 1.0) -> Sequence[float]:
         if romanize:
             text = romanize(text)
         inputs = tokenizer(text, return_tensors="pt")
-        with torch.no_grad():
-            return model(**inputs).waveform[0].numpy().tolist()
+        with torch.no_grad():  # VITS: speaking_rate > 1 is faster (transformers VitsModel.forward)
+            return model(**inputs, speaking_rate=speed).waveform[0].numpy().tolist()
 
     return synth, int(model.config.sampling_rate)
 
@@ -126,7 +126,7 @@ class LaoTTS:
         self._synth, self._rate = self._loader(path)
         log.info("Lao TTS loaded on CPU")
 
-    def speak(self, text: str) -> bytes:
+    def speak(self, text: str, speed: float = 1.0) -> bytes:
         text = prepare_text(text)[:MAX_TEXT_CHARS]
         if not text:
             raise AppError("TTS_EMPTY")
@@ -139,7 +139,7 @@ class LaoTTS:
                 for i, chunk in enumerate(chunk_text(text)):
                     if i:
                         samples.extend(pause)
-                    samples.extend(self._synth(chunk))  # type: ignore[misc]
+                    samples.extend(self._synth(chunk, speed))  # type: ignore[misc]
             except AppError:
                 raise
             except Exception as e:

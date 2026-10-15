@@ -132,17 +132,19 @@ def _chunks(text: str) -> list[str]:
     return chunk_text(text)
 
 
-def cache_key(model: VoiceModel, language: str, text: str) -> str:
+def cache_key(model: VoiceModel, language: str, text: str, speed: float = 1.0) -> str:
     import hashlib
 
-    # the model id and the reference's hash are in the key: one voice's audio is never served for another
+    # the model id and the reference's hash are in the key: one voice's audio is never served for
+    # another; the speed too (left out at 1.0, so audio cached before the speed setting still counts)
+    tail = "" if speed == 1.0 else f"\x1f{speed}"
     return hashlib.sha256(
-        f"{model.id}\x1f{model.sha256}\x1f{model.engine}\x1f{language}\x1f{text}".encode()
+        f"{model.id}\x1f{model.sha256}\x1f{model.engine}\x1f{language}\x1f{text}{tail}".encode()
     ).hexdigest()
 
 
 def speak(
-    data_dir: Path, engines: Engines, voice: Voice, model: VoiceModel, text: str, language: str
+    data_dir: Path, engines: Engines, voice: Voice, model: VoiceModel, text: str, language: str, speed: float = 1.0
 ) -> tuple[bytes, dict[str, Any]]:
     """WAV of `text` in this voice; from the cache when the same text was spoken before."""
     vs.require_consent(voice)  # no audio for a voice without consent
@@ -153,7 +155,7 @@ def speak(
         raise AppError("TTS_EMPTY")
     cache = vs.file_in(data_dir, voice, f"cache/{model.id}")
     cache.mkdir(parents=True, exist_ok=True)
-    hit = cache / f"{cache_key(model, language, text)}.wav"
+    hit = cache / f"{cache_key(model, language, text, speed)}.wav"
     if hit.is_file():
         return hit.read_bytes(), {"cached": True, "chunks": 0, "seconds": 0.0}
     ref, ref_text = reference_of(data_dir, voice, model)
@@ -165,7 +167,7 @@ def speak(
     for i, chunk in enumerate(parts):
         out = cache / f"part-{new_id()}.wav"
         try:
-            answer = worker.speak(chunk, ref, ref_text, language, out)
+            answer = worker.speak(chunk, ref, ref_text, language, out, speed)
             wav = read_wav(out)
         finally:
             out.unlink(missing_ok=True)

@@ -96,7 +96,9 @@ async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
     """Speech as WAV. With a voice of Voice Studio (chosen per language in Settings, or given):
     that voice; if it is missing, not ready or its engine fails, the current voice instead (Lao:
     MMS-TTS here; Thai and English: the browser, told by TTS_NO_VOICE)."""
-    model_id = body.voice or settings_router.read_all(session).get(f"voice.speaker.{body.lang}") or None
+    values = settings_router.read_all(session)
+    model_id = body.voice or values.get(f"voice.speaker.{body.lang}") or None
+    speed = float(values["voice.speed"])
     fallback = None
     if model_id:
         try:
@@ -109,6 +111,7 @@ async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
                 model,
                 body.text,
                 body.lang,
+                speed,
             )
             headers = {
                 "X-Voice": model.id,
@@ -121,6 +124,6 @@ async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
             log.warning("Voice %s not used (%s); falling back to the current voice", model_id, e.code)
     if body.lang != "lo":
         raise AppError("TTS_NO_VOICE", 409, lang=body.lang, reason=fallback or "")
-    wav = await run_in_threadpool(request.app.state.tts.speak, body.text)
+    wav = await run_in_threadpool(request.app.state.tts.speak, body.text, speed)
     headers = {"X-Voice": "default", **({"X-Voice-Fallback": fallback} if fallback else {})}
     return Response(content=wav, media_type="audio/wav", headers=headers)

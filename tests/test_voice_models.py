@@ -20,7 +20,7 @@ class FakeWorker:
     def __init__(self):
         self.calls = []
 
-    def speak(self, text, ref, ref_text, language, out):
+    def speak(self, text, ref, ref_text, language, out, speed=1.0):
         self.calls.append((text, Path(ref).name, ref_text, language))
         tone = [0.2 * math.sin(2 * math.pi * 300 * i / RATE) for i in range(int(0.3 * RATE))]
         write_wav16(Path(out), tone, RATE)
@@ -45,7 +45,7 @@ class FakeEngines:
 
 
 class FakeTTS:
-    def speak(self, text):
+    def speak(self, text, speed=1.0):
         buf = Path(__file__).parent / "_mms.wav"
         write_wav16(buf, [0.1] * 1600, 16000)
         data = buf.read_bytes()

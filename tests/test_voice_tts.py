@@ -45,7 +45,7 @@ def test_speak_joins_chunks_into_one_wav(tmp_path):
     seen = []
 
     def loader(path):
-        def synth(text):
+        def synth(text, speed=1.0):
             seen.append(text)
             return [0.1] * 100
 
@@ -61,7 +61,7 @@ def test_speak_joins_chunks_into_one_wav(tmp_path):
 
 def test_errors(tmp_path):
     with pytest.raises(AppError) as e:
-        LaoTTS(tmp_path, loader=lambda p: (lambda t: [], 16000)).speak(LAO)
+        LaoTTS(tmp_path, loader=lambda p: (lambda t, s=1.0: [], 16000)).speak(LAO)
     assert e.value.code == "VOICE_MODEL_MISSING"
 
     ready(tmp_path)
@@ -74,7 +74,7 @@ def test_errors(tmp_path):
     assert e.value.code == "TTS_UROMAN_REQUIRED"
 
     def broken(path):
-        def synth(text):
+        def synth(text, speed=1.0):
             raise RuntimeError("bad input")
 
         return synth, 16000
@@ -90,7 +90,7 @@ def test_errors(tmp_path):
 
 def test_tts_route_returns_wav(client):
     class Fake:
-        def speak(self, text):
+        def speak(self, text, speed=1.0):
             return to_wav([0.0] * 10, 16000)
 
         def status(self):
@@ -115,10 +115,29 @@ def test_speak_gets_the_split_letters(tmp_path):
     seen: list[str] = []
 
     def loader(path):
-        return (lambda text: seen.append(text) or [0.0] * 10), 16000
+        return (lambda text, speed=1.0: seen.append(text) or [0.0] * 10), 16000
 
     (tmp_path / "tts").mkdir()
     engine = tts.LaoTTS(tmp_path, loader=loader)
     engine._synth, engine._rate = loader(None)
     engine.speak("ແບບຈຳລອງ")
     assert seen == ["ແບບຈໍາລອງ"]
+
+
+def test_speed_setting_reaches_the_lao_voice(client):
+    from app.voice.tts import to_wav
+
+    got = []
+
+    class Fake:
+        def speak(self, text, speed=1.0):
+            got.append(speed)
+            return to_wav([0.0] * 10, 16000)
+
+    client.app.state.tts = Fake()
+    assert client.patch("/api/settings", json={"voice.speed": 1.3}).status_code == 200
+    assert client.post("/api/voice/tts", json={"text": "ສະບາຍດີ", "lang": "lo"}).status_code == 200
+    assert got == [1.3]
+    # whole numbers are the same speed; other values are refused
+    assert client.patch("/api/settings", json={"voice.speed": 1}).json()["values"]["voice.speed"] == 1.0
+    assert client.patch("/api/settings", json={"voice.speed": 2}).json()["error"]["code"] == "INVALID_SETTING"

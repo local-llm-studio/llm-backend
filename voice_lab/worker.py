@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.voice.wavinfo import read_wav, write_wav16
+from app.voice.wavinfo import write_wav16
 
 from .synth import SEBRIDGE_LAO_SHA256
 
@@ -34,21 +34,22 @@ def _say(obj: dict[str, Any]) -> None:
 
 
 # OmniVoice plans the length of its speech from the reference: (weight of the reference text) /
-# (clip length). A short or slow reference (one word in 3.22 s: 2.8 weight/s) made it plan ~4x the
-# natural length (81.7 s for 200 Lao characters, ~19 s natural), and long texts failed while short
-# ones worked. The plan is capped at this speaking rate. Heuristic: MMS-TTS read a Lao sentence at
-# 11.9 weight/s (OmniVoice's own weights); 8 keeps a margin so speech is not rushed.
-MIN_RATE = 8.0  # weight units per second
+# (clip length). So the reference set the speed: a one-word reference in 3.22 s (2.8 weight/s) made
+# it plan ~4x the natural length (81.7 s for 200 Lao characters, ~19 s natural), and long texts
+# failed. The length now comes from a standard rate times the user's speed setting, whatever the
+# reference's pace. Heuristic: MMS-TTS read a Lao sentence at 11.9 weight/s (OmniVoice's weights).
+NATURAL_RATE = 11.9  # weight units per second at speed 1.0
+SHORT_S = 2.0  # below this, lengthen like OmniVoice does (a very short clip sounds cut off)
 
 
-def capped_duration(weight_of, text: str, ref_text: str, ref_seconds: float, planned: float) -> float | None:
-    """A shorter duration for `text` when OmniVoice's own plan is slower than MIN_RATE, else None
-    (keep its plan). `weight_of` is OmniVoice's text weight function."""
-    target = weight_of(text)
-    if target <= 0 or planned <= 0:
+def planned_duration(weight: float, speed: float) -> float | None:
+    """Seconds of speech for a text of this weight at this speed (1.0 = normal), or None (empty)."""
+    if weight <= 0 or speed <= 0:
         return None
-    longest = target / MIN_RATE
-    return round(longest, 2) if planned > longest else None
+    seconds = weight / (NATURAL_RATE * speed)
+    if seconds < SHORT_S:  # OmniVoice's own curve for short texts (power 1/3)
+        seconds = SHORT_S * (seconds / SHORT_S) ** (1 / 3)
+    return round(seconds, 2)
 
 
 class OmniVoiceWorker:
@@ -72,18 +73,14 @@ class OmniVoiceWorker:
 
         self.estimator = RuleDurationEstimator()
 
-    def speak(self, text: str, ref: str, ref_text: str, language: str):
+    def speak(self, text: str, ref: str, ref_text: str, language: str, speed: float = 1.0):
         key = (ref, os.path.getmtime(ref), ref_text)
         if key not in self.prompts:  # encoding a reference takes time: once per clip
             self.prompts[key] = self.model.create_voice_clone_prompt(ref_audio=ref, ref_text=ref_text)
         extra = {self.lang_param: language} if self.lang_param else {}
-        if self.has_duration and ref_text:
-            clip = read_wav(Path(ref))
-            seconds = len(clip.samples) / clip.rate
-            planned = self.estimator.estimate_duration(text, ref_text, seconds, low_threshold=2.0)
-            cap = capped_duration(self.estimator.calculate_total_weight, text, ref_text, seconds, planned)
-            if cap:
-                extra["duration"] = cap
+        seconds = planned_duration(self.estimator.calculate_total_weight(text), speed)
+        if self.has_duration and seconds:
+            extra["duration"] = seconds
         audio = self.model.generate(text=text, voice_clone_prompt=self.prompts[key], **extra)
         return audio[0], self.rate
 
@@ -107,12 +104,13 @@ class SEBridgeWorker:
         self.rate = int(self.cv.sample_rate)
         self.prompts: dict[tuple[str, float], Any] = {}
 
-    def speak(self, text: str, ref: str, ref_text: str, language: str):
+    def speak(self, text: str, ref: str, ref_text: str, language: str, speed: float = 1.0):
         key = (ref, os.path.getmtime(ref))
         if key not in self.prompts:
             self.prompts[key] = self.load_wav(ref, 16000)
         # the model card: Lao uses cross-lingual inference (the reference without its transcript)
-        parts = [o["tts_speech"] for o in self.cv.inference_cross_lingual(text, self.prompts[key], stream=False)]
+        out = self.cv.inference_cross_lingual(text, self.prompts[key], stream=False, speed=speed)
+        parts = [o["tts_speech"] for o in out]
         return self.torch.cat(parts, dim=1)[0].float().cpu().numpy(), self.rate
 
 
@@ -131,7 +129,10 @@ def serve(engine: Any, lines) -> None:  # noqa: ANN001
         rid = req.get("id")
         try:
             t0 = time.perf_counter()
-            samples, rate = engine.speak(req["text"], req["ref"], req.get("ref_text", ""), req.get("language", "lo"))
+            speed = float(req.get("speed") or 1.0)
+            samples, rate = engine.speak(
+                req["text"], req["ref"], req.get("ref_text", ""), req.get("language", "lo"), speed
+            )
             write_wav16(Path(req["out"]), samples, rate)
             took = time.perf_counter() - t0
             _say(

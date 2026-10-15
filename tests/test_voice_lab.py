@@ -222,15 +222,12 @@ def test_scores_per_engine_with_agreement_and_validation(tmp_path):
         blind.read_ratings([nobody], codes)
 
 
-def test_omnivoice_plan_is_capped_at_a_natural_speaking_rate():
-    from voice_lab.worker import MIN_RATE, capped_duration
+def test_omnivoice_length_comes_from_the_speed_setting_not_the_reference():
+    from voice_lab.worker import NATURAL_RATE, planned_duration
 
-    def weight(text):  # stand-in for OmniVoice's weights: 1.5 per character
-        return 1.5 * len(text)
-
-    text = "x" * 200  # weight 300
-    # its own plan from a one-word reference: 81.7 s; capped at weight / MIN_RATE
-    assert capped_duration(weight, text, "ref", 3.22, planned=81.7) == round(300 / MIN_RATE, 2)
-    # a plan already at a natural pace is kept
-    assert capped_duration(weight, text, "ref", 3.22, planned=20.0) is None
-    assert capped_duration(weight, "", "ref", 3.22, planned=5.0) is None
+    # 200 Lao characters weigh ~300: about 25 s at normal speed, whatever the reference's pace
+    assert planned_duration(300, 1.0) == round(300 / NATURAL_RATE, 2)
+    assert planned_duration(300, 1.5) < planned_duration(300, 1.0) < planned_duration(300, 0.75)
+    # a short text is lengthened (OmniVoice's own curve), never below what it needs
+    assert 0.5 < planned_duration(9, 1.0) < 2.0
+    assert planned_duration(0, 1.0) is None

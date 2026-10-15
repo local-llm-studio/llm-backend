@@ -154,7 +154,9 @@ class EngineWorker:
             raise AppError("VOICE_ENGINE_FAILED", 500, engine=self.spec.name, reason=str(ready.get("error", ""))[:300])
         self.load_seconds = round(time.monotonic() - t0, 1)
 
-    def speak(self, text: str, ref: Path, ref_text: str, language: str, out: Path) -> dict[str, Any]:
+    def speak(
+        self, text: str, ref: Path, ref_text: str, language: str, out: Path, speed: float = 1.0
+    ) -> dict[str, Any]:
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:
                 self._start()
@@ -166,6 +168,7 @@ class EngineWorker:
                 "ref_text": ref_text,
                 "language": language,
                 "out": str(out),
+                "speed": speed,
             }
             assert self.proc and self.proc.stdin
             self.proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")

@@ -78,6 +78,8 @@ DEFAULTS: dict[str, Any] = {
     # how easily hands-free mode treats sound as speech
     "voice.mic_sensitivity": "medium",
     "voice.read_aloud": False,
+    # read-aloud speed for every voice (MMS-TTS, Voice Studio voices, the browser); 1.0 = normal
+    "voice.speed": 1.0,
     # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
     "voice.handsfree_idle_minutes": 10,
     "voice.barge_in": False,
@@ -107,6 +109,7 @@ CHOICES = {
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},
     "voice.mic_sensitivity": {"low", "medium", "high"},
+    "voice.speed": {0.75, 0.9, 1.0, 1.15, 1.3, 1.5},
     "voice.handsfree_idle_minutes": {0, 5, 10, 30},
     "voices.take_min_s": {1, 2, 3},
     "voices.take_max_s": {10, 15, 20, 30},
@@ -131,6 +134,8 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         raise AppError("UNKNOWN_SETTING", key=key)
     if key in CHOICES and (isinstance(value, bool) or value not in CHOICES[key]):
         raise AppError("INVALID_SETTING", key=key)
+    if key == "voice.speed":
+        return float(value)  # JSON 1 and 1.0 are the same speed
     if key.endswith(".base_url"):
         return validate_base_url(str(value), host_allowlist)
     if key == "updates.feed_url":
