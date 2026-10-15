@@ -15,6 +15,7 @@ first training of it, llama.cpp for the GGUF step when it is not set up locally)
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -33,6 +34,7 @@ RUN = re.compile(r"^run-(\d{3,})$")
 # A Hugging Face repository id, the only thing the user types that reaches the training script
 HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
 LOG_TAIL = 40
+HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
 STAGES = ("doctor", "prepare", "train", "export", "register")
 
 
@@ -259,6 +261,7 @@ class TrainJob:
     warning_params: dict[str, Any] = field(default_factory=dict)
     error: dict[str, Any] | None = None
     log: list[str] = field(default_factory=list)
+    history: list[dict[str, float]] = field(default_factory=list)  # {step, loss?, eval_loss?} for the chart
     started_at: str = field(default_factory=lambda: now().isoformat())
     finished_at: str | None = None
 
@@ -304,13 +307,17 @@ class TrainingManager:
             if not (folder / "training" / params.resume_run / "config.json").is_file():
                 raise AppError("TRAINING_INVALID", field="resume_run")
             run = params.resume_run
+            earlier = (_read_json(folder / "training" / run / "job.json") or {}).get("history")
         else:
             if not inputs:
                 raise AppError("DATASET_EMPTY", 409)
             if params.from_run:
                 from_run_adapter(folder, params.from_run, params.base_model)
             run = next_run(folder)
+            earlier = None
         self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
+        if isinstance(earlier, list):
+            self.job.history = [p for p in earlier if isinstance(p, dict)][-HISTORY_MAX:]
         self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
         return self.job
 
@@ -483,6 +490,7 @@ class TrainingManager:
                     job.loss = event["loss"]
                 if "eval_loss" in event:
                     job.eval_loss = event["eval_loss"]
+                job.history = add_point(job.history, event)
             elif kind == "error":
                 error = event
             if kind == want:
@@ -498,6 +506,26 @@ class TrainingManager:
         if code != 0:
             raise JobFailed("TRAINING_STEP_FAILED", step=job.stage, exit_code=code)
         return wanted
+
+
+def add_point(history: list[dict[str, float]], event: dict[str, Any]) -> list[dict[str, float]]:
+    """Add a log event's measured losses to the chart history. Only numbers the trainer reported
+    are kept (no smoothing, no guesses). Past HISTORY_MAX points every other train point is
+    dropped; evaluation points are rare and always kept."""
+    step = event.get("step")
+    point: dict[str, float] = {}
+    for key in ("loss", "eval_loss"):
+        value = event.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            point[key] = float(value)
+    if not isinstance(step, int) or isinstance(step, bool) or not point:
+        return history
+    if "loss" in point:  # a run resumed from a checkpoint repeats steps: its new numbers replace the old
+        history = [p for p in history if p.get("step", 0) < step]
+    out = [*history, {"step": step, **point}]
+    if len(out) > HISTORY_MAX:
+        out = [p for i, p in enumerate(out) if i % 2 == 0 or "eval_loss" in p or i == len(out) - 1]
+    return out
 
 
 def _event(line: str) -> dict[str, Any] | None:

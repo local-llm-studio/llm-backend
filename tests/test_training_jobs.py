@@ -107,6 +107,7 @@ def test_a_job_runs_every_step_and_registers_the_result(client, fake_env):
     done = _wait(client)
     assert done["status"] == "finished", done
     assert (done["step"], done["max_steps"], done["loss"]) == (3, 3, 0.5) and done["registered"] is True
+    assert done["history"] == [{"step": 1, "loss": 1.5}, {"step": 2, "loss": 1.0}, {"step": 3, "loss": 0.5}]
     assert "Unsloth: a line that is not JSON" in done["log"]
     cfg = json.loads((Path(ai["folder"]) / "training/run-001/config.json").read_text())
     assert cfg["base_model"] == BODY["base_model"] and cfg["max_steps"] == 3
@@ -191,6 +192,31 @@ def test_events_after_a_progress_bar_on_the_same_line_are_read():
     assert service._event(line) == {"type": "log", "step": 18, "max_steps": 60, "loss": 0.27}
     assert service._event("{'loss': '0.3536'}") is None  # the trainer's own dict print, not ours
     assert service._event("plain text") is None
+
+
+def test_loss_history_keeps_only_reported_numbers():
+    h = service.add_point([], {"step": 1, "loss": 2.0, "epoch": 0.1})
+    h = service.add_point(h, {"step": 1, "eval_loss": 2.2})
+    assert h == [{"step": 1, "loss": 2.0}, {"step": 1, "eval_loss": 2.2}]
+    # no step, no loss, or a value that is not a finite number: nothing is added
+    for bad in ({"loss": 1.0}, {"step": 2}, {"step": 2, "loss": float("nan")}, {"step": 2, "loss": "1.0"}):
+        assert service.add_point(h, bad) == h
+    # a resumed run repeats steps after its checkpoint: the new numbers replace the old ones
+    h = service.add_point(h, {"step": 2, "loss": 1.5})
+    h = service.add_point(h, {"step": 3, "loss": 1.2})
+    assert service.add_point(h, {"step": 2, "loss": 1.4})[-1] == {"step": 2, "loss": 1.4}
+    assert [p["step"] for p in service.add_point(h, {"step": 2, "loss": 1.4})] == [1, 1, 2]
+
+
+def test_loss_history_is_thinned_but_keeps_evaluations_and_the_latest():
+    h: list = []
+    for step in range(1, service.HISTORY_MAX + 2):
+        h = service.add_point(h, {"step": step, "loss": 1.0})
+        if step % 100 == 0:
+            h = service.add_point(h, {"step": step, "eval_loss": 1.1})
+    assert len(h) <= service.HISTORY_MAX
+    assert len([p for p in h if "eval_loss" in p]) == service.HISTORY_MAX // 100
+    assert h[-1]["step"] == service.HISTORY_MAX + 1
 
 
 def test_setup_runs_only_prepared_commands(client, monkeypatch):
