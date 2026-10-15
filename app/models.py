@@ -77,6 +77,8 @@ class Message(SQLModel, table=True):
     input_source: str = "text"  # 'voice' when the user message came from speech
     memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
     pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
+    reasoning: str | None = None  # the model's thinking before the answer; never sent back to it
+    reasoning_ms: int | None = None  # first to last reasoning piece, measured
     created_at: datetime = Field(default_factory=now)
 
 

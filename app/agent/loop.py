@@ -24,7 +24,7 @@ from sqlmodel import Session
 from ..errors import AppError
 from ..models import Chat, now
 from ..providers.base import ChatEvent, ChatParams, Provider, ToolCallRequest
-from ..services.streaming import _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
+from ..services.streaming import Thinking, _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
 from . import admin, audit, policy, schema
 from . import config as agent_config
 from .approvals import APPROVAL_SECONDS, Approvals
@@ -275,7 +275,7 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
     ACTIVE[run.reply_id] = run.chat_id
     started = time.monotonic()
     first_token_at: float | None = None
-    thinking_sent = False
+    thinking = Thinking()  # all rounds of this reply, in order
     content = ""
     unsaved = 0
     last_flush = started
@@ -307,9 +307,8 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
                     if first_token_at is None:
                         first_token_at = time.monotonic()
                     if ev.reasoning:
-                        if not thinking_sent:
-                            thinking_sent = True
-                            yield sse("thinking", {})
+                        thinking.add(ev.reasoning)
+                        yield sse("thinking", {"text": ev.reasoning})
                         continue
                     if not ev.text:
                         continue
@@ -318,7 +317,7 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
                     content += piece
                     unsaved += len(piece)
                     if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
-                        _save(run.engine, run.reply_id, content=content)
+                        _save(run.engine, run.reply_id, content=content, **thinking.fields())
                         unsaved, last_flush = 0, time.monotonic()
                     yield sse("delta", {"text": piece})
             finally:
@@ -342,7 +341,7 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
         _stops.pop(run.reply_id, None)
         ACTIVE.pop(run.reply_id, None)
         run.approvals.cancel(message_id=run.reply_id)
-        _finish(run.engine, run.reply_id, content, "stopped", None, usage, started, first_token_at, on_finish)
+        _finish(run.engine, run.reply_id, content, "stopped", None, usage, started, first_token_at, on_finish, thinking)
         raise
     except Exception as e:
         log.exception("Agent reply failed")
@@ -352,7 +351,9 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
         ACTIVE.pop(run.reply_id, None)
         run.approvals.cancel(message_id=run.reply_id)
 
-    result = _finish(run.engine, run.reply_id, content, status, error, usage, started, first_token_at, on_finish)
+    result = _finish(
+        run.engine, run.reply_id, content, status, error, usage, started, first_token_at, on_finish, thinking
+    )
     if error:
         yield sse("error", {**error.body()["error"], "message": result})
     else:

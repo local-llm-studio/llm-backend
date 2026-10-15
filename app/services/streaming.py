@@ -42,6 +42,29 @@ class _Stopped(Exception):
     pass
 
 
+class Thinking:
+    """The model's reasoning for one reply: its text, and the time from the first to the last
+    piece. Saved with the message for the user to read; never put back into the history."""
+
+    def __init__(self) -> None:
+        self.text = ""
+        self._first: float | None = None
+        self._last: float | None = None
+
+    def add(self, piece: str) -> None:
+        t = time.monotonic()
+        if self._first is None:
+            self._first = t
+        self._last = t
+        self.text += piece
+
+    def fields(self) -> dict:
+        if not self.text:
+            return {}
+        ms = int(((self._last or 0) - (self._first or 0)) * 1000)
+        return {"reasoning": self.text, "reasoning_ms": ms}
+
+
 async def _next_or_stop(agen: AsyncIterator[ChatEvent], stop: asyncio.Event) -> ChatEvent:
     """Next provider event, or _Stopped as soon as Stop is pressed (even while waiting for a token)."""
     nxt = asyncio.ensure_future(agen.__anext__())
@@ -90,7 +113,7 @@ async def stream_reply(
     _stops[assistant_id] = stop
     started = time.monotonic()
     first_token_at: float | None = None
-    thinking_sent = False
+    thinking = Thinking()
     content = ""
     unsaved = 0
     last_flush = started
@@ -110,14 +133,17 @@ async def stream_reply(
             if first_token_at is None:
                 first_token_at = time.monotonic()
             if ev.reasoning:
-                if not thinking_sent:
-                    thinking_sent = True
-                    yield sse("thinking", {})
+                thinking.add(ev.reasoning)
+                unsaved += len(ev.reasoning)
+                if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
+                    _save(engine, assistant_id, content=content, **thinking.fields())
+                    unsaved, last_flush = 0, time.monotonic()
+                yield sse("thinking", {"text": ev.reasoning})
                 continue
             content += ev.text
             unsaved += len(ev.text)
             if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
-                _save(engine, assistant_id, content=content)
+                _save(engine, assistant_id, content=content, **thinking.fields())
                 unsaved, last_flush = 0, time.monotonic()
             yield sse("delta", {"text": ev.text})
     except _Stopped:
@@ -127,7 +153,7 @@ async def stream_reply(
     except asyncio.CancelledError:
         # The client disconnected (closed the tab or aborted the request): keep what we have.
         status = "stopped"
-        _finish(engine, assistant_id, content, status, None, usage, started, first_token_at, on_finish)
+        _finish(engine, assistant_id, content, status, None, usage, started, first_token_at, on_finish, thinking)
         raise
     except Exception as e:  # unexpected provider output; never leave the row 'streaming'
         log.exception("Streaming failed")
@@ -136,14 +162,25 @@ async def stream_reply(
         _stops.pop(assistant_id, None)
         await agen.aclose()
 
-    result = _finish(engine, assistant_id, content, status, error, usage, started, first_token_at, on_finish)
+    result = _finish(engine, assistant_id, content, status, error, usage, started, first_token_at, on_finish, thinking)
     if error:
         yield sse("error", {**error.body()["error"], "message": result})
     else:
         yield sse("done", {"message": result})
 
 
-def _finish(engine, assistant_id, content, status, error, usage, started, first_token_at, on_finish) -> dict:
+def _finish(
+    engine,
+    assistant_id,
+    content,
+    status,
+    error,
+    usage,
+    started,
+    first_token_at,
+    on_finish,
+    thinking: Thinking | None = None,
+) -> dict:
     duration_ms = int((time.monotonic() - started) * 1000)
     tps = usage.tokens_per_sec
     if tps is None and usage.completion_tokens and first_token_at:
@@ -157,6 +194,7 @@ def _finish(engine, assistant_id, content, status, error, usage, started, first_
         "error_code": error.code if error else None,
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
+        **(thinking.fields() if thinking else {}),
     }
     _save(engine, assistant_id, **fields)
     if on_finish:

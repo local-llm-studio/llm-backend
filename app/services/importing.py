@@ -127,6 +127,8 @@ def _import_full(session: Session, c: dict) -> bool:
                 tokens_per_sec=m.get("tokens_per_sec") if isinstance(m.get("tokens_per_sec"), (int, float)) else None,
                 rating=m.get("rating") if m.get("rating") in (-1, 1) else None,
                 error_code=_str(m.get("error_code"), 64) or None,
+                reasoning=_str(m.get("reasoning")) or None,
+                reasoning_ms=m.get("reasoning_ms") if isinstance(m.get("reasoning_ms"), int) else None,
                 created_at=_dt(m.get("created_at")),
             )
         )

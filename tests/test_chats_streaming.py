@@ -237,14 +237,34 @@ class ThinkingProvider(Provider):
         yield ChatEvent(done=True, completion_tokens=10)
 
 
-async def test_reasoning_counts_toward_tokens_per_sec_and_is_not_saved(client):
+async def test_reasoning_is_streamed_saved_and_timed_but_kept_out_of_the_answer(client):
     from app.db import get_engine
+    from app.routers.chats import _snapshot
+    from app.services.chat_tree import message_dict
 
     engine = get_engine()
     mid = _setup_rows(engine)
     out = [c async for c in streaming.stream_reply(engine, ThinkingProvider(), "m", [], ChatParams(), mid, {})]
-    assert sum(c.startswith("event: thinking") for c in out) == 1
+    thinking = [c for c in out if c.startswith("event: thinking")]
+    assert len(thinking) == 5 and all('"text": "..."' in c for c in thinking)
     row = _row(engine, mid)
     assert row.content == "Hi"
+    assert row.reasoning == "..." * 5
+    # measured from the first to the last piece: 4 gaps of ~0.05 s
+    assert row.reasoning_ms is not None and 100 <= row.reasoning_ms < 2000
+    assert message_dict(row)["reasoning"] == "..." * 5
+    assert '"reasoning": "' in out[-1]  # the done event carries it too
+    # the next request's history has the answer only, never the thinking
+    assert not hasattr(_snapshot(row), "reasoning") and _snapshot(row).content == "Hi"
     # 10 tokens over ~0.25 s of generation, not over the instant the answer arrived
     assert row.tokens_per_sec is not None and row.tokens_per_sec < 100
+
+
+async def test_a_reply_without_reasoning_saves_none(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    [c async for c in streaming.stream_reply(engine, SlowProvider(["a", "b"]), "m", [], ChatParams(), mid, {})]
+    row = _row(engine, mid)
+    assert (row.reasoning, row.reasoning_ms) == (None, None)
