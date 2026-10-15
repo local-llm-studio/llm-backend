@@ -17,6 +17,7 @@ from sqlmodel import Session
 from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers.base import ChatEvent, ChatParams, Provider
+from .think_split import ThinkSplitter
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +121,21 @@ async def stream_reply(
     unsaved = 0
     last_flush = started
     status, error, usage = "complete", None, ChatEvent()
+    # <think>…</think> written into the answer itself goes to the thinking (not when continuing)
+    splitter = ThinkSplitter(answer_started=bool(prefix))
+
+    def take(kind: str, piece: str) -> str:
+        """Add a piece of thinking or answer; save now and then. Returns the SSE event."""
+        nonlocal content, unsaved, last_flush
+        if kind == "reasoning":
+            thinking.add(piece)
+        else:
+            content += piece
+        unsaved += len(piece)
+        if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
+            _save(engine, assistant_id, content=content, **thinking.fields())
+            unsaved, last_flush = 0, time.monotonic()
+        return sse("thinking", {"text": piece}) if kind == "reasoning" else sse("delta", {"text": piece})
 
     yield sse("start", start_payload)
     agen = provider.stream_chat(model, history, params)
@@ -128,6 +144,8 @@ async def stream_reply(
             try:
                 ev = await _next_or_stop(agen, stop)
             except StopAsyncIteration:
+                for kind, piece in splitter.finish():
+                    yield take(kind, piece)
                 break
             if ev.done:
                 usage = ev
@@ -135,19 +153,10 @@ async def stream_reply(
             if first_token_at is None:
                 first_token_at = time.monotonic()
             if ev.reasoning:
-                thinking.add(ev.reasoning)
-                unsaved += len(ev.reasoning)
-                if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
-                    _save(engine, assistant_id, content=content, **thinking.fields())
-                    unsaved, last_flush = 0, time.monotonic()
-                yield sse("thinking", {"text": ev.reasoning})
+                yield take("reasoning", ev.reasoning)
                 continue
-            content += ev.text
-            unsaved += len(ev.text)
-            if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
-                _save(engine, assistant_id, content=content, **thinking.fields())
-                unsaved, last_flush = 0, time.monotonic()
-            yield sse("delta", {"text": ev.text})
+            for kind, piece in splitter.feed(ev.text):
+                yield take(kind, piece)
     except _Stopped:
         status = "stopped"
     except AppError as e:

@@ -283,7 +283,13 @@ def _stopped_answer(client, provider="lmstudio", status="stopped", **chat_fields
         s.add(user)
         s.flush()
         reply = Message(
-            chat_id=chat.id, parent_id=user.id, role="assistant", content="1, 2,", status=status, provider=provider, model="m"
+            chat_id=chat.id,
+            parent_id=user.id,
+            role="assistant",
+            content="1, 2,",
+            status=status,
+            provider=provider,
+            model="m",
         )
         s.add(reply)
         s.flush()
@@ -320,3 +326,15 @@ def test_continue_is_refused_where_it_cannot_work(client):
     assert reason(_stopped_answer(client, provider="ollama")[1]) == "provider"  # not tested with Ollama
     assert reason(_stopped_answer(client, status="complete")[1]) == "not_stopped"
     assert reason(_stopped_answer(client, agent_mode=True)[1]) == "agent_or_pivot"
+
+
+async def test_a_think_block_in_the_answer_text_is_saved_as_thinking(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    chunks = ["<thi", "nk>Plan the ", "answer</think>\n", "Hi ", "there"]
+    out = [c async for c in streaming.stream_reply(engine, SlowProvider(chunks), "m", [], ChatParams(), mid, {})]
+    assert any(c.startswith("event: thinking") for c in out)
+    row = _row(engine, mid)
+    assert (row.content, row.reasoning) == ("Hi there", "Plan the answer")
