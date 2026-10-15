@@ -99,3 +99,26 @@ def test_tts_route_returns_wav(client):
     client.app.state.tts = Fake()
     r = client.post("/api/voice/tts", json={"text": LAO})
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
+
+
+def test_lao_letters_the_model_lacks_are_split_into_ones_it_has():
+    from app.voice.tts import prepare_text
+
+    # ຳ ໜ ໝ are not in MMS-TTS Lao's vocabulary (it dropped them silently); NFKC splits them
+    assert prepare_text("ຈຳ ໜຶ່ງ ໝາ") == "ຈໍາ ຫນຶ່ງ ຫມາ"
+    assert prepare_text("  ແມວ \n ໂຕ  ") == "ແມວ ໂຕ"
+
+
+def test_speak_gets_the_split_letters(tmp_path):
+    from app.voice import tts
+
+    seen: list[str] = []
+
+    def loader(path):
+        return (lambda text: seen.append(text) or [0.0] * 10), 16000
+
+    (tmp_path / "tts").mkdir()
+    engine = tts.LaoTTS(tmp_path, loader=loader)
+    engine._synth, engine._rate = loader(None)
+    engine.speak("ແບບຈຳລອງ")
+    assert seen == ["ແບບຈໍາລອງ"]

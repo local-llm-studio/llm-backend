@@ -10,6 +10,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 import wave
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -25,6 +26,14 @@ MAX_TEXT_CHARS = 5000
 PAUSE_SECONDS = 0.15
 # Split points: whitespace and sentence punctuation (Latin, Thai/Lao ellipsis ຯ, ellipsis …).
 _SPLIT = re.compile(r"(\s+|[.!?,;:ຯ…]+)")
+
+
+def prepare_text(text: str) -> str:
+    """Text the model can say. Its vocabulary (51 characters) lacks the precomposed letters ຳ ໜ ໝ,
+    and the tokenizer silently drops what it does not know, so whole syllables went missing
+    (measured: "ໜຶ່ງ ໝາ" 0.43 s of speech, 1.20 s after). NFKC splits them into letters it has:
+    ຳ -> ໍ + າ, ໜ -> ຫ + ນ, ໝ -> ຫ + ມ. Still dropped: ໆ, digits and Latin letters."""
+    return " ".join(unicodedata.normalize("NFKC", text).split())
 
 
 def chunk_text(text: str, limit: int = CHUNK_CHARS) -> list[str]:
@@ -118,7 +127,7 @@ class LaoTTS:
         log.info("Lao TTS loaded on CPU")
 
     def speak(self, text: str) -> bytes:
-        text = " ".join(text.split())[:MAX_TEXT_CHARS]
+        text = prepare_text(text)[:MAX_TEXT_CHARS]
         if not text:
             raise AppError("TTS_EMPTY")
         with self._lock:
