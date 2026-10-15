@@ -35,6 +35,9 @@ def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
         "protected": request.app.state.agent_protected,
         "approval_seconds": APPROVAL_SECONDS,
         "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],
+        # Size of the tool descriptions sent with every Agent message (what the model must read
+        # first; with all tools this measured 5,945 characters, ~1,500 tokens).
+        "tool_spec_chars": len(json.dumps([t.spec() for t in REGISTRY.values() if t.enabled(cfg)], ensure_ascii=False)),
         # The `agent` extra (send2trash) is needed for delete only.
         "extra": {"installed": has_send2trash(), "install_command": INSTALL_COMMAND},
     }

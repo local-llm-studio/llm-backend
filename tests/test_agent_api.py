@@ -316,3 +316,15 @@ def test_http_chat_toggle_off_stops_the_turn(client, monkeypatch):
     assert box["events"][-1][1]["message"]["status"] == "stopped" and ran == []
     with Session(get_engine()) as s:
         assert s.get(ToolCall, row.id).status == "cancelled"
+
+
+def test_status_tells_how_big_the_tool_descriptions_are(client):
+    import json as _json
+
+    from app.agent import config as agent_config
+    from app.agent.tools import REGISTRY
+
+    status = client.get("/api/agent").json()
+    cfg = agent_config.AgentConfig(**status["settings"])
+    expected = len(_json.dumps([t.spec() for t in REGISTRY.values() if t.enabled(cfg)], ensure_ascii=False))
+    assert status["tool_spec_chars"] == expected
