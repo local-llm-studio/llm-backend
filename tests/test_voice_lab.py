@@ -220,3 +220,17 @@ def test_scores_per_engine_with_agreement_and_validation(tmp_path):
     nobody = _sheet(tmp_path / "nobody.csv", [["A001", "t", "", "3", "", "", "", "", "", ""]])
     with pytest.raises(blind.BlindError):
         blind.read_ratings([nobody], codes)
+
+
+def test_omnivoice_plan_is_capped_at_a_natural_speaking_rate():
+    from voice_lab.worker import MIN_RATE, capped_duration
+
+    def weight(text):  # stand-in for OmniVoice's weights: 1.5 per character
+        return 1.5 * len(text)
+
+    text = "x" * 200  # weight 300
+    # its own plan from a one-word reference: 81.7 s; capped at weight / MIN_RATE
+    assert capped_duration(weight, text, "ref", 3.22, planned=81.7) == round(300 / MIN_RATE, 2)
+    # a plan already at a natural pace is kept
+    assert capped_duration(weight, text, "ref", 3.22, planned=20.0) is None
+    assert capped_duration(weight, "", "ref", 3.22, planned=5.0) is None

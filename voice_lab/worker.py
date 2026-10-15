@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.voice.wavinfo import write_wav16
+from app.voice.wavinfo import read_wav, write_wav16
 
 from .synth import SEBRIDGE_LAO_SHA256
 
@@ -31,6 +31,24 @@ from .synth import SEBRIDGE_LAO_SHA256
 def _say(obj: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+# OmniVoice plans the length of its speech from the reference: (weight of the reference text) /
+# (clip length). A short or slow reference (one word in 3.22 s: 2.8 weight/s) made it plan ~4x the
+# natural length (81.7 s for 200 Lao characters, ~19 s natural), and long texts failed while short
+# ones worked. The plan is capped at this speaking rate. Heuristic: MMS-TTS read a Lao sentence at
+# 11.9 weight/s (OmniVoice's own weights); 8 keeps a margin so speech is not rushed.
+MIN_RATE = 8.0  # weight units per second
+
+
+def capped_duration(weight_of, text: str, ref_text: str, ref_seconds: float, planned: float) -> float | None:
+    """A shorter duration for `text` when OmniVoice's own plan is slower than MIN_RATE, else None
+    (keep its plan). `weight_of` is OmniVoice's text weight function."""
+    target = weight_of(text)
+    if target <= 0 or planned <= 0:
+        return None
+    longest = target / MIN_RATE
+    return round(longest, 2) if planned > longest else None
 
 
 class OmniVoiceWorker:
@@ -48,13 +66,24 @@ class OmniVoiceWorker:
         )
         params = inspect.signature(self.model.generate).parameters
         self.lang_param = next((n for n in ("language_id", "language") if n in params), None)
+        self.has_duration = "duration" in params
         self.prompts: dict[tuple[str, float, str], Any] = {}
+        from omnivoice.utils.duration import RuleDurationEstimator
+
+        self.estimator = RuleDurationEstimator()
 
     def speak(self, text: str, ref: str, ref_text: str, language: str):
         key = (ref, os.path.getmtime(ref), ref_text)
         if key not in self.prompts:  # encoding a reference takes time: once per clip
             self.prompts[key] = self.model.create_voice_clone_prompt(ref_audio=ref, ref_text=ref_text)
         extra = {self.lang_param: language} if self.lang_param else {}
+        if self.has_duration and ref_text:
+            clip = read_wav(Path(ref))
+            seconds = len(clip.samples) / clip.rate
+            planned = self.estimator.estimate_duration(text, ref_text, seconds, low_threshold=2.0)
+            cap = capped_duration(self.estimator.calculate_total_weight, text, ref_text, seconds, planned)
+            if cap:
+                extra["duration"] = cap
         audio = self.model.generate(text=text, voice_clone_prompt=self.prompts[key], **extra)
         return audio[0], self.rate
 
