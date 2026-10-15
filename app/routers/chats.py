@@ -62,6 +62,7 @@ class ChatPatch(BaseModel):
     pivot_lang: Literal["", "en", "th"] | None = None
     active_leaf_id: str | None = None
     ai_id: str | None = None  # My AI: use this AI (its latest version); null = back to a plain chat
+    folder_id: str | None = None  # chat list folder; null = not in a folder
 
 
 class NewMessage(BaseModel):
@@ -202,6 +203,10 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
         leaf = chat_tree.get_message(session, changes["active_leaf_id"])
         if leaf.chat_id != chat.id:
             raise AppError("MESSAGE_NOT_FOUND", 404, message_id=leaf.id)
+    if changes.get("folder_id"):
+        from .folders import get_folder
+
+        get_folder(session, changes["folder_id"])  # FOLDER_NOT_FOUND
     if "title" in changes:
         chat.title_auto = False  # a name the user gave is never replaced
     if changes.get("agent_mode"):

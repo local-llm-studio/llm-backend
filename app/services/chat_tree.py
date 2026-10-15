@@ -130,6 +130,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "agent_grants": json.loads(c.agent_grants_json) if c.agent_grants_json else None,
         "ai_id": c.ai_id,
         "ai_version_id": c.ai_version_id,
+        "folder_id": c.folder_id,
         "summary": c.summary,
         "summary_upto_id": c.summary_upto_id,
         "parent_chat_id": c.parent_chat_id,

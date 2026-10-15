@@ -51,8 +51,18 @@ class Chat(SQLModel, table=True):
     # My AI: the AI and the version this chat uses; while set, its settings are locked
     ai_id: str | None = None
     ai_version_id: str | None = None
+    folder_id: str | None = None  # chat list folder (chat_folders.id), or none
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
+
+
+class ChatFolder(SQLModel, table=True):
+    """A folder in the chat list. Deleting it keeps its chats (their folder_id becomes NULL)."""
+
+    __tablename__ = "chat_folders"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    created_at: datetime = Field(default_factory=now)
 
 
 class Message(SQLModel, table=True):

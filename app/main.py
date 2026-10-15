@@ -33,6 +33,7 @@ from .routers import (
     compare,
     evals,
     extras,
+    folders,
     health,
     io,
     knowledge,
@@ -169,6 +170,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(settings_router.router)
     app.include_router(providers.router)
     app.include_router(chats.router)
+    app.include_router(folders.router)
     app.include_router(io.router)
     app.include_router(review.router)
     app.include_router(compare.router)
