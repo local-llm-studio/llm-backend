@@ -41,9 +41,16 @@ class LMStudioProvider(Provider):
         # and no way to cancel a download.
         # Context length is set when a model is loaded, not per request.
         # Tools: OpenAI-compatible "tools" on /v1/chat/completions (per model: supports_tools).
+        # Continue: tested 2026-10-15 with google/gemma-4-e2b (a trailing assistant "1, 2, 3, 4,"
+        # came back as " 5, 6, ..."); not documented, and it depends on each model's chat template.
         native = bool(self.native_api)
         return Capabilities(
-            can_pull=native, can_list_loaded=native, can_unload=native, embeddings=True, tool_calling=True
+            can_pull=native,
+            can_list_loaded=native,
+            can_unload=native,
+            embeddings=True,
+            tool_calling=True,
+            continue_reply=True,
         )
 
     async def supports_tools(self, model: str) -> bool:

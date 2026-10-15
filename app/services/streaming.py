@@ -108,13 +108,15 @@ async def stream_reply(
     assistant_id: str,
     start_payload: dict,
     on_finish=None,
+    prefix: str = "",
 ) -> AsyncIterator[str]:
+    """`prefix`: the text already in the message ("Continue"); new text is added after it."""
     stop = asyncio.Event()
     _stops[assistant_id] = stop
     started = time.monotonic()
     first_token_at: float | None = None
     thinking = Thinking()
-    content = ""
+    content = prefix
     unsaved = 0
     last_flush = started
     status, error, usage = "complete", None, ChatEvent()

@@ -270,3 +270,53 @@ async def test_a_reply_without_reasoning_saves_none(client):
     [c async for c in streaming.stream_reply(engine, SlowProvider(["a", "b"]), "m", [], ChatParams(), mid, {})]
     row = _row(engine, mid)
     assert (row.reasoning, row.reasoning_ms) == (None, None)
+
+
+def _stopped_answer(client, provider="lmstudio", status="stopped", **chat_fields):
+    from app.db import get_engine
+
+    with Session(get_engine()) as s:
+        chat = Chat(title="t", provider=provider, model="m", **chat_fields)
+        s.add(chat)
+        s.flush()
+        user = Message(chat_id=chat.id, role="user", content="Count to 5")
+        s.add(user)
+        s.flush()
+        reply = Message(
+            chat_id=chat.id, parent_id=user.id, role="assistant", content="1, 2,", status=status, provider=provider, model="m"
+        )
+        s.add(reply)
+        s.flush()
+        chat.active_leaf_id = reply.id
+        s.add(chat)
+        s.commit()
+        return chat.id, reply.id
+
+
+@respx.mock
+def test_continue_adds_to_the_same_answer_and_sends_it_as_the_last_message(client):
+    chat_id, mid = _stopped_answer(client)
+    sse_body = 'data: {"choices":[{"delta":{"content":" 3, 4, 5"}}]}\n\ndata: [DONE]\n\n'
+    route = respx.post("http://localhost:1234/v1/chat/completions").respond(
+        text=sse_body, headers={"content-type": "text/event-stream"}
+    )
+    events = parse_sse(client.post(f"/api/messages/{mid}/continue").text)
+    assert events[0][0] == "start" and events[0][1]["continued"] is True
+    assert [d["text"] for e, d in events if e == "delta"] == [" 3, 4, 5"]
+    sent = json.loads(route.calls.last.request.content)["messages"]
+    assert sent[-1] == {"role": "assistant", "content": "1, 2,"}
+    msgs = client.get(f"/api/chats/{chat_id}").json()["messages"]
+    assert len(msgs) == 2 and msgs[-1]["id"] == mid  # the same message, no new version
+    assert (msgs[-1]["content"], msgs[-1]["status"]) == ("1, 2, 3, 4, 5", "complete")
+    assert msgs[-1]["version"]["count"] == 1
+
+
+def test_continue_is_refused_where_it_cannot_work(client):
+    def reason(mid):
+        body = client.post(f"/api/messages/{mid}/continue").json()
+        assert body["error"]["code"] == "CANNOT_CONTINUE"
+        return body["error"]["params"]["reason"]
+
+    assert reason(_stopped_answer(client, provider="ollama")[1]) == "provider"  # not tested with Ollama
+    assert reason(_stopped_answer(client, status="complete")[1]) == "not_stopped"
+    assert reason(_stopped_answer(client, agent_mode=True)[1]) == "agent_or_pivot"

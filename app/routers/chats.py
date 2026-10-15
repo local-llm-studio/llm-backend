@@ -601,6 +601,80 @@ def regenerate(message_id: str, request: Request, session: SessionDep) -> Stream
     return _start_reply(request, session, chat, chat_tree.get_message(session, msg.parent_id))
 
 
+@router.post("/api/messages/{message_id}/continue")
+def continue_reply(message_id: str, request: Request, session: SessionDep) -> StreamingResponse:
+    """Go on with a stopped or interrupted answer: the request ends with the answer so far, and the
+    model's new text is added to the same message (no new version)."""
+    msg = chat_tree.get_message(session, message_id)
+    chat = chat_tree.get_chat(session, msg.chat_id)
+
+    def refuse(reason: str) -> AppError:
+        return AppError("CANNOT_CONTINUE", 409, message_id=message_id, reason=reason)
+
+    if msg.role != "assistant" or not msg.parent_id or not msg.content:
+        raise refuse("not_an_answer")
+    if msg.status not in ("stopped", "interrupted"):
+        raise refuse("not_stopped")
+    if chat.kind != "chat":
+        raise refuse("not_a_chat")
+    if chat.agent_mode or msg.pivot_json:
+        # an Agent reply is several rounds; a pivot answer was translated after the model wrote it
+        raise refuse("agent_or_pivot")
+    if not msg.provider or not msg.model:
+        raise refuse("no_model")
+    provider = get_provider(msg.provider, session)
+    if not provider.capabilities().continue_reply:
+        raise refuse("provider")
+
+    path = chat_tree.path_to(session, msg.id)
+    snap_path = [_snapshot(m) for m in path]
+    snap_chat = SimpleNamespace(
+        system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
+    )
+    settings = settings_router.read_all(session)
+    parent = chat_tree.get_message(session, msg.parent_id)
+    # the same context the answer was written with: memories, corrected answers, its document excerpts
+    matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
+    facts = memories_router.enabled_facts(session) if chat.use_memory else []
+    sources = json.loads(msg.sources_json) if msg.sources_json else {"items": []}
+    recent = summaries.history_with_summary(snap_chat, snap_path)
+    history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)
+    if chat.use_memory:
+        history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
+    history = corrections.with_examples(history, matches)
+    history = rag_prompt.with_excerpts(history, sources.get("items") or [])
+    if not history or history[-1]["role"] != "assistant":
+        raise refuse("not_an_answer")
+
+    params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
+    if not provider.capabilities().context_per_request:
+        params.num_ctx = None
+    prefix = msg.content
+    msg.status = "streaming"
+    chat.active_leaf_id = msg.id
+    chat.updated_at = now()
+    session.add_all([msg, chat])
+    session.commit()
+    start = {
+        "user_message": chat_tree.message_dict(parent, session),
+        "assistant_message": chat_tree.message_dict(msg, session),
+        "continued": True,
+    }
+    chat_id = chat.id
+    replies = stream_reply(
+        get_engine(),
+        provider,
+        msg.model,
+        history,
+        params,
+        msg.id,
+        start,
+        on_finish=lambda: _sync_files(request, chat_id),
+        prefix=prefix,
+    )
+    return StreamingResponse(replies, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
 class EditBody(BaseModel):
     content: str = Field(min_length=1)
 

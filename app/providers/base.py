@@ -40,6 +40,8 @@ class Capabilities:
     context_per_request: bool = False
     embeddings: bool = False
     tool_calling: bool = False  # the chat API accepts tools; each model is checked by supports_tools()
+    # a request ending with an assistant message continues that text ("Continue" on a stopped answer)
+    continue_reply: bool = False
 
 
 @dataclass
