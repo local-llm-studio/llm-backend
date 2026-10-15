@@ -32,8 +32,11 @@ def prepare_text(text: str) -> str:
     """Text the model can say. Its vocabulary (51 characters) lacks the precomposed letters ຳ ໜ ໝ,
     and the tokenizer silently drops what it does not know, so whole syllables went missing
     (measured: "ໜຶ່ງ ໝາ" 0.43 s of speech, 1.20 s after). NFKC splits them into letters it has:
-    ຳ -> ໍ + າ, ໜ -> ຫ + ນ, ໝ -> ຫ + ມ. Still dropped: ໆ, digits and Latin letters."""
-    return " ".join(unicodedata.normalize("NFKC", text).split())
+    ຳ -> ໍ + າ, ໜ -> ຫ + ນ, ໝ -> ຫ + ມ. Numbers become Lao words (lao_numbers; an AI draft a Lao
+    reader must check). Still dropped: ໆ (repeating the word needs Lao word boundaries) and Latin."""
+    from .lao_numbers import numbers_to_words
+
+    return " ".join(unicodedata.normalize("NFKC", numbers_to_words(text)).split())
 
 
 def chunk_text(text: str, limit: int = CHUNK_CHARS) -> list[str]:
