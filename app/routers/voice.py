@@ -91,6 +91,19 @@ def _ready_model(session, model_id: str) -> tuple[Voice, VoiceModel]:
     return voice, model
 
 
+def fallback_kind(e: AppError) -> str:
+    """Why a chosen voice was not used, in a word the app can explain: vram (the GPU ran out of
+    memory), timeout, engine (it failed otherwise), not_ready (consent, approval, missing model)."""
+    if e.code == "VOICE_ENGINE_FAILED":
+        reason = str(e.params.get("reason", "")).lower()
+        if "out of memory" in reason or "outofmemory" in reason:
+            return "vram"
+        return "timeout" if reason == "timeout" else "engine"
+    if e.code in ("VOICE_NOT_READY", "VOICE_MODEL_NOT_FOUND", "VOICE_MODEL_INVALID", "VOICE_CONSENT_MISSING"):
+        return "not_ready"
+    return "other"
+
+
 @router.post("/api/voice/tts")
 async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
     """Speech as WAV. With a voice of Voice Studio (chosen per language in Settings, or given):
@@ -100,6 +113,7 @@ async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
     model_id = body.voice or values.get(f"voice.speaker.{body.lang}") or None
     speed = float(values["voice.speed"])
     fallback = None
+    kind = ""
     if model_id:
         try:
             voice, model = _ready_model(session, model_id)
@@ -120,10 +134,12 @@ async def tts(body: TTSBody, request: Request, session: SessionDep) -> Response:
             }
             return Response(content=wav, media_type="audio/wav", headers=headers)
         except AppError as e:
-            fallback = e.code
-            log.warning("Voice %s not used (%s); falling back to the current voice", model_id, e.code)
+            fallback, kind = e.code, fallback_kind(e)
+            log.warning("Voice %s not used (%s %s); falling back to the current voice", model_id, e.code, e.params)
     if body.lang != "lo":
         raise AppError("TTS_NO_VOICE", 409, lang=body.lang, reason=fallback or "")
     wav = await run_in_threadpool(request.app.state.tts.speak, body.text, speed)
-    headers = {"X-Voice": "default", **({"X-Voice-Fallback": fallback} if fallback else {})}
+    headers = {"X-Voice": "default"}
+    if fallback:
+        headers.update({"X-Voice-Fallback": fallback, "X-Voice-Fallback-Kind": kind})
     return Response(content=wav, media_type="audio/wav", headers=headers)

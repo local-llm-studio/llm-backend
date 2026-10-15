@@ -141,3 +141,17 @@ def test_speed_setting_reaches_the_lao_voice(client):
     # whole numbers are the same speed; other values are refused
     assert client.patch("/api/settings", json={"voice.speed": 1}).json()["values"]["voice.speed"] == 1.0
     assert client.patch("/api/settings", json={"voice.speed": 2}).json()["error"]["code"] == "INVALID_SETTING"
+
+
+def test_why_a_chosen_voice_was_not_used_is_told_in_one_word():
+    from app.errors import AppError
+    from app.routers.voice import fallback_kind
+
+    def failed(reason):
+        return AppError("VOICE_ENGINE_FAILED", 500, engine="omnivoice", reason=reason)
+
+    assert fallback_kind(failed("OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB")) == "vram"
+    assert fallback_kind(failed("timeout")) == "timeout"
+    assert fallback_kind(failed("RuntimeError: bad")) == "engine"
+    assert fallback_kind(AppError("VOICE_NOT_READY", 409, voice_id="v", voice_status="draft")) == "not_ready"
+    assert fallback_kind(AppError("SOMETHING_ELSE")) == "other"
