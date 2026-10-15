@@ -197,6 +197,13 @@ def _finish(
     if tps is None and usage.completion_tokens and first_token_at:
         gen_seconds = time.monotonic() - first_token_at
         tps = usage.completion_tokens / gen_seconds if gen_seconds > 0 else None
+    thought = thinking.fields() if thinking else {}
+    if status == "complete" and not content.strip() and thought.get("reasoning", "").strip():
+        # The whole reply came as "reasoning" and no answer: LM Studio treats a model whose chat
+        # template supports thinking (e.g. one fine-tuned from a Thinking base) as thinking and puts
+        # everything into reasoning_content when the model never closes the block (seen 2026-10-16
+        # with my-ai run-006: content "", the answer in reasoning_content). That text is the answer.
+        content, thought = thought["reasoning"].strip(), {"reasoning": None, "reasoning_ms": None}
     fields = {
         "content": content,
         "status": status,
@@ -206,7 +213,7 @@ def _finish(
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "first_token_ms": int((first_token_at - started) * 1000) if first_token_at else None,
-        **(thinking.fields() if thinking else {}),
+        **thought,
     }
     _save(engine, assistant_id, **fields)
     if on_finish:

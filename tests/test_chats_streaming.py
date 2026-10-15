@@ -338,3 +338,45 @@ async def test_a_think_block_in_the_answer_text_is_saved_as_thinking(client):
     assert any(c.startswith("event: thinking") for c in out)
     row = _row(engine, mid)
     assert (row.content, row.reasoning) == ("Hi there", "Plan the answer")
+
+
+class OnlyReasoningProvider(Provider):
+    """LM Studio with a model it takes for a thinking one: the answer arrives as reasoning only."""
+
+    name = "fake"
+
+    def __init__(self):
+        super().__init__("http://localhost:1")
+
+    async def stream_chat(self, model, messages, params):
+        yield ChatEvent(reasoning="ສະບາຍດີ ")
+        yield ChatEvent(reasoning="ທ່ານສະບາຍດີບໍ່?")
+        yield ChatEvent(done=True, completion_tokens=5)
+
+
+async def test_a_reply_that_came_only_as_reasoning_is_shown_as_the_answer(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    out = [c async for c in streaming.stream_reply(engine, OnlyReasoningProvider(), "m", [], ChatParams(), mid, {})]
+    row = _row(engine, mid)
+    assert (row.content, row.reasoning, row.reasoning_ms) == ("ສະບາຍດີ ທ່ານສະບາຍດີບໍ່?", None, None)
+    assert '"content": "ສະບາຍດີ ທ່ານສະບາຍດີບໍ່?"' in out[-1]  # the done event too
+
+
+async def test_a_stopped_reply_keeps_its_thinking_as_thinking(client):
+    from app.db import get_engine
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    fields = streaming._finish(
+        engine, mid, "", "stopped", None, ChatEvent(), 0.0, None, None, _thinking("half a thought")
+    )
+    assert (fields["content"], fields["reasoning"]) == ("", "half a thought")
+
+
+def _thinking(text):
+    t = streaming.Thinking()
+    t.add(text)
+    return t
