@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from sqlmodel import Session, select
 
-from ..models import Chat, Message
+from ..models import Chat, ChatFolder, Message
 from . import chat_tree
 
 FORMAT = "local-llm-studio"
@@ -68,8 +68,11 @@ def flat_to_markdown(c: dict) -> str:
 def full_chat(session: Session, chat: Chat) -> dict:
     messages = session.exec(select(Message).where(Message.chat_id == chat.id).order_by(Message.created_at))
     tags = chat_tree.tags_by_chat(session, [chat.id]).get(chat.id, [])
+    folder = session.get(ChatFolder, chat.folder_id) if chat.folder_id else None
     return {
         **{k: v for k, v in chat_tree.chat_dict(chat, tags).items()},
+        # the folder's name too, so an import can make the folder again
+        "folder": {"id": folder.id, "name": folder.name} if folder else None,
         "messages": [chat_tree.message_dict(m) for m in messages],
     }
 

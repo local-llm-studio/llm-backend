@@ -109,6 +109,8 @@ def test_export_all_and_reimport_into_fresh_app(client, tmp_path):
     reply("A2")
     client.post(f"/api/messages/{chat['messages'][1]['id']}/regenerate")
     client.put(f"/api/chats/{chat['id']}/tags", json={"names": ["work"]})
+    folder = client.post("/api/folders", json={"name": "ງານລາວ"}).json()
+    client.patch(f"/api/chats/{chat['id']}", json={"folder_id": folder["id"]})
     exported = client.get("/api/export/all").json()
     assert exported["filename"].endswith(".json")
     body = exported["content"].encode()
@@ -119,6 +121,10 @@ def test_export_all_and_reimport_into_fresh_app(client, tmp_path):
         assert other.post("/api/import", content=body).json() == {"imported": 0, "skipped": 1}
         detail = other.get(f"/api/chats/{chat['id']}").json()
         assert detail["tags"] == ["work"]
+        # the folder is made again (once, though the file was imported twice)
+        assert detail["folder_id"] == folder["id"]
+        folders = other.get("/api/folders").json()
+        assert [(f["id"], f["name"]) for f in folders] == [(folder["id"], "ງານລາວ")]
         assert [m["content"] for m in detail["messages"]] == ["Q", "A2"]
         assert detail["messages"][1]["version"]["count"] == 2
 

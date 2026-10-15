@@ -14,7 +14,7 @@ from typing import Any
 from sqlmodel import Session, select
 
 from ..errors import AppError
-from ..models import CHAT_KINDS, MESSAGE_STATUSES, ROLES, Chat, Message
+from ..models import CHAT_KINDS, MESSAGE_STATUSES, ROLES, Chat, ChatFolder, Message
 from . import chat_tree, exporting
 
 PROTOTYPE_NS = uuid.UUID("7b0f9c1e-2a4d-4e5b-9c3a-6d8e1f2a3b4c")
@@ -34,6 +34,20 @@ def _dt(value: Any) -> datetime:
 
 def _str(value: Any, limit: int = 1_000_000) -> str:
     return value[:limit] if isinstance(value, str) else ""
+
+
+def _folder(session: Session, value: Any) -> str | None:
+    """The chat's folder from an export: the same folder if it is here, else made again with its
+    name. Anything malformed means no folder (the chat is still imported)."""
+    if not isinstance(value, dict):
+        return None
+    folder_id, name = _str(value.get("id"), 64), " ".join(_str(value.get("name"), 80).split())
+    if not folder_id or not name:
+        return None
+    if session.get(ChatFolder, folder_id) is None:
+        session.add(ChatFolder(id=folder_id, name=name))
+        session.flush()
+    return folder_id
 
 
 def _exists(session: Session, chat_id: str) -> bool:
@@ -100,6 +114,7 @@ def _import_full(session: Session, c: dict) -> bool:
         model=_str(c.get("model"), 200) or None,
         params_json=exporting.dumps(c["params"]) if isinstance(c.get("params"), dict) else "{}",
         pinned=bool(c.get("pinned")),
+        folder_id=_folder(session, c.get("folder")),
         created_at=_dt(c.get("created_at")),
         updated_at=_dt(c.get("updated_at")),
     )
