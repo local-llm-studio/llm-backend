@@ -95,7 +95,7 @@ def _wait(client, until=("finished", "failed", "stopped"), timeout=30.0):
     raise AssertionError("training job did not end")
 
 
-BODY = {"base_model": "unsloth/Qwen2.5-0.5B-Instruct", "max_steps": 3, "unload_models": False}
+BODY = {"base_model": "unsloth/Qwen2.5-0.5B-Instruct", "max_steps": 3, "unload_models": False, "confirm_risks": True}
 
 
 @respx.mock
@@ -378,3 +378,29 @@ def test_unloading_before_training_also_stops_the_apps_voice_engine_and_whisper(
     client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "unload_models": True})
     _wait(client)
     assert stopped == ["voice", "whisper"]
+
+
+def test_risks_are_shown_and_must_be_confirmed(client, fake_env):
+    ai = _ai_with_data(client)  # one conversation
+    body = {k: v for k, v in BODY.items() if k != "confirm_risks"}
+    check = client.post(f"/api/myai/{ai['id']}/train/check", json=body).json()
+    assert check["records"] == 1 and {r["code"] for r in check["risks"]} >= {"FEW_RECORDS", "NO_VALIDATION"}
+    refused = client.post(f"/api/myai/{ai['id']}/train", json=body).json()["error"]
+    assert refused["code"] == "TRAINING_RISKS_UNCONFIRMED" and "FEW_RECORDS" in refused["params"]["codes"]
+    # the thresholds are settings
+    assert client.patch("/api/settings", json={"training.min_records": 10}).status_code == 200
+    assert client.patch("/api/settings", json={"training.min_records": 7}).json()["error"]["code"] == "INVALID_SETTING"
+
+
+@respx.mock
+def test_a_run_with_near_zero_loss_is_flagged_as_memorized(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    result = Path(ai["folder"]) / "training/run-001/result.json"
+    data = json.loads(result.read_text())
+    result.write_text(json.dumps({**data, "metrics": {"train_loss": 0.002}}))
+    run = client.get(f"/api/myai/{ai['id']}/runs").json()[0]
+    assert run["memorized"] is True and run["evaluated"] in (False, None)
+    assert client.get("/api/training").json()["memorized_loss"] == 0.05

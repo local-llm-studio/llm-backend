@@ -27,7 +27,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .common import emit, fail, inside, load_ai, native_bf16, write_json
+from .common import detect_response_markers, emit, fail, inside, load_ai, native_bf16, write_json
 from .doctor import versions
 
 TARGET_MODULES = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -269,11 +269,19 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         ),
         callbacks=[Progress()],
     )
-    if cfg.responses_only:
+    responses_only = cfg.responses_only
+    if responses_only is None:
+        # a model the app's list does not know: find the markers in its own chat template
+        sample = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
+        found = detect_response_markers(tokenizer.apply_chat_template(sample, tokenize=False))
+        if found:
+            responses_only = found[1]
+            emit("log", responses_only=found[0])
+    if responses_only:
         # learn only the answers, not the questions (needs the template's markers)
         from unsloth.chat_templates import train_on_responses_only
 
-        trainer = train_on_responses_only(trainer, **cfg.responses_only)
+        trainer = train_on_responses_only(trainer, **responses_only)
 
     try:
         stats = trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)

@@ -19,7 +19,7 @@ from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat
 from ..providers import get_provider
 from ..services import myai as myai_service
-from ..services import setup_tasks, training_catalog
+from ..services import setup_tasks, training_catalog, training_risks
 from ..services import training as service
 from . import settings as settings_router
 from .deps import SessionDep
@@ -37,6 +37,8 @@ class TrainBody(BaseModel):
     unload_models: bool = True
     resume_run: str | None = None
     from_run: str | None = None  # start from this finished run's adapter (train it further)
+    # the risks shown before training were read and accepted ("start anyway")
+    confirm_risks: bool = False
 
 
 def _manager(request: Request) -> service.TrainingManager:
@@ -59,6 +61,8 @@ def status(request: Request, session: SessionDep) -> dict:
         "python": str(python),
         "python_found": python.is_file(),
         "llama_cpp": service.llama_cpp_dir() is not None,
+        # below this final training loss a run has most likely learned its data by heart
+        "memorized_loss": training_risks.MEMORIZED_LOSS,
     }
 
 
@@ -97,9 +101,39 @@ async def doctor(session: SessionDep) -> dict:
     raise AppError("TRAINING_ENV_MISSING", 409, path=str(python))
 
 
+def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, Any]:
+    """The run's risks, from the AI's data and the form (a resumed run continues: none)."""
+    if body.resume_run:
+        return {"risks": []}
+    values = settings_router.read_all(session)
+    folder = Path(profile.folder)
+    from_loss = None
+    if body.from_run:
+        run = next((r for r in service.runs(folder) if r["run"] == body.from_run), None)
+        from_loss = (run or {}).get("metrics", {}).get("train_loss")
+    return training_risks.assess(
+        myai_service.dataset_summary(profile)["records"],
+        max_steps=body.max_steps,
+        epochs=body.epochs,
+        base_model=body.base_model,
+        min_records=int(values["training.min_records"]),
+        max_passes=float(values["training.max_passes"]),
+        from_run_loss=from_loss,
+    )
+
+
+@router.post("/api/myai/{ai_id}/train/check")
+def check(ai_id: str, body: TrainBody, session: SessionDep) -> dict:
+    """What this run would do to the data, and its risks, before it starts."""
+    return _risks(session, _profile(session, ai_id), body)
+
+
 @router.post("/api/myai/{ai_id}/train")
 async def start(ai_id: str, body: TrainBody, request: Request, session: SessionDep) -> dict:
     profile = _profile(session, ai_id)
+    risks = _risks(session, profile, body)["risks"]
+    if risks and not body.confirm_risks:
+        raise AppError("TRAINING_RISKS_UNCONFIRMED", 409, codes=[r["code"] for r in risks])
     values = settings_router.read_all(session)
     folder = Path(profile.folder)
     inputs = sorted((folder / myai_service.SOURCE_DIR).glob("*.jsonl")) if folder.is_dir() else []
@@ -123,7 +157,9 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
         with Session(get_engine()) as s:
             return await register_run(s, _profile(s, ai_id), run)
 
-    params = service.TrainParams(**body.model_dump(), responses_only=training_catalog.responses_only(body.base_model))
+    params = service.TrainParams(
+        **body.model_dump(exclude={"confirm_risks"}), responses_only=training_catalog.responses_only(body.base_model)
+    )
     job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
     return job.to_dict()
 
@@ -246,7 +282,29 @@ def stop_setup(request: Request) -> dict:
 
 @router.get("/api/myai/{ai_id}/runs")
 def list_runs(ai_id: str, session: SessionDep) -> list[dict]:
-    return service.runs(Path(_profile(session, ai_id).folder))
+    """Each run, with: memorized (its final training loss is near zero: it most likely learned
+    its data by heart) and evaluated (its trained version was in a finished run of the AI's
+    evaluation set)."""
+    from ..models import EvalRun
+
+    profile = _profile(session, ai_id)
+    tested: set[str] = set()
+    if profile.eval_set_id:
+        for e in session.exec(select(EvalRun).where(EvalRun.set_id == profile.eval_set_id)):
+            if e.status == "finished":
+                tested |= {m.get("model") for m in json.loads(e.models_json or "[]") if isinstance(m, dict)}
+    deployed = {}
+    for v in session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id)):
+        cfg = json.loads(v.config_json or "{}")
+        if cfg.get("run") and cfg.get("deploy_model"):
+            deployed[cfg["run"]] = cfg["deploy_model"]
+    out = []
+    for r in service.runs(Path(profile.folder)):
+        loss = r["metrics"].get("train_loss")
+        model = deployed.get(r["run"])
+        memorized = loss is not None and loss < training_risks.MEMORIZED_LOSS
+        out.append({**r, "memorized": memorized, "evaluated": bool(model and model in tested) if model else None})
+    return out
 
 
 def _run_versions(session: Session, ai_id: str, sha: str | None, run: str) -> list[AIVersion]:

@@ -61,6 +61,10 @@ DEFAULTS: dict[str, Any] = {
     "myai.folder": "",
     # Python of the training environment ("" = llm-backend/.venv-train)
     "training.python": "",
+    # Training risks (heuristics, cautious defaults): fewer conversations than this is high risk;
+    # seeing each conversation more often than this is high risk (more than 3 is a warning)
+    "training.min_records": 50,
+    "training.max_passes": 10,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",
@@ -118,6 +122,8 @@ CHOICES = {
     "rag.top_k": {2, 4, 6, 8},
     "backup.schedule": {"off", "daily", "weekly"},
     "backup.keep": {3, 7, 14, 30},
+    "training.min_records": {10, 20, 50, 100, 200},
+    "training.max_passes": {3, 5, 10, 20},
 }
 
 

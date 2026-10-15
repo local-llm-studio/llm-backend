@@ -62,3 +62,24 @@ def write_json(path: Path, data: Any) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
+
+
+# Chat markers of the model families the app knows (the same as app/services/training_catalog.py
+# TEMPLATES; a test keeps them equal). Used to learn only the answers.
+RESPONSE_MARKERS: dict[str, dict[str, str]] = {
+    "chatml": {"instruction_part": "<|im_start|>user\n", "response_part": "<|im_start|>assistant\n"},
+    "llama3": {
+        "instruction_part": "<|start_header_id|>user<|end_header_id|>\n\n",
+        "response_part": "<|start_header_id|>assistant<|end_header_id|>\n\n",
+    },
+    "gemma": {"instruction_part": "<start_of_turn>user\n", "response_part": "<start_of_turn>model\n"},
+}
+
+
+def detect_response_markers(rendered: str) -> tuple[str, dict[str, str]] | None:
+    """The family whose user and answer markers both appear in a conversation rendered with the
+    model's own chat template, or None (then the whole text is learned, as before)."""
+    for family, parts in RESPONSE_MARKERS.items():
+        if parts["instruction_part"] in rendered and parts["response_part"] in rendered:
+            return family, dict(parts)
+    return None
