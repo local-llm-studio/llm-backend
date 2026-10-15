@@ -28,6 +28,8 @@ DEFAULTS: dict[str, Any] = {
     "ui.mode": "chat",
     "ui.page.chat": "chat",
     "ui.page.studio": "overview",
+    # Chat page: the chat settings panel on the right is shown (the header button hides it)
+    "ui.chat_panel": True,
     "providers.ollama.base_url": "http://localhost:11434",
     "providers.lmstudio.base_url": "http://localhost:1234",
     "storage.save_to_files": True,
