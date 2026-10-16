@@ -36,6 +36,7 @@ from .routers import (
     extras,
     folders,
     health,
+    images,
     io,
     knowledge,
     memories,
@@ -183,6 +184,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .agent.tasks import TaskRunner
 
     app.state.pyodide = PyodideSetup(cfg.data_dir)
+    from .services.images import ImageSetup
+
+    app.state.images = ImageSetup(cfg.data_dir)
     from .agent import builtin as agent_builtin
     from .agent.client_exec import ClientExec
     from .services import pyodide as pyodide_service
@@ -218,6 +222,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(knowledge.router)
     app.include_router(agent.router)
     app.include_router(canvas.router)
+    app.include_router(images.router)
     app.include_router(prompts.router)
     app.include_router(sandbox.router)
     app.include_router(schedules.router)
