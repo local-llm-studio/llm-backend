@@ -38,7 +38,8 @@ def list_tasks(request: Request, session: SessionDep) -> list[dict]:
 
 
 @router.post("/api/agent/tasks")
-def create_task(body: TaskBody, request: Request, session: SessionDep) -> dict:
+# async: the background task needs the event loop (a plain def runs in a worker thread)
+async def create_task(body: TaskBody, request: Request, session: SessionDep) -> dict:
     task_id = _runner(request).create(body.goal, body.folder, body.provider, body.model, body.allow_edits, body.force)
     return get_task(task_id, request, session)
 
@@ -53,7 +54,8 @@ def get_task(task_id: str, request: Request, session: SessionDep) -> dict:
 
 
 @router.post("/api/agent/tasks/{task_id}/resume")
-def resume_task(task_id: str, request: Request, session: SessionDep) -> dict:
+# async: the background task needs the event loop (a plain def runs in a worker thread)
+async def resume_task(task_id: str, request: Request, session: SessionDep) -> dict:
     _runner(request).resume(task_id)
     return get_task(task_id, request, session)
 

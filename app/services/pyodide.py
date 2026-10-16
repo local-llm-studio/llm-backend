@@ -85,8 +85,8 @@ class PyodideSetup:
     def start(self) -> dict:
         if self._task and not self._task.done():
             raise AppError("PYTHON_DOWNLOAD_BUSY", 409)
+        self._task = asyncio.create_task(self._run())  # first: without a loop nothing is marked
         self.progress = {"state": "downloading", "done": 0, "total": 0, "bytes": 0, "error": None}
-        self._task = asyncio.create_task(self._run())
         return self.status()
 
     async def wait(self) -> None:

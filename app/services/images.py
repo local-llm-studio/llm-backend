@@ -122,8 +122,8 @@ class ImageSetup:
             raise AppError("INVALID_SETTING", key="images.model")
         if self._task and not self._task.done():
             raise AppError("IMAGE_SETUP_BUSY", 409)
+        self._task = asyncio.create_task(self._run(key))  # first: without a loop nothing is marked
         self.progress = {"state": "downloading", "file": "", "bytes": 0, "total": 0, "error": None}
-        self._task = asyncio.create_task(self._run(key))
         return self.status()
 
     async def wait(self) -> None:

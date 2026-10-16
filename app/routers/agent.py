@@ -185,7 +185,8 @@ class BenchBody(BaseModel):
 
 
 @router.post("/api/agent/bench")
-def start_bench(body: BenchBody, request: Request) -> dict:
+# async: the background task needs the event loop (a plain def runs in a worker thread)
+async def start_bench(body: BenchBody, request: Request) -> dict:
     """Run one model through the readiness test (Phase 10 item 70); one run at a time."""
     return {"id": request.app.state.bench.start(body.provider, body.model)}
 

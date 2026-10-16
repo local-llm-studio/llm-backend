@@ -82,7 +82,10 @@ def python_status(request: Request) -> dict:
 
 
 @router.post("/api/sandbox/python/download")
-def python_download(request: Request) -> dict:
+# async: the background task needs the event loop (a plain def runs in a worker thread)
+async def python_download(
+    request: Request,
+) -> dict:
     return request.app.state.pyodide.start()
 
 

@@ -38,7 +38,8 @@ def image_status(request: Request) -> dict:
 
 
 @router.post("/api/images/download")
-def image_download(body: DownloadBody, request: Request) -> dict:
+# async: the background task needs the event loop (a plain def runs in a worker thread)
+async def image_download(body: DownloadBody, request: Request) -> dict:
     return request.app.state.images.start(body.model)
 
 
