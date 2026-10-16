@@ -179,6 +179,26 @@ class ToolCall(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
+class AgentSnapshot(SQLModel, table=True):
+    """Phase 10: what a finished T2 call changed, for undo. `stored` is the old content's file
+    under DATA_DIR/agent/snapshots (None: there was none, or it was pruned)."""
+
+    __tablename__ = "agent_snapshots"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    call_id: str = Field(foreign_key="tool_calls.id", ondelete="CASCADE", unique=True)
+    chat_id: str = Field(foreign_key="chats.id", ondelete="CASCADE", index=True)
+    tool: str
+    kind: str  # content | move | copy
+    path: str
+    other_path: str | None = None  # move: where it went; copy: the copy
+    existed: bool = False  # content: the file was there before
+    stored: str | None = None
+    bytes: int = 0
+    after_sha256: str | None = None  # the result; undo refuses when it changed since
+    created_at: datetime = Field(default_factory=now)
+    undone_at: datetime | None = None
+
+
 class AIProfile(SQLModel, table=True):
     """My AI (PHASE9.md): one of the user's own models. `method` is how it is made: 'scratch'
     (trained from zero), 'finetune' (from a downloaded base model) or 'distill' (a teacher AI

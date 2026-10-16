@@ -45,7 +45,8 @@ def _iso(d: datetime | None) -> str | None:
     return d.isoformat() if d else None
 
 
-def to_dict(row: ToolCall) -> dict:
+def to_dict(row: ToolCall, undo: str | None = None) -> dict:
+    """`undo`: for a finished T2 call, "available" | "undone" | "unavailable" (snapshots)."""
     try:
         args = json.loads(row.args_json or "{}")
     except ValueError:
@@ -69,4 +70,5 @@ def to_dict(row: ToolCall) -> dict:
         "tainted": row.tainted,
         "source": row.source,
         "created_at": _iso(row.created_at),
+        "undo": undo,
     }

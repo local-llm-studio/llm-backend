@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import col, delete, select
 
-from ..agent import admin, audit, loop, policy
+from ..agent import admin, audit, loop, policy, snapshots
 from ..agent import config as agent_config
 from ..agent.approvals import APPROVAL_SECONDS
 from ..agent.files import INSTALL_COMMAND, has_send2trash
@@ -122,12 +122,26 @@ def list_calls(
 ) -> dict:
     query = _filtered(chat_id, tool, status, tier, date_from, date_to)
     total = session.exec(select(func.count()).select_from(query.subquery())).one()
-    rows = session.exec(
-        query.order_by(col(ToolCall.created_at).desc()).offset(max(offset, 0)).limit(min(max(limit, 1), 500))
+    rows = list(
+        session.exec(
+            query.order_by(col(ToolCall.created_at).desc()).offset(max(offset, 0)).limit(min(max(limit, 1), 500))
+        )
     )
     titles = {c.id: c.title for c in session.exec(select(Chat))}
-    items = [{**audit.to_dict(r), "chat_title": titles.get(r.chat_id, "")} for r in rows]
+    undo = snapshots.status_map(session, [r.id for r in rows])
+    items = [{**audit.to_dict(r, undo.get(r.id)), "chat_title": titles.get(r.chat_id, "")} for r in rows]
     return {"items": items, "total": total}
+
+
+@router.post("/api/agent/calls/{call_id}/undo")
+def undo_call(call_id: str, request: Request, session: SessionDep) -> dict:
+    """Put back what a finished T2 call changed (a user action; no tool can do this). Refused when
+    the result changed since, or a path is no longer inside an allowed folder."""
+    cfg = agent_config.read(session)
+    folder = request.app.state.cfg.data_dir / "agent" / "snapshots"
+    result = snapshots.undo(session, folder, call_id, cfg.roots, request.app.state.agent_protected)
+    row = session.get(ToolCall, call_id)
+    return {**result, "call": audit.to_dict(row, "undone") if row else None}
 
 
 @router.get("/api/agent/calls/export")

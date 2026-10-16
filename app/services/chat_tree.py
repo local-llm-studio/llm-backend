@@ -176,9 +176,12 @@ def prune_unused_tags(session: Session) -> None:
 
 def _tool_calls(session: Session, message_id: str) -> list[dict]:
     from ..agent.audit import to_dict
+    from ..agent.snapshots import status_map
 
-    rows = session.exec(select(ToolCall).where(ToolCall.message_id == message_id).order_by(col(ToolCall.created_at)))
-    return [to_dict(r) for r in rows]
+    query = select(ToolCall).where(ToolCall.message_id == message_id).order_by(col(ToolCall.created_at))
+    rows = list(session.exec(query))
+    undo = status_map(session, [r.id for r in rows])
+    return [to_dict(r, undo.get(r.id)) for r in rows]
 
 
 def _attachments(session: Session, message_id: str) -> list[dict]:

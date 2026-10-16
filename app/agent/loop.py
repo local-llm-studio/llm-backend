@@ -17,6 +17,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -26,7 +27,7 @@ from ..models import Chat, now
 from ..providers.base import ChatEvent, ChatParams, Provider, ToolCallRequest
 from ..services.streaming import Thinking, _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
 from ..services.think_split import ThinkSplitter
-from . import admin, audit, policy, schema
+from . import admin, audit, policy, schema, snapshots
 from . import config as agent_config
 from .approvals import APPROVAL_SECONDS, Approvals
 from .tools import Tool, ToolContext
@@ -96,6 +97,8 @@ class AgentRun:
     seen: set[tuple[str, str]] = field(default_factory=set)
     # files read or written in this turn, for edit_file (T-14): real path -> SHA-256
     read_hashes: dict[str, str] = field(default_factory=dict)
+    # DATA_DIR/agent/snapshots: T2 changes are saved there for undo (None: no snapshots)
+    snapshot_dir: Path | None = None
 
 
 class _EndTurn(Exception):
@@ -241,7 +244,11 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
     yield sse("tool_running", audit.update(run.engine, call_id, status="running"))
     started = time.monotonic()
     status, error, output = "done", None, ""
+    snap = None
     try:
+        # what a T2 call changes is saved first (undo); if that fails, nothing is changed
+        if run.snapshot_dir is not None and tool.tier == "T2":
+            snap = snapshots.before(tool.name, preview)
         call_ctx = ToolContext(cfg, run.protected, run.chat_id, preview, read_hashes=run.read_hashes)
         output = await _run_tool(tool, args, call_ctx, stop)
     except _Stopped:
@@ -254,6 +261,11 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
     except Exception as e:
         log.exception("Tool %s failed", tool.name)
         status, error = "failed", AppError("TOOL_FAILED", detail=str(e)[:300])
+    if snap is not None and error is None and run.snapshot_dir is not None:
+        try:
+            snapshots.save(run.engine, run.snapshot_dir, call_id, run.chat_id, snap)
+        except Exception:  # the change is done; only its undo is lost
+            log.exception("Could not save the snapshot of %s", call_id)
     # Whatever a tool returns (file text, command output, even file names) is untrusted from now on.
     run.tainted = True
     if error:
