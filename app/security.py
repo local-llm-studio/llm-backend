@@ -38,7 +38,14 @@ class OriginGuard:
         origins = {f"http://{h}" for h in hosts}
         if self.dev_origin:
             origins.add(self.dev_origin)
-        if host not in hosts or (origin and origin not in origins):
+        # The sandbox frame (opaque origin, "Origin: null") may load Pyodide's public files, and
+        # nothing else (PHASE11.md "Sandbox").
+        sandbox_file = (
+            origin == "null"
+            and scope.get("method") == "GET"
+            and scope.get("path", "").startswith("/api/sandbox/pyodide/")
+        )
+        if host not in hosts or (origin and origin not in origins and not sandbox_file):
             err = AppError("FORBIDDEN_ORIGIN", 403)
             return await JSONResponse(err.body(), status_code=403)(scope, receive, send)
         await self.app(scope, receive, send)

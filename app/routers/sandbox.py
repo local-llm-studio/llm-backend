@@ -6,8 +6,13 @@ CSP lets the preview run inline scripts and styles but load nothing: no network 
 The content arrives by postMessage; the page then replaces itself with it.
 """
 
-from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, HTMLResponse
+
+from ..errors import AppError
+from ..services import pyodide as pyodide_service
 
 router = APIRouter()
 
@@ -45,3 +50,63 @@ def _headers(csp: str) -> dict[str, str]:
 @router.get("/api/sandbox/preview")
 def preview_frame() -> HTMLResponse:
     return HTMLResponse(PREVIEW_PAGE, headers=_headers(PREVIEW_CSP))
+
+
+# --- Python (item 85): Pyodide in a worker inside the same kind of sandboxed frame -----------
+
+# {app}: this server's own address, named as well as 'self' (the frame's origin is opaque).
+# 'unsafe-eval' and 'wasm-unsafe-eval' are what Pyodide needs; the frame can reach nothing else.
+PYTHON_CSP = (
+    "default-src 'none'; script-src 'self' {app} 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; "
+    "worker-src blob:; connect-src 'self' {app}; style-src 'unsafe-inline'; img-src data: blob:; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+PYTHON_PAGE = (Path(__file__).parent / "sandbox_python.html").read_text(encoding="utf-8")
+TYPES = {
+    ".js": "text/javascript",
+    ".wasm": "application/wasm",
+    ".json": "application/json",
+    ".zip": "application/zip",
+}
+
+
+@router.get("/api/sandbox/python")
+def python_frame(request: Request) -> HTMLResponse:
+    app = f"{request.url.scheme}://{request.url.netloc}"  # the host OriginGuard already checked
+    return HTMLResponse(PYTHON_PAGE, headers=_headers(PYTHON_CSP.format(app=app)))
+
+
+@router.get("/api/sandbox/python/status")
+def python_status(request: Request) -> dict:
+    return request.app.state.pyodide.status()
+
+
+@router.post("/api/sandbox/python/download")
+def python_download(request: Request) -> dict:
+    return request.app.state.pyodide.start()
+
+
+@router.delete("/api/sandbox/python")
+def python_remove(request: Request) -> dict:
+    request.app.state.pyodide.remove()
+    return request.app.state.pyodide.status()
+
+
+@router.get("/api/sandbox/pyodide/{name}")
+def pyodide_file(name: str, request: Request) -> FileResponse:
+    """Pyodide's own files, for the sandbox only: names from the pinned list, nothing else.
+    The frame's origin is opaque, so these answers allow any origin (they are public files)."""
+    data_dir = request.app.state.cfg.data_dir
+    path = pyodide_service.folder(data_dir) / name
+    if name not in pyodide_service.allowed_files(data_dir) or not path.is_file():
+        raise AppError("PYTHON_NOT_INSTALLED", 404)
+    suffix = path.suffix if name.endswith((".js", ".wasm", ".json", ".zip")) else ".whl"
+    return FileResponse(
+        path,
+        media_type=TYPES.get(suffix, "application/octet-stream"),
+        headers={
+            "Access-Control-Allow-Origin": "*",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
+    )

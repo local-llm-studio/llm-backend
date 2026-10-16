@@ -1,0 +1,81 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+// Python sandbox (PHASE11.md item 85). This page has an opaque origin (iframe sandbox without
+// allow-same-origin): it cannot read the app, its storage or the API. Pyodide runs in a worker
+// made here, so a program that never ends can be stopped by ending the worker.
+"use strict";
+const INDEX = new URL("/api/sandbox/pyodide/", location.href).href;
+
+const WORKER = `
+"use strict";
+importScripts(${JSON.stringify(INDEX + "pyodide.js")});
+let py = null;
+const HARNESS = \`
+import base64, io, json, os, sys, traceback
+os.environ["MPLBACKEND"] = "AGG"
+os.chdir("/home/pyodide")
+_out, _err, _images, _error = io.StringIO(), io.StringIO(), [], ""
+sys.stdout, sys.stderr = _out, _err
+try:
+    exec(compile(__code, "<code>", "exec"), {"__name__": "__main__"})
+    if "matplotlib.pyplot" in sys.modules:
+        import matplotlib.pyplot as plt
+        for n in plt.get_fignums()[:5]:
+            b = io.BytesIO()
+            plt.figure(n).savefig(b, format="png", dpi=100, bbox_inches="tight")
+            _images.append(base64.b64encode(b.getvalue()).decode())
+        plt.close("all")
+except BaseException:
+    _error = traceback.format_exc(limit=6)
+finally:
+    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
+json.dumps({"stdout": _out.getvalue()[-20000:], "stderr": _err.getvalue()[-5000:], "images": _images, "error": _error})
+\`;
+onmessage = async (e) => {
+  const { id, code, files } = e.data;
+  try {
+    if (!py) {
+      postMessage({ type: "status", id, status: "loading" });
+      py = await loadPyodide({ indexURL: ${JSON.stringify(INDEX)} });
+    }
+    for (const f of files || []) {
+      const name = String(f.name).replace(/[\\\\/:*?"<>|]/g, "_").slice(0, 120);
+      py.FS.writeFile("/home/pyodide/" + name, new Uint8Array(f.data));
+    }
+    postMessage({ type: "status", id, status: "running" });
+    await py.loadPackagesFromImports(code);
+    py.globals.set("__code", code);
+    const out = JSON.parse(await py.runPythonAsync(HARNESS));
+    postMessage({ type: "result", id, ...out });
+  } catch (err) {
+    postMessage({ type: "result", id, stdout: "", stderr: "", images: [], error: String(err && err.message || err).slice(0, 5000) });
+  }
+};
+`;
+
+let worker = null;
+function start() {
+  worker = new Worker(URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" })));
+  worker.onmessage = (e) => window.parent.postMessage(e.data, "*");
+  worker.onerror = (e) => window.parent.postMessage({ type: "result", id: null, stdout: "", stderr: "", images: [], error: String(e.message || "worker error") }, "*");
+}
+
+window.addEventListener("message", (e) => {
+  if (e.source !== window.parent || !e.data) return;
+  if (e.data.type === "run" && typeof e.data.code === "string") {
+    try {
+      if (!worker) start();
+      worker.postMessage({ id: e.data.id, code: e.data.code, files: e.data.files || [] });
+    } catch (err) {
+      // e.g. the browser refused the worker: say so instead of waiting for nothing
+      window.parent.postMessage({ type: "result", id: e.data.id, stdout: "", stderr: "", images: [], error: String(err && err.message || err) }, "*");
+    }
+  } else if (e.data.type === "stop" && worker) {
+    worker.terminate(); // a program that never ends: Python starts again next time
+    worker = null;
+  }
+});
+window.parent.postMessage({ type: "sandbox-ready" }, "*");
+</script>
+</body></html>

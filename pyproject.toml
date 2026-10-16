@@ -53,6 +53,9 @@ dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["routers/*.html"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

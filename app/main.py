@@ -56,6 +56,7 @@ from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
 from .services.pulls import PullManager
+from .services.pyodide import PyodideSetup
 from .services.setup_tasks import SetupRunner
 from .services.training import TrainingManager
 from .services.updates import Updater
@@ -165,6 +166,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.bench = BenchRunner(get_engine, cfg.data_dir, app.state.agent_protected)
     from .agent.tasks import TaskRunner
 
+    app.state.pyodide = PyodideSetup(cfg.data_dir)
     app.state.tasks = TaskRunner(get_engine, cfg.data_dir, app.state.agent_protected, app.state.approvals)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
