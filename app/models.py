@@ -44,6 +44,7 @@ class Chat(SQLModel, table=True):
     pinned: bool = False
     use_corrections: bool = True
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
+    use_web: bool = False  # Phase 11: search the web before answering (pages are untrusted)
     agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
     use_memory: bool = True  # Phase 7: enabled memories go into the system prompt
     pivot_lang: str = ""  # Phase 7: '' off, 'en' or 'th': Lao goes through this language

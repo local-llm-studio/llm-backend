@@ -25,6 +25,7 @@ from ..services import attachments as attachment_service
 from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import memory as memory_service
 from ..services import search as search_service
+from ..services import web as web_service
 from ..services.streaming import request_stop, sse, stream_reply
 from ..translate import service as translate_service
 from . import attachments as attachments_router
@@ -57,6 +58,7 @@ class ChatPatch(BaseModel):
     pinned: bool | None = None
     use_corrections: bool | None = None
     use_knowledge: bool | None = None
+    use_web: bool | None = None
     agent_mode: bool | None = None
     agent_auto: bool | None = None  # Auto mode (threat model T-15), kept with the chat's grants
     use_memory: bool | None = None
@@ -427,7 +429,8 @@ def _start_reply(
         if want_memory:
             history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
         history = corrections.with_examples(history, matches)
-        history = rag_prompt.with_excerpts(history, sources["items"])
+        history = rag_prompt.with_excerpts(history, [i for i in sources["items"] if i.get("kind") != "web"])
+        history = web_service.with_pages(history, sources["items"])
         if images and history and history[-1]["role"] == "user":
             if vision["ok"]:
                 pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
@@ -442,6 +445,7 @@ def _start_reply(
     want_title = is_chat and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
     want_summary = is_chat and settings["chat.auto_summarize"]
     want_knowledge = is_chat and chat.use_knowledge
+    want_web = is_chat and chat.use_web
     top_k = settings["rag.top_k"]
     sources: dict = {"items": [], "error": None}
     want_agent = is_chat and chat.agent_mode
@@ -488,6 +492,18 @@ def _start_reply(
                     snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
         if want_knowledge:
             sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k))
+        if want_web:
+            # Phase 11 item 83: only the search text leaves the PC; the pages are untrusted
+            yield sse("searching_web", {})
+            query = await web_service.make_query(provider, model, question)
+            yield sse("searching_web", {"query": query})
+            sources["web_query"] = query
+            try:
+                pages = await web_service.search_pages(query, len(sources["items"]) + 1)
+                sources["items"] = [*sources["items"], *pages]
+            except AppError as e:
+                sources["web_error"] = e.code
+        if want_knowledge or want_web:
             with Session(engine) as s:
                 msg = s.get(Message, reply_id)
                 if msg:
@@ -656,7 +672,9 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
     if chat.use_memory:
         history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
     history = corrections.with_examples(history, matches)
-    history = rag_prompt.with_excerpts(history, sources.get("items") or [])
+    items = sources.get("items") or []
+    history = rag_prompt.with_excerpts(history, [i for i in items if i.get("kind") != "web"])
+    history = web_service.with_pages(history, items)
     if not history or history[-1]["role"] != "assistant":
         raise refuse("not_an_answer")
 
@@ -745,6 +763,7 @@ def branch(message_id: str, request: Request, session: SessionDep) -> dict:
         params_json=json.dumps({k: v for k, v in json.loads(source.params_json or "{}").items() if k != "targets"}),
         use_corrections=True if compare else source.use_corrections,
         use_knowledge=source.use_knowledge,
+        use_web=source.use_web,
         parent_chat_id=source.id,
         branched_from_message_id=msg.id,
     )
