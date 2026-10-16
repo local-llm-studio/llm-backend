@@ -158,13 +158,30 @@ async def test_private_answers_from_dns_are_refused(monkeypatch, host):
 
 
 class Decider:
-    def __init__(self, answer=None, fail=False):
-        self.answer, self.fail = answer, fail
+    """complete() answers in turn: the decision, then (if asked) the query."""
+
+    def __init__(self, *answers, fail=False):
+        self.answers, self.fail, self.calls = list(answers), fail, 0
 
     async def complete(self, model, messages, max_tokens=None):
+        self.calls += 1
         if self.fail:
             raise RuntimeError("model gone")
-        return self.answer
+        return self.answers.pop(0) if self.answers else ""
+
+
+async def test_small_model_replies_are_understood():
+    assert await REAL_MAKE_QUERY(Decider("SEARCH: cat clinic Vientiane"), "m", "q") == "cat clinic Vientiane"
+    assert await REAL_MAKE_QUERY(Decider("<think>x</think>\n**Search:** RTX 5070 vs 5070 Ti"), "m", "q") == (
+        "RTX 5070 vs 5070 Ti"
+    )
+    for no in ("No", "no.", "NO_SEARCH", "ບໍ່"):
+        assert await REAL_MAKE_QUERY(Decider(no), "m", "hello") is None, no
+    # "yes" alone (seen with qwen3-8b, 2026-10-17): the query is asked for, never "yes" itself
+    model = Decider("yes", "RTX 5070 vs 5070 Ti benchmark")
+    assert await REAL_MAKE_QUERY(model, "m", "5070 or Ti?") == "RTX 5070 vs 5070 Ti benchmark" and model.calls == 2
+    assert await REAL_MAKE_QUERY(Decider("Yes.", "yes"), "m", "  RTX 5070  or Ti? ") == "RTX 5070 or Ti?"
+    assert await REAL_MAKE_QUERY(Decider("ใช่"), "m", "ร้านกาแฟ") == "ร้านกาแฟ"
 
 
 async def test_the_model_decides_whether_to_search():
