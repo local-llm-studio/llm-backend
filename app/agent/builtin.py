@@ -2,7 +2,7 @@
 
 T0 read only, inside the allowed folders: list_dir, find_files, read_text_file.
 T1 open things for the user (nothing comes back to the model): open_app, open_url,
-web_search, youtube_search.
+web_search, youtube_search; youtube_play (the first video's title comes back, untrusted).
 
 Every path is resolved with paths.resolve_in_roots() in preview() (what the dialog shows) and
 again in run(), just before acting.
@@ -12,11 +12,15 @@ import asyncio
 import fnmatch
 import hashlib
 import ipaddress
+import json
 import os
+import re
 import stat
 import sys
 import webbrowser
 from urllib.parse import quote_plus, urlsplit, urlunsplit
+
+import httpx
 
 from ..errors import AppError
 from . import paths
@@ -29,6 +33,11 @@ MAX_READ_BYTES = 1_000_000
 MAX_URL = 2_000
 SEARCH_URL = "https://www.google.com/search?q={}"
 YOUTUBE_URL = "https://www.youtube.com/results?search_query={}"
+WATCH_URL = "https://www.youtube.com/watch?v={}"
+MAX_PAGE_BYTES = 3_000_000
+# in the search page's data: the first plain video (playlists, channels and ads use other renderers)
+_VIDEO = re.compile(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"')
+_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.){1,300})"')
 
 
 def _resolve(ctx: ToolContext, raw: str, must_exist: bool = True) -> str:
@@ -351,6 +360,7 @@ register(
         run=_app_run,
         preview=_app_preview,
         timeout=15.0,
+        taints=False,  # the result names an app from the user's own list
     )
 )
 
@@ -416,6 +426,7 @@ register(
         run=_opener(_url_preview),
         preview=_url_preview,
         timeout=15.0,
+        taints=False,  # the result is a fixed text
     )
 )
 for _name, _template, _what in (
@@ -431,5 +442,186 @@ for _name, _template, _what in (
             run=_opener(_search_preview(_template)),
             preview=_search_preview(_template),
             timeout=15.0,
+            taints=False,  # the result is a fixed text
         )
     )
+
+
+def _play_preview(args: dict, ctx: ToolContext) -> dict:
+    return {**_search_preview(YOUTUBE_URL)(args, ctx), "first_video": True}
+
+
+def first_video(page: str) -> tuple[str, str] | None:
+    """(video id, title) of the first plain video on a YouTube search page, or None."""
+    m = _VIDEO.search(page)
+    if not m:
+        return None
+    title = ""
+    t = _TITLE.search(page, m.end(), m.end() + 5_000)
+    if t:
+        try:
+            title = json.loads(f'"{t.group(1)}"')
+        except ValueError:
+            title = ""
+    return m.group(1), title
+
+
+async def _search_page(url: str) -> str | None:
+    """The search page's text; None when YouTube answers with anything else (a consent page, an
+    error). No cookies, no redirects followed, the size is capped."""
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en"}
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, headers=headers) as client:
+            async with client.stream("GET", url) as r:
+                if r.status_code != 200:
+                    return None
+                data = b""
+                async for chunk in r.aiter_bytes():
+                    data += chunk
+                    if len(data) > MAX_PAGE_BYTES:
+                        break
+    except httpx.HTTPError:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+async def _play_run(args: dict, ctx: ToolContext) -> str:
+    search = _play_preview(args, ctx)["url"]
+    page = await _search_page(search)
+    found = first_video(page) if page else None
+    if found is None:
+        await asyncio.to_thread(_browse, search)
+        return "No video could be picked; the YouTube search page was opened instead."
+    video_id, title = found
+    await asyncio.to_thread(_browse, WATCH_URL.format(video_id))  # the address is built here, not taken from the page
+    return f"Opened and playing the first video found: {title or video_id}"
+
+
+register(
+    Tool(
+        "youtube_play",
+        "T1",
+        "Search YouTube and open the first video found in the user's browser, so it starts playing. "
+        "Use it when the user wants to play or listen to a song or video. Only the video's title comes back.",
+        _obj(query={"type": "string", "maxLength": 300}),
+        run=_play_run,
+        preview=_play_preview,
+        timeout=20.0,
+    )
+)
+
+
+# --- spotify_play: the Spotify Web API with the user's own developer app (T-15) ------------
+
+SPOTIFY_TOKEN_URL = "https://accounts.spotify.com/api/token"
+SPOTIFY_SEARCH_URL = "https://api.spotify.com/v1/search"
+SPOTIFY_WEB_TRACK = "https://open.spotify.com/track/{}"
+_TRACK_ID = re.compile(r"[0-9A-Za-z]{22}")
+_spotify_token: dict[str, tuple[str, float]] = {}  # client id -> (access token, expires at)
+
+
+def _spotify_on(cfg) -> bool:
+    return bool(cfg.spotify_client_id and cfg.spotify_client_secret)
+
+
+def _spotify_preview(args: dict, ctx: ToolContext) -> dict:
+    q = " ".join(args["query"].split())
+    if not q:
+        raise AppError("INVALID_TOOL_ARGS", field="query", reason="length")
+    return {"query": q, "first_track": True}
+
+
+async def _spotify_access(client: httpx.AsyncClient, cfg) -> str:
+    """A client-credentials token (no user account involved), kept until shortly before it expires."""
+    import time
+
+    cached = _spotify_token.get(cfg.spotify_client_id)
+    if cached and cached[1] > time.monotonic():
+        return cached[0]
+    r = await client.post(
+        SPOTIFY_TOKEN_URL,
+        data={"grant_type": "client_credentials"},
+        auth=(cfg.spotify_client_id, cfg.spotify_client_secret),
+    )
+    if r.status_code != 200:
+        raise AppError("SPOTIFY_FAILED", reason="spotify_login")
+    data = r.json()
+    token = str(data.get("access_token", ""))
+    if not token:
+        raise AppError("SPOTIFY_FAILED", reason="spotify_login")
+    _spotify_token[cfg.spotify_client_id] = (token, time.monotonic() + max(60, int(data.get("expires_in", 3600))) - 60)
+    return token
+
+
+async def first_track(cfg, query: str) -> tuple[str, str] | None:
+    """(track id, "title - artists") of the first track Spotify finds, or None."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            token = await _spotify_access(client, cfg)
+            r = await client.get(
+                SPOTIFY_SEARCH_URL,
+                params={"q": query, "type": "track", "limit": 1},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except httpx.HTTPError as e:
+        raise AppError("SPOTIFY_FAILED", reason="spotify_network") from e
+    if r.status_code == 401:
+        _spotify_token.pop(cfg.spotify_client_id, None)
+    if r.status_code != 200:
+        raise AppError("SPOTIFY_FAILED", reason="spotify_http", http=r.status_code)
+    items = ((r.json().get("tracks") or {}).get("items")) or []
+    if not items:
+        return None
+    track = items[0]
+    track_id = str(track.get("id", ""))
+    if not _TRACK_ID.fullmatch(track_id):
+        return None
+    artists = ", ".join(str(a.get("name", "")) for a in track.get("artists") or [])
+    name = str(track.get("name", ""))[:200]
+    return track_id, f"{name} - {artists[:200]}" if artists else name
+
+
+def _has_spotify_app() -> bool:
+    """Whether the Spotify app is installed (it registers the spotify: links)."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "spotify"))
+        return True
+    except OSError:
+        return False
+
+
+def _open_link(link: str) -> None:
+    os.startfile(link)  # noqa: S606 — a spotify:track: link built here from a checked id
+
+
+async def _spotify_run(args: dict, ctx: ToolContext) -> str:
+    q = _spotify_preview(args, ctx)["query"]
+    found = await first_track(ctx.config, q)
+    if found is None:
+        return "Spotify found no track for this search. Nothing was opened."
+    track_id, title = found
+    # the link is built here from the checked id, never taken from the answer
+    if await asyncio.to_thread(_has_spotify_app):
+        await asyncio.to_thread(_open_link, f"spotify:track:{track_id}")
+    else:
+        await asyncio.to_thread(_browse, SPOTIFY_WEB_TRACK.format(track_id))
+    return f"Opened in Spotify: {title}"
+
+
+register(
+    Tool(
+        "spotify_play",
+        "T1",
+        "Search Spotify and open the first track found in the user's Spotify app (or the Spotify web "
+        "player), for when the user asks to play a song on Spotify. Only the track's title comes back.",
+        _obj(query={"type": "string", "maxLength": 300}),
+        run=_spotify_run,
+        preview=_spotify_preview,
+        timeout=25.0,
+        enabled=_spotify_on,
+    )
+)

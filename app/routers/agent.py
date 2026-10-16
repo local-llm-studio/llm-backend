@@ -31,7 +31,7 @@ TIERS = {"T0", "T1", "T2", "T3"}
 def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
     return {
         "elevated": admin.is_elevated(),
-        "settings": cfg.to_dict(),
+        "settings": agent_config.public(cfg),
         "protected": request.app.state.agent_protected,
         "approval_seconds": APPROVAL_SECONDS,
         "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],

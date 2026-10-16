@@ -6,6 +6,7 @@ it; only PUT /api/agent/settings can, with the checks below (T-11).
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,10 @@ class AgentConfig:
     max_task_steps: int = 100
     max_task_minutes: int = 60
     ready_percent: int = 80
+    # spotify_play (threat model T-15): the user's own Spotify developer app. The secret never
+    # leaves the backend: GET /api/agent shows only whether it is set.
+    spotify_client_id: str = ""
+    spotify_client_secret: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -62,6 +67,17 @@ def read(session: Session) -> AgentConfig:
             setattr(cfg, key, data[key])
     cfg.policy = {t: cfg.policy.get(t, "ask") for t in POLICY_CHOICES}
     return cfg
+
+
+SPOTIFY_KEY = re.compile(r"[0-9a-f]{32}")  # Client ID and Client Secret: 32 hex characters
+
+
+def public(cfg: AgentConfig) -> dict:
+    """The settings as the UI sees them: the Spotify secret is replaced by whether it is set."""
+    data = cfg.to_dict()
+    data["spotify_client_secret"] = ""
+    data["spotify_secret_set"] = bool(cfg.spotify_client_secret)
+    return data
 
 
 def _bad(key: str) -> AppError:
@@ -103,6 +119,11 @@ def write(
             cfg.enabled = value
         elif key in ("run_command", "web_fetch"):
             if not isinstance(value, bool):
+                raise _bad(key)
+            setattr(cfg, key, value)
+        elif key in ("spotify_client_id", "spotify_client_secret"):
+            value = value.strip().lower() if isinstance(value, str) else value
+            if not isinstance(value, str) or (value and not SPOTIFY_KEY.fullmatch(value)):
                 raise _bad(key)
             setattr(cfg, key, value)
         elif key in TASK_LIMITS:

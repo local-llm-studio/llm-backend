@@ -58,6 +58,7 @@ class ChatPatch(BaseModel):
     use_corrections: bool | None = None
     use_knowledge: bool | None = None
     agent_mode: bool | None = None
+    agent_auto: bool | None = None  # Auto mode (threat model T-15), kept with the chat's grants
     use_memory: bool | None = None
     pivot_lang: Literal["", "en", "th"] | None = None
     active_leaf_id: str | None = None
@@ -217,6 +218,13 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
         # Turning it off also cancels waiting approvals and stops a running turn.
         agent_loop.stop_all(request.app.state.approvals, chat.id)
         chat.agent_grants_json = None
+    if "agent_auto" in changes:
+        auto = bool(changes.pop("agent_auto"))
+        if auto and not changes.get("agent_mode", chat.agent_mode):
+            raise AppError("AGENT_DISABLED", 409)
+        grants = agent_policy.Grants.from_json(chat.agent_grants_json)
+        grants.auto = auto
+        chat.agent_grants_json = grants.to_json()
     for key, value in changes.items():
         setattr(chat, key, value)
     chat.updated_at = now()

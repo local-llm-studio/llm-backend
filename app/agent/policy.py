@@ -26,14 +26,16 @@ class Grants:
 
     tools: set[str] = field(default_factory=set)  # T1 tool names
     folders: list[str] = field(default_factory=list)  # T2: writes inside these folders
+    auto: bool = False  # Auto mode (T-15): T0 and T1 run without asking
 
     @classmethod
     def from_json(cls, text: str | None) -> "Grants":
         data = json.loads(text) if text else {}
-        return cls(set(data.get("tools", [])), list(data.get("folders", [])))
+        return cls(set(data.get("tools", [])), list(data.get("folders", [])), bool(data.get("auto", False)))
 
     def to_json(self) -> str:
-        return json.dumps({"tools": sorted(self.tools), "folders": self.folders}, ensure_ascii=False)
+        data = {"tools": sorted(self.tools), "folders": self.folders, "auto": self.auto}
+        return json.dumps(data, ensure_ascii=False)
 
 
 def gate(config: AgentConfig, chat_agent_mode: bool, elevated: bool) -> str | None:
@@ -52,8 +54,12 @@ def decide(tool: Tool, preview: dict, config: AgentConfig, grants: Grants, turn:
         # Phase 10 update_plan: reads nothing and changes no file (the model's own checklist), so
         # neither taint nor the T0 policy has anything to guard
         return ALLOW
+    if grants.auto and tool.tier == "T0":
+        return ALLOW  # Auto mode: reading inside the roots sends nothing anywhere, even when tainted
     if turn.tainted:
-        return ASK
+        return ASK  # also in Auto mode for T1: an opened URL could carry tainted content off the PC
+    if grants.auto and tool.tier == "T1":
+        return ALLOW  # Auto mode: also in voice turns (the user chose it for this chat)
     if tool.tier == "T0":
         return ALLOW if config.policy["T0"] == "auto" else ASK
     if tool.tier == "T1":
