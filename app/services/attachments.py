@@ -38,6 +38,8 @@ TEXT_EXTENSIONS = {
 DOC_TYPES = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
 UNTRUSTED_NOTE = (
@@ -75,7 +77,8 @@ def extract(ext: str, data: bytes) -> str:
         from ..rag import deps
 
         deps.require()  # pypdf / defusedxml come with the `rag` extra
-        text = parse._pdf(data) if ext == ".pdf" else parse._docx(data)
+        readers = {".pdf": parse._pdf, ".docx": parse._docx, ".xlsx": parse._xlsx, ".pptx": parse._pptx}
+        text = readers[ext](data)
     else:
         if b"\x00" in data[:8192] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
             raise AppError("FILE_NOT_TEXT", path=ext)
