@@ -274,3 +274,12 @@ async def test_web_results_report_a_failed_search():
     with pytest.raises(AppError) as e:
         await REGISTRY["web_results"].run({"query": "x"}, _ctx())
     assert e.value.code == "WEB_SEARCH_FAILED" and e.value.params == {"reason": "search_http", "http": 202}
+
+
+async def test_maps_link_is_built_here_and_never_asks():
+    tool = REGISTRY["maps_link"]
+    assert tool.tier == "T0" and tool.taints is False
+    cfg = agent_config.AgentConfig(enabled=True)  # every tier on "ask"
+    assert policy.decide(tool, {}, cfg, policy.Grants(), policy.Turn(tainted=True)) == policy.ALLOW
+    out = await tool.run({"query": " ร้านทำหมันแมว  เวียงจันทน์ "}, _ctx())
+    assert "https://www.google.com/maps/search/?api=1&query=%E0%B8%A3" in out

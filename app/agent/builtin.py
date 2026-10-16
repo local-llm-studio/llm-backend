@@ -744,3 +744,35 @@ register(
         timeout=25.0,
     )
 )
+
+
+# --- maps_link: a Google Maps search link for the answer (nothing is sent anywhere) --------
+
+MAPS_URL = "https://www.google.com/maps/search/?api=1&query={}"
+
+
+def _maps_preview(args: dict, ctx: ToolContext) -> dict:
+    q = " ".join(args["query"].split())
+    if not q:
+        raise AppError("INVALID_TOOL_ARGS", field="query", reason="length")
+    return {"query": q, "url": MAPS_URL.format(quote_plus(q))}
+
+
+async def _maps_run(args: dict, ctx: ToolContext) -> str:
+    p = _maps_preview(args, ctx)
+    return f"Google Maps search link for {p['query']!r} (give it to the user as it is): {p['url']}"
+
+
+register(
+    Tool(
+        "maps_link",
+        "T0",
+        "Make a Google Maps search link for a place, shop or address, to put in your answer "
+        "(e.g. a cat clinic in Vientiane). Nothing is opened or sent; use open_url to open it.",
+        _obj(query={"type": "string", "maxLength": 300}),
+        run=_maps_run,
+        preview=_maps_preview,
+        timeout=5.0,
+        taints=False,  # the link is built here from the model's own words
+    )
+)
