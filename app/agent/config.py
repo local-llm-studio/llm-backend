@@ -20,6 +20,7 @@ from . import paths
 KEY = "agent.config"
 MAX_ROOTS = 20
 MAX_APPS = 30
+MAX_PROTECTED = 50
 # The strongest policy each tier may be set to (T3 always asks: it has no choice).
 POLICY_CHOICES = {"T0": ("ask", "auto"), "T1": ("ask", "chat"), "T2": ("ask", "chat_folder")}
 
@@ -51,6 +52,9 @@ class AgentConfig:
     # leaves the backend: GET /api/agent shows only whether it is set.
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
+    # protected folders (T-11): the user's own, and built-in ones turned off (never the locked ones)
+    protected_extra: list[str] = field(default_factory=list)
+    protected_off: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -142,7 +146,7 @@ def write(
                 raise _bad(key)
             roots: list[str] = []
             for raw in value:
-                real = paths.check_root(str(raw), protected, data_dir)
+                real = paths.check_root(str(raw), paths.effective_protected(protected, cfg), data_dir)
                 if not any(os.path.normcase(real) == os.path.normcase(r) for r in roots):
                     roots.append(real)
             cfg.roots = roots
@@ -150,6 +154,33 @@ def write(
             if not isinstance(value, list) or len(value) > MAX_APPS:
                 raise _bad(key)
             cfg.apps = [_check_app(item, data_dir) for item in value]
+        elif key == "protected_extra":
+            if not isinstance(value, list) or len(value) > MAX_PROTECTED:
+                raise _bad(key)
+            extra: list[str] = []
+            for raw in value:
+                p = paths.check_syntax(str(raw))
+                if not os.path.splitdrive(p)[0]:
+                    raise paths.deny(str(raw), "not_absolute")
+                real = os.path.realpath(p)  # it need not exist yet: protecting is always safe
+                if not any(os.path.normcase(real) == os.path.normcase(e) for e in extra):
+                    extra.append(real)
+            cfg.protected_extra = extra
+        elif key == "protected_off":
+            # only built-in folders, and never the locked ones (the app's data and code, Windows)
+            locked = paths.locked_folders(data_dir)
+            if not isinstance(value, list) or len(value) > MAX_PROTECTED:
+                raise _bad(key)
+            off: list[str] = []
+            for raw in value:
+                match = next((b for b in protected if os.path.normcase(b) == os.path.normcase(str(raw))), None)
+                if match is None:
+                    raise _bad(key)
+                if any(os.path.normcase(match) == os.path.normcase(f) for f in locked):
+                    raise AppError("PATH_NOT_ALLOWED", 403, path=match[:300], reason="locked")
+                if match not in off:
+                    off.append(match)
+            cfg.protected_off = off
         else:
             raise AppError("UNKNOWN_SETTING", key=f"agent.{key}")
     session.merge(SettingRow(key=KEY, value_json=json.dumps(cfg.to_dict(), ensure_ascii=False)))

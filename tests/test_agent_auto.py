@@ -177,3 +177,44 @@ async def test_spotify_play_refuses_bad_answers(monkeypatch):
     )
     out = await REGISTRY["spotify_play"].run({"query": "x"}, _spotify_ctx())
     assert opened == [] and "no track" in out
+
+
+# --- protected folders the user changes -----------------------------------------------------
+
+
+def test_protected_folders_can_be_added_and_built_in_ones_turned_off(client, tmp_path):
+    import os
+
+    from app.agent import paths
+
+    status = client.get("/api/agent").json()
+    items = {i["path"]: i for i in status["protected_items"]}
+    windows = os.path.realpath(os.environ["SystemRoot"])
+    appdata = next(p for p in items if p.lower().endswith("appdata"))
+    assert items[windows]["kind"] == "locked" and items[appdata]["kind"] == "builtin"
+    # locked ones never turn off; only built-in paths are accepted
+    r = client.put("/api/agent/settings", json={"protected_off": [windows]})
+    assert r.status_code == 403 and r.json()["error"]["params"]["reason"] == "locked"
+    assert client.put("/api/agent/settings", json={"protected_off": ["E:\nothing"]}).status_code == 400
+    mine = tmp_path / "secret"
+    r = client.put("/api/agent/settings", json={"protected_off": [appdata], "protected_extra": [str(mine)]}).json()
+    assert appdata not in r["protected"] and os.path.realpath(mine) in r["protected"]
+    items = {i["path"]: i for i in r["protected_items"]}
+    assert items[appdata]["on"] is False and items[os.path.realpath(mine)]["kind"] == "user"
+    # what the tools use
+    cfg = agent_config.AgentConfig(protected_off=[appdata], protected_extra=[str(mine)])
+    eff = paths.effective_protected([windows, appdata], cfg)
+    assert eff == [windows, str(mine)]
+
+
+async def test_a_user_protected_folder_inside_a_root_is_refused(tmp_path):
+    from app.agent import paths
+
+    root = tmp_path / "work"
+    (root / "private").mkdir(parents=True)
+    (root / "private" / "a.txt").write_text("x")
+    cfg = agent_config.AgentConfig(enabled=True, roots=[str(root)], protected_extra=[str(root / "private")])
+    ctx = ToolContext(cfg, paths.effective_protected([], cfg), "c", {})
+    with pytest.raises(AppError) as e:
+        await REGISTRY["read_text_file"].run({"path": str(root / "private" / "a.txt")}, ctx)
+    assert e.value.params["reason"] == "protected"

@@ -117,7 +117,8 @@ class TaskRunner:
             blocked = policy.gate(cfg, True, _elevated())
             if blocked:
                 raise AppError(blocked, 403)
-            real = paths.resolve_in_roots(folder, cfg.roots, self._protected)  # inside an allowed root
+            protected = paths.effective_protected(self._protected, cfg)
+            real = paths.resolve_in_roots(folder, cfg.roots, protected)  # inside an allowed root
             if not Path(real).is_dir():
                 raise AppError("NOT_A_FOLDER", path=real)
             score = readiness(s, provider, model)
@@ -344,7 +345,9 @@ class TaskRunner:
         undone = 0
         for r in list(rows):
             try:
-                snapshots.undo(session, self._snapshots, r.call_id, cfg.roots, self._protected)
+                snapshots.undo(
+                    session, self._snapshots, r.call_id, cfg.roots, paths.effective_protected(self._protected, cfg)
+                )
             except AppError as e:
                 left = len(rows) - undone
                 return {"undone": undone, "left": left, "stopped_at": r.call_id, "error": e.body()["error"]}

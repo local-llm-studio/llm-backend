@@ -27,7 +27,7 @@ from ..models import Chat, now
 from ..providers.base import ChatEvent, ChatParams, Provider, ToolCallRequest
 from ..services.streaming import Thinking, _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
 from ..services.think_split import ThinkSplitter
-from . import admin, audit, policy, schema, snapshots
+from . import admin, audit, paths, policy, schema, snapshots
 from . import config as agent_config
 from .approvals import APPROVAL_SECONDS, Approvals
 from .tools import Tool, ToolContext
@@ -206,7 +206,7 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
         audit.decided(run.engine, call_id, "cancelled", "policy", error_json=audit.error_json("AGENT_REPEATED_CALL"))
         raise _EndTurn(AppError("AGENT_REPEATED_CALL", tool=tool.name))
     run.seen.add((tool.name, digest))
-    ctx = ToolContext(cfg, run.protected, run.chat_id, read_hashes=run.read_hashes)
+    ctx = ToolContext(cfg, paths.effective_protected(run.protected, cfg), run.chat_id, read_hashes=run.read_hashes)
     audit.update(run.engine, call_id, args_json=json.dumps(args, ensure_ascii=False), args_hash=digest)
     try:
         preview = tool.preview(args, ctx)
@@ -256,7 +256,9 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
         # what a T2 call changes is saved first (undo); if that fails, nothing is changed
         if run.snapshot_dir is not None and tool.tier == "T2":
             snap = snapshots.before(tool.name, preview)
-        call_ctx = ToolContext(cfg, run.protected, run.chat_id, preview, read_hashes=run.read_hashes)
+        call_ctx = ToolContext(
+            cfg, paths.effective_protected(run.protected, cfg), run.chat_id, preview, read_hashes=run.read_hashes
+        )
         output = await _run_tool(tool, args, call_ctx, stop)
     except _Stopped:
         audit.update(run.engine, call_id, status="cancelled", duration_ms=int((time.monotonic() - started) * 1000))

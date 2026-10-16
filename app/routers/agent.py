@@ -5,6 +5,7 @@ waiting on, which must happen on the event loop, not in a worker thread.
 """
 
 import json
+import os
 from datetime import datetime
 from typing import Any
 
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import col, delete, select
 
-from ..agent import admin, audit, bench, loop, policy, snapshots
+from ..agent import admin, audit, bench, loop, paths, policy, snapshots
 from ..agent import config as agent_config
 from ..agent.approvals import APPROVAL_SECONDS
 from ..agent.files import INSTALL_COMMAND, has_send2trash
@@ -28,11 +29,28 @@ STATUSES = {"pending", "approved", "denied", "expired", "running", "done", "fail
 TIERS = {"T0", "T1", "T2", "T3"}
 
 
+def _protected_items(request: Request, cfg: agent_config.AgentConfig) -> list[dict]:
+    """kind: locked (never off), builtin (can be turned off), user (added in Settings)."""
+    locked = {os.path.normcase(p) for p in paths.locked_folders(request.app.state.cfg.data_dir)}
+    off = {os.path.normcase(p) for p in cfg.protected_off}
+    items = [
+        {
+            "path": p,
+            "kind": "locked" if os.path.normcase(p) in locked else "builtin",
+            "on": os.path.normcase(p) not in off,
+        }
+        for p in request.app.state.agent_protected
+    ]
+    return items + [{"path": p, "kind": "user", "on": True} for p in cfg.protected_extra]
+
+
 def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
     return {
         "elevated": admin.is_elevated(),
         "settings": agent_config.public(cfg),
-        "protected": request.app.state.agent_protected,
+        # what the tools refuse now, and every folder with whether the user may change it
+        "protected": paths.effective_protected(request.app.state.agent_protected, cfg),
+        "protected_items": _protected_items(request, cfg),
         "approval_seconds": APPROVAL_SECONDS,
         "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],
         # Size of the tool descriptions sent with every Agent message (what the model must read
@@ -167,7 +185,8 @@ def undo_call(call_id: str, request: Request, session: SessionDep) -> dict:
     the result changed since, or a path is no longer inside an allowed folder."""
     cfg = agent_config.read(session)
     folder = request.app.state.cfg.data_dir / "agent" / "snapshots"
-    result = snapshots.undo(session, folder, call_id, cfg.roots, request.app.state.agent_protected)
+    protected = paths.effective_protected(request.app.state.agent_protected, cfg)
+    result = snapshots.undo(session, folder, call_id, cfg.roots, protected)
     row = session.get(ToolCall, call_id)
     return {**result, "call": audit.to_dict(row, "undone") if row else None}
 

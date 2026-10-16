@@ -109,6 +109,25 @@ def protected_folders(data_dir: Path) -> list[str]:
     return sorted({os.path.realpath(str(f)) for f in folders if f})
 
 
+def locked_folders(data_dir: Path) -> list[str]:
+    """The built-in protected folders the user can never turn off: the app's data and code, and
+    Windows itself (T-11)."""
+    folders = [data_dir, APP_CODE, os.environ.get("SystemRoot")]
+    return sorted({os.path.realpath(str(f)) for f in folders if f})
+
+
+def _same(a: str, b: str) -> bool:
+    return os.path.normcase(a) == os.path.normcase(b)
+
+
+def effective_protected(builtin: list[str], cfg) -> list[str]:
+    """What the tools refuse: the built-in folders minus those the user turned off, plus the
+    user's own (Settings > Agent). Locked folders cannot be turned off (config.write refuses it)."""
+    off = cfg.protected_off
+    kept = [p for p in builtin if not any(_same(p, o) for o in off)]
+    return kept + [p for p in cfg.protected_extra if not any(_same(p, k) for k in kept)]
+
+
 def _real(path: str, strict: bool) -> str:
     try:
         return os.path.realpath(path, strict=strict)
