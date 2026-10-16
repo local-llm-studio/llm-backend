@@ -205,6 +205,106 @@ register(
 )
 
 
+# Phase 10: search inside files. Plain text only (no regular expressions, so a pattern cannot
+# make the search hang); case does not matter. Binary and large files are skipped.
+MAX_MATCHES = 200
+MAX_GREP_FILES = 2_000
+MAX_GREP_BYTES = 50_000_000  # read in total per search
+MAX_LINE_CHARS = 300
+
+
+def _grep_preview(args: dict, ctx: ToolContext) -> dict:
+    text = args["text"]
+    if not text.strip():
+        raise AppError("INVALID_TOOL_ARGS", field="text", reason="empty")
+    names = args.get("names") or "*"
+    if any(c in names for c in "\\/:"):
+        raise AppError("INVALID_TOOL_ARGS", field="names", reason="name_only")
+    folder = _resolve(ctx, args["folder"])
+    if not os.path.isdir(folder):
+        raise AppError("NOT_A_FOLDER", path=folder)
+    return {"folder": folder, "query": text, "names": names}
+
+
+def _grep(folder: str, text: str, names: str, ctx: ToolContext) -> str:
+    needle, glob = text.lower(), names.lower()
+    found: list[str] = []
+    files = visited = read = 0
+    stack = [folder]
+    stopped = False
+    while stack and not stopped:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for e in entries:
+            visited += 1
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_link(st) or not _allowed_entry(ctx, e.path):
+                continue  # links and junctions are never followed while searching
+            if e.is_dir(follow_symlinks=False):
+                stack.append(e.path)
+                continue
+            if not fnmatch.fnmatch(e.name.lower(), glob) or st.st_size > MAX_READ_BYTES:
+                continue
+            if files >= MAX_GREP_FILES or read + st.st_size > MAX_GREP_BYTES or visited >= MAX_VISITED:
+                stopped = True
+                break
+            files += 1
+            read += st.st_size
+            try:
+                with open(e.path, "rb") as f:
+                    content = _decode(f.read(MAX_READ_BYTES), e.path)
+            except (OSError, AppError):
+                continue  # unreadable or not text
+            for n, line in enumerate(content.splitlines(), 1):
+                if needle in line.lower():
+                    found.append(f"{e.path}:{n}: {line.strip()[:MAX_LINE_CHARS]}")
+                    if len(found) >= MAX_MATCHES:
+                        stopped = True
+                        break
+            if stopped:
+                break
+    note = "\n[search stopped early: too many matches or files; narrow the folder, names or text]" if stopped else ""
+    if not found:
+        return f"Searched {files} files. Nothing found.{note}"
+    return f"Searched {files} files. Found {len(found)} lines:\n" + "\n".join(found) + note
+
+
+async def _grep_run(args: dict, ctx: ToolContext) -> str:
+    p = _grep_preview(args, ctx)
+    return await asyncio.to_thread(_grep, p["folder"], p["query"], p["names"], ctx)
+
+
+register(
+    Tool(
+        "grep_files",
+        "T0",
+        "Search for text inside the text files under a folder inside the user's allowed folders. "
+        "Returns path:line: text for each matching line. `text` is plain text (not a regular "
+        "expression), case does not matter; `names` limits the files, e.g. *.md (default all).",
+        {
+            "type": "object",
+            "properties": {
+                "folder": PATH,
+                "text": {"type": "string", "maxLength": 200},
+                "names": {"type": "string", "maxLength": 100, "default": "*"},
+            },
+            "required": ["folder", "text"],
+            "additionalProperties": False,
+        },
+        run=_grep_run,
+        preview=_grep_preview,
+        timeout=60.0,
+    )
+)
+
+
 # --- T1: open things in the user's own apps ------------------------------------------------
 
 
