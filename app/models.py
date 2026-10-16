@@ -82,6 +82,20 @@ class Prompt(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=now)
 
 
+class Canvas(SQLModel, table=True):
+    """Phase 12 item 96: a document or code edited beside a chat; versions_json is a list of
+    {"text", "note", "created_at"} (the last one is current)."""
+
+    __tablename__ = "canvases"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    chat_id: str | None = Field(default=None, foreign_key="chats.id")
+    title: str
+    language: str = ""
+    versions_json: str = "[]"
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
 class Message(SQLModel, table=True):
     __tablename__ = "messages"
     id: str = Field(default_factory=new_id, primary_key=True)
