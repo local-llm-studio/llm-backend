@@ -84,6 +84,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "input_source": m.input_source,
         "memory_proposals": json.loads(m.memory_proposals) if m.memory_proposals else [],
         "followups": json.loads(m.followups_json) if m.followups_json else None,
+        "skills": json.loads(m.skills_json) if m.skills_json else None,
         "pivot": json.loads(m.pivot_json) if m.pivot_json else None,
         "reasoning": m.reasoning,
         "reasoning_ms": m.reasoning_ms,

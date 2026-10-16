@@ -44,6 +44,8 @@ DEFAULTS: dict[str, Any] = {
     "chat.answer_style": "rich",
     # Phase 12: three suggested next questions under the last answer
     "chat.followups": True,
+    # Phase 13: the model picks a fitting skill for each message (/name always works)
+    "skills.auto": True,
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
     # Knowledge page: one embedding model for all documents
@@ -112,7 +114,7 @@ CHOICES = {
     "ui.language": {"en", "lo", "th"},
     "ui.theme": {"system", "light", "dark"},
     "ui.mode": {"chat", "studio"},
-    "ui.page.chat": {"chat", "memory", "knowledge", "review", "models", "customize"},
+    "ui.page.chat": {"chat", "projects", "memory", "knowledge", "review", "models", "customize"},
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlmodel import func, select
 
 from ..errors import AppError
-from ..models import Prompt, now
+from ..models import Plugin, Prompt, now
 from .deps import SessionDep
 
 router = APIRouter()
@@ -28,7 +28,7 @@ class PromptBody(BaseModel):
 
 
 def _dict(p: Prompt) -> dict:
-    return {"id": p.id, "title": p.title, "text": p.text, "updated_at": _iso(p.updated_at)}
+    return {"id": p.id, "title": p.title, "text": p.text, "plugin_id": p.plugin_id, "updated_at": _iso(p.updated_at)}
 
 
 def _iso(d: datetime) -> str:
@@ -44,7 +44,10 @@ def _get(session, prompt_id: str) -> Prompt:
 
 @router.get("/api/prompts")
 def list_prompts(session: SessionDep) -> list[dict]:
-    return [_dict(p) for p in session.exec(select(Prompt).order_by(func.lower(Prompt.title)))]
+    # Phase 13: prompts of a plugin that is switched off are hidden
+    off = {p.id for p in session.exec(select(Plugin).where(Plugin.enabled == False))}  # noqa: E712
+    rows = session.exec(select(Prompt).order_by(func.lower(Prompt.title)))
+    return [_dict(p) for p in rows if p.plugin_id not in off]
 
 
 @router.post("/api/prompts")

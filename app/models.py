@@ -78,6 +78,37 @@ class Prompt(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     title: str
     text: str
+    plugin_id: str | None = Field(default=None, foreign_key="plugins.id")  # Phase 13: added by a plugin
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Plugin(SQLModel, table=True):
+    """Phase 13 item 102: a bundle of skills and saved prompts (nothing in it runs, T-19)."""
+
+    __tablename__ = "plugins"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    slug: str
+    name: str
+    description: str = ""
+    version: str = ""
+    source: str  # catalog | import
+    requires_json: str = "[]"  # connectors it needs (shown only), e.g. ["notion"]
+    enabled: bool = True
+    created_at: datetime = Field(default_factory=now)
+
+
+class Skill(SQLModel, table=True):
+    """Phase 13 item 101: instructions the chat's model follows when the message fits them."""
+
+    __tablename__ = "skills"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str  # unique slug, also typed as /name
+    description: str
+    body: str
+    enabled: bool = True
+    source: str  # catalog | user | import | plugin
+    plugin_id: str | None = Field(default=None, foreign_key="plugins.id")
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
@@ -138,6 +169,7 @@ class Message(SQLModel, table=True):
     input_source: str = "text"  # 'voice' when the user message came from speech
     memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
     followups_json: str | None = None  # Phase 12: suggested next questions (JSON list)
+    skills_json: str | None = None  # Phase 13: the skill(s) used for this answer
     pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
     reasoning: str | None = None  # the model's thinking before the answer; never sent back to it
     reasoning_ms: int | None = None  # first to last reasoning piece, measured

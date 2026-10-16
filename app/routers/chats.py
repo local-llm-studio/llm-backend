@@ -26,6 +26,7 @@ from ..services import attachments as attachment_service
 from ..services import followups as followups_service
 from ..services import memory as memory_service
 from ..services import search as search_service
+from ..services import skills as skills_service
 from ..services import streaming as streaming_service
 from ..services import web as web_service
 from ..services.streaming import request_stop, sse, stream_reply
@@ -34,6 +35,7 @@ from . import attachments as attachments_router
 from . import folders as folders_router
 from . import memories as memories_router
 from . import settings as settings_router
+from . import skills as skills_router
 from .deps import SessionDep
 
 router = APIRouter()
@@ -519,6 +521,8 @@ def _start_reply(
         history = web_service.with_pages(history, sources["items"])
         if is_chat:
             history = answer_style.with_style(history, settings["chat.answer_style"])
+        if skill["name"]:
+            history = skills_service.with_skill(history, skill["name"], skill["body"])
         if research_state["on"] and history and history[0]["role"] == "system":
             report = f"{history[0]['content']}\n\n{web_service.REPORT_INSTRUCTION}"
             history = [{"role": "system", "content": report}, *history[1:]]
@@ -546,6 +550,9 @@ def _start_reply(
     sources: dict = {"items": [], "error": None}
     want_agent = is_chat and chat.agent_mode
     agent: dict = {"available": False, "reason": None}
+    # Phase 13: the skills this chat may use (name, description, body) and the one chosen
+    skill_rows = [(x.name, x.description, x.body) for x in skills_router.enabled_skills(session)] if is_chat else []
+    skill: dict = {"name": None, "body": ""}
     voice = parent.input_source == "voice"
     reply = Message(
         chat_id=chat.id,
@@ -577,6 +584,20 @@ def _start_reply(
 
     async def prepare():
         """Before the reply: summarize a long chat, find document excerpts."""
+        if skill_rows:
+            # `/name` picks a skill directly; otherwise the chat's own model chooses (or none)
+            chosen = skills_service.forced(question, {n for n, _, _ in skill_rows})
+            if chosen is None and settings["skills.auto"]:
+                chosen = await skills_service.choose(provider, model, question, [(n, d) for n, d, _ in skill_rows])
+            if chosen:
+                skill.update(name=chosen, body=next(b for n, _, b in skill_rows if n == chosen))
+                with Session(engine) as s:
+                    msg = s.get(Message, reply_id)
+                    if msg:
+                        msg.skills_json = json.dumps([chosen])
+                        s.add(msg)
+                        s.commit()
+                start["assistant_message"]["skills"] = [chosen]
         if want_summary:
             upto = await _summary_needed(provider, model, params, snap_chat, snap_path)
             if upto is not None:
