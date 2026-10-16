@@ -44,6 +44,7 @@ class Chat(SQLModel, table=True):
     pinned: bool = False
     use_corrections: bool = True
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
+    temporary: bool = False  # Phase 12: not listed, searched or saved to files; no memories; deleted on leave
     use_web: bool = True  # Phase 11: the model may search the web before answering (pages are untrusted)
     agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
     use_memory: bool = True  # Phase 7: enabled memories go into the system prompt

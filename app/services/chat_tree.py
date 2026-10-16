@@ -126,6 +126,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "use_corrections": c.use_corrections,
         "use_knowledge": c.use_knowledge,
         "use_web": c.use_web,
+        "temporary": c.temporary,
         "agent_mode": c.agent_mode,
         "use_memory": c.use_memory,
         "pivot_lang": c.pivot_lang,

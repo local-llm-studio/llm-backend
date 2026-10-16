@@ -122,7 +122,7 @@ def chat_detail(session: Session, chat: Chat) -> dict:
 @router.get("/api/chats")
 def list_chats(session: SessionDep) -> list[dict]:
     # Compare runs have their own page.
-    query = select(Chat).where(Chat.kind == "chat")
+    query = select(Chat).where(Chat.kind == "chat", col(Chat.temporary).is_(False))
     chats = list(session.exec(query.order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc())))
     tags = chat_tree.tags_by_chat(session)
     return [chat_tree.chat_dict(c, tags.get(c.id)) for c in chats]
@@ -163,11 +163,33 @@ def put_tags(chat_id: str, body: TagsBody, session: SessionDep) -> dict:
     return chat_detail(session, chat)
 
 
+class NewChat(BaseModel):
+    temporary: bool = False  # Phase 12: a chat that leaves no trace
+
+
+def delete_temporary(session, keep: str | None = None) -> int:
+    """Delete temporary chats (all, or all but `keep`). Returns how many."""
+    gone = 0
+    for c in session.exec(select(Chat).where(col(Chat.temporary).is_(True))):
+        if c.id != keep:
+            c.active_leaf_id = None
+            session.add(c)
+            session.flush()
+            session.delete(c)
+            gone += 1
+    session.commit()
+    return gone
+
+
 @router.post("/api/chats")
-def create_chat(session: SessionDep) -> dict:
+def create_chat(session: SessionDep, body: NewChat | None = None) -> dict:
     """New chats inherit the last system prompt, provider and model used."""
     s = settings_router.read_all(session)
+    temporary = bool(body and body.temporary)
+    if temporary:
+        delete_temporary(session)  # one temporary chat at a time
     chat = Chat(
+        temporary=temporary,
         system_prompt=s["chat.last_system_prompt"],
         provider=s["chat.last_provider"] or "ollama",
         model=s["chat.last_model"] or None,
@@ -484,7 +506,7 @@ def _start_reply(
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
     # Long-term memory (approved facts) and the note that the model may propose new ones.
-    want_memory = chat.kind == "chat" and chat.use_memory
+    want_memory = chat.kind == "chat" and chat.use_memory and not chat.temporary
     facts = memories_router.enabled_facts(session) if want_memory else []
 
     def build_history() -> list[dict]:
@@ -511,7 +533,9 @@ def _start_reply(
         return history
 
     is_chat = chat.kind == "chat"
-    want_title = is_chat and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
+    want_title = (
+        is_chat and not chat.temporary and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
+    )
     want_summary = is_chat and settings["chat.auto_summarize"]
     want_knowledge = is_chat and chat.use_knowledge
     want_web = is_chat and chat.use_web

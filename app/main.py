@@ -122,6 +122,12 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         recovered = recover_interrupted(engine)
         mark_interrupted(engine)
         attachments.cleanup(engine, cfg.data_dir)
+        from sqlmodel import Session as _Session
+
+        from .routers.chats import delete_temporary
+
+        with _Session(engine) as s:
+            delete_temporary(s)  # Phase 12: temporary chats never outlive the app
         eval_service.mark_interrupted(engine)
         from .agent import bench as agent_bench
 
