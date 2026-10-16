@@ -94,6 +94,8 @@ class AgentRun:
     approval_seconds: float = APPROVAL_SECONDS
     steps: int = 0
     seen: set[tuple[str, str]] = field(default_factory=set)
+    # files read or written in this turn, for edit_file (T-14): real path -> SHA-256
+    read_hashes: dict[str, str] = field(default_factory=dict)
 
 
 class _EndTurn(Exception):
@@ -194,7 +196,7 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
         audit.decided(run.engine, call_id, "cancelled", "policy", error_json=audit.error_json("AGENT_REPEATED_CALL"))
         raise _EndTurn(AppError("AGENT_REPEATED_CALL", tool=tool.name))
     run.seen.add((tool.name, digest))
-    ctx = ToolContext(cfg, run.protected, run.chat_id)
+    ctx = ToolContext(cfg, run.protected, run.chat_id, read_hashes=run.read_hashes)
     audit.update(run.engine, call_id, args_json=json.dumps(args, ensure_ascii=False), args_hash=digest)
     try:
         preview = tool.preview(args, ctx)
@@ -240,7 +242,8 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
     started = time.monotonic()
     status, error, output = "done", None, ""
     try:
-        output = await _run_tool(tool, args, ToolContext(cfg, run.protected, run.chat_id, preview), stop)
+        call_ctx = ToolContext(cfg, run.protected, run.chat_id, preview, read_hashes=run.read_hashes)
+        output = await _run_tool(tool, args, call_ctx, stop)
     except _Stopped:
         audit.update(run.engine, call_id, status="cancelled", duration_ms=int((time.monotonic() - started) * 1000))
         raise

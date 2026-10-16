@@ -108,6 +108,12 @@ def _write_preview(args: dict, ctx: ToolContext, allow_overwrite: bool) -> dict:
     return preview
 
 
+def _known(ctx: ToolContext, real: str, content: str) -> None:
+    """The model wrote this content, so it knows the file: edit_file may change it next."""
+    if ctx.read_hashes is not None:
+        ctx.read_hashes[real] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
 def _write(real: str, content: str) -> None:
     os.makedirs(_parent(real), exist_ok=True)
     tmp = real + ".agent-tmp"
@@ -124,6 +130,7 @@ def _writer(allow_overwrite: bool):
         p = preview(args, ctx)
         _same_as_approved(ctx, p)
         await asyncio.to_thread(_write, p["path"], args["content"])
+        _known(ctx, p["path"], args["content"])
         return f"{'Replaced' if p['overwrite'] else 'Created'} {p['path']} ({p['size_bytes']} bytes)."
 
     return preview, run
@@ -151,6 +158,96 @@ register(
         _obj(path=PATH, content=CONTENT),
         run=_r,
         preview=_p,
+    )
+)
+
+
+# --- edit_file (Phase 10 item 72, T-14) ----------------------------------------------------
+
+
+def _diff(old: str, new: str) -> str:
+    lines = difflib.unified_diff(old.splitlines(keepends=True), new.splitlines(keepends=True), "before", "after", n=2)
+    diff = "".join(lines)
+    if len(diff) > MAX_DIFF_CHARS:
+        diff = diff[:MAX_DIFF_CHARS] + "\n[… the rest of the changes is not shown]"
+    return diff or "(no change)"
+
+
+def _edit_plan(args: dict, ctx: ToolContext) -> tuple[dict, str]:
+    """(preview, new text). Only a UTF-8 text file the model read in this turn or task and that
+    is unchanged since; the old text must be found exactly once unless replace_all."""
+    real = _resolve(ctx, args["path"])
+    if not os.path.isfile(real):
+        raise AppError("NOT_A_FILE", path=real)
+    with open(real, "rb") as f:
+        data = f.read(1_000_001)
+    if len(data) > 1_000_000:
+        raise AppError("FILE_TOO_LARGE", path=real, limit=1_000_000)
+    sha = hashlib.sha256(data).hexdigest()
+    if ctx.read_hashes is None or real not in ctx.read_hashes:
+        raise AppError("EDIT_NOT_READ", path=real)
+    if ctx.read_hashes[real] != sha:
+        raise AppError("EDIT_FILE_CHANGED", path=real)
+    if b"\x00" in data[:8192]:
+        raise AppError("FILE_NOT_TEXT", path=real)
+    try:
+        old = data.decode("utf-8-sig")  # written back as UTF-8: other encodings are not edited
+    except UnicodeDecodeError as e:
+        raise AppError("FILE_NOT_UTF8", path=real) from e
+    find, replace = args["old_text"], args["new_text"]
+    if not find:
+        raise AppError("INVALID_TOOL_ARGS", field="old_text", reason="empty")
+    count = old.count(find)
+    if count == 0:
+        raise AppError("EDIT_NO_MATCH", path=real)
+    if count > 1 and not args["replace_all"]:
+        raise AppError("EDIT_AMBIGUOUS", path=real, count=count)
+    new = old.replace(find, replace) if args["replace_all"] else old.replace(find, replace, 1)
+    preview = {
+        "path": real,
+        "folder": _parent(real),
+        "overwrite": True,  # an edit always asks, like an overwrite (the user sees the diff)
+        "replacements": count if args["replace_all"] else 1,
+        "sha256": sha,
+        "diff": _diff(old, new),
+        "size_bytes": len(new.encode("utf-8")),
+    }
+    return preview, new
+
+
+def _edit_preview(args: dict, ctx: ToolContext) -> dict:
+    return _edit_plan(args, ctx)[0]
+
+
+async def _edit_run(args: dict, ctx: ToolContext) -> str:
+    p, new = _edit_plan(args, ctx)
+    _same_as_approved(ctx, p)
+    await asyncio.to_thread(_write, p["path"], new)
+    _known(ctx, p["path"], new)
+    return f"Edited {p['path']}: {p['replacements']} replacement(s), now {p['size_bytes']} bytes."
+
+
+register(
+    Tool(
+        "edit_file",
+        "T2",
+        "Change part of a text file inside the user's allowed folders: replace `old_text` with "
+        "`new_text`. Read the file with read_text_file first, in this conversation. `old_text` "
+        "must be copied exactly from the file and found once (or set replace_all). The user sees "
+        "the changes before allowing it.",
+        {
+            "type": "object",
+            "properties": {
+                "path": PATH,
+                "old_text": {"type": "string", "maxLength": MAX_WRITE_CHARS},
+                "new_text": {"type": "string", "maxLength": MAX_WRITE_CHARS},
+                "replace_all": {"type": "boolean", "default": False},
+            },
+            "required": ["path", "old_text", "new_text"],
+            "additionalProperties": False,
+        },
+        run=_edit_run,
+        preview=_edit_preview,
     )
 )
 

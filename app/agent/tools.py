@@ -24,6 +24,10 @@ class ToolContext:
     # What the dialog showed (and the user approved). A tool that changes files computes its
     # preview again before acting and refuses if anything differs (CHANGED_SINCE_APPROVAL).
     approved_preview: dict | None = None
+    # Phase 10 (T-14): SHA-256 of each file the model read (or wrote) in this turn or task, by
+    # real path. edit_file changes only a file listed here and unchanged since. Shared by the
+    # run's calls; None outside a run (then edit_file refuses).
+    read_hashes: dict[str, str] | None = None
 
 
 @dataclass

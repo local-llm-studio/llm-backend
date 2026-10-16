@@ -10,6 +10,7 @@ again in run(), just before acting.
 
 import asyncio
 import fnmatch
+import hashlib
 import ipaddress
 import os
 import stat
@@ -189,7 +190,10 @@ async def _read_run(args: dict, ctx: ToolContext) -> str:
     data = await asyncio.to_thread(lambda: open(real, "rb").read(MAX_READ_BYTES + 1))
     if len(data) > MAX_READ_BYTES:
         raise AppError("FILE_TOO_LARGE", path=real, limit=MAX_READ_BYTES)
-    return _decode(data, real)
+    text = _decode(data, real)
+    if ctx.read_hashes is not None:  # edit_file may now change this file (while it stays as read)
+        ctx.read_hashes[real] = hashlib.sha256(data).hexdigest()
+    return text
 
 
 register(
