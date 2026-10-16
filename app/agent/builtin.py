@@ -776,3 +776,5 @@ register(
         taints=False,  # the link is built here from the model's own words
     )
 )
+
+from . import notion  # noqa: E402,F401 - registers the Notion tools (Phase 12 item 100)

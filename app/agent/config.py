@@ -52,6 +52,8 @@ class AgentConfig:
     # leaves the backend: GET /api/agent shows only whether it is set.
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
+    # Phase 12 connectors (threat model T-16): a Notion internal integration token; never shown
+    notion_token: str = ""
     # protected folders (T-11): the user's own, and built-in ones turned off (never the locked ones)
     protected_extra: list[str] = field(default_factory=list)
     protected_off: list[str] = field(default_factory=list)
@@ -74,6 +76,7 @@ def read(session: Session) -> AgentConfig:
 
 
 SPOTIFY_KEY = re.compile(r"[0-9a-f]{32}")  # Client ID and Client Secret: 32 hex characters
+NOTION_TOKEN = re.compile(r"(secret_|ntn_)[A-Za-z0-9]{20,100}")  # Notion internal integration tokens
 
 
 def public(cfg: AgentConfig) -> dict:
@@ -81,6 +84,8 @@ def public(cfg: AgentConfig) -> dict:
     data = cfg.to_dict()
     data["spotify_client_secret"] = ""
     data["spotify_secret_set"] = bool(cfg.spotify_client_secret)
+    data["notion_token"] = ""
+    data["notion_token_set"] = bool(cfg.notion_token)
     return data
 
 
@@ -130,6 +135,11 @@ def write(
             if not isinstance(value, str) or (value and not SPOTIFY_KEY.fullmatch(value)):
                 raise _bad(key)
             setattr(cfg, key, value)
+        elif key == "notion_token":
+            value = value.strip() if isinstance(value, str) else value
+            if not isinstance(value, str) or (value and not NOTION_TOKEN.fullmatch(value)):
+                raise _bad(key)
+            cfg.notion_token = value
         elif key in TASK_LIMITS:
             low, high = TASK_LIMITS[key]
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:

@@ -325,7 +325,7 @@ def test_status_tells_how_big_the_tool_descriptions_are(client):
     from app.agent.tools import REGISTRY
 
     status = client.get("/api/agent").json()
-    settings = {k: v for k, v in status["settings"].items() if k != "spotify_secret_set"}
+    settings = {k: v for k, v in status["settings"].items() if not k.endswith("_set")}
     cfg = agent_config.AgentConfig(**settings)
     expected = len(_json.dumps([t.spec() for t in REGISTRY.values() if t.enabled(cfg)], ensure_ascii=False))
     assert status["tool_spec_chars"] == expected

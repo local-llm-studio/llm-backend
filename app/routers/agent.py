@@ -75,6 +75,17 @@ def put_settings(changes: dict[str, Any], request: Request, session: SessionDep)
     return _status(request, cfg)
 
 
+@router.post("/api/agent/connectors/notion/test")
+async def test_notion(session: SessionDep) -> dict:
+    """Who the saved Notion token belongs to (Settings › Connectors). Sends only the token."""
+    from ..agent import notion
+
+    cfg = agent_config.read(session)
+    if not cfg.notion_token:
+        raise AppError("NOTION_FAILED", 409, reason="notion_token")
+    return await notion.test_connection(cfg.notion_token)
+
+
 class ApproveBody(BaseModel):
     args_hash: str = Field(min_length=64, max_length=64)
     remember: bool = False  # "allow for this chat" (only where the policy offers it)
