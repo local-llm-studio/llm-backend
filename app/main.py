@@ -44,6 +44,7 @@ from .routers import (
     providers,
     review,
     sandbox,
+    schedules,
     stats,
     tasks,
     training,
@@ -141,9 +142,16 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
         backup_task = asyncio.create_task(backup.scheduled_backups(app))
+        from .services import schedules as schedule_service
+
+        app.state.schedule_runs = set()  # Run now tasks, kept so they are not collected early
+        schedule_task = asyncio.create_task(schedule_service.scheduled_prompts(app))
         yield
         idle_task.cancel()
         backup_task.cancel()
+        schedule_task.cancel()
+        for t in app.state.schedule_runs:
+            t.cancel()
         app.state.approvals.cancel()
         app.state.pulls.shutdown()
         app.state.training.shutdown()
@@ -212,6 +220,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(canvas.router)
     app.include_router(prompts.router)
     app.include_router(sandbox.router)
+    app.include_router(schedules.router)
     app.include_router(stats.router)
     app.include_router(backup.router)
     app.include_router(memories.router)

@@ -96,6 +96,26 @@ class Canvas(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=now)
 
 
+class Schedule(SQLModel, table=True):
+    """Phase 12 item 98: a prompt run hourly, daily or weekly into its own chat (local time)."""
+
+    __tablename__ = "schedules"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    title: str
+    prompt: str
+    every: str  # hourly | daily | weekly
+    at_time: str = "08:00"  # HH:MM, local time (daily, weekly)
+    weekday: int = 0  # 0 = Monday (weekly)
+    provider: str
+    model: str
+    use_web: bool = True
+    enabled: bool = True
+    chat_id: str | None = Field(default=None, foreign_key="chats.id")
+    last_run: datetime | None = None
+    last_error: str | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
 class Message(SQLModel, table=True):
     __tablename__ = "messages"
     id: str = Field(default_factory=new_id, primary_key=True)
