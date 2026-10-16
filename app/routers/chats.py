@@ -164,6 +164,7 @@ def create_chat(session: SessionDep) -> dict:
         system_prompt=s["chat.last_system_prompt"],
         provider=s["chat.last_provider"] or "ollama",
         model=s["chat.last_model"] or None,
+        use_web=bool(s["chat.web_search"]),
     )
     session.add(chat)
     session.commit()
@@ -560,16 +561,20 @@ def _start_reply(
             async for event in _research(provider, model, question, reply_id, sources, research_state):
                 yield event
         elif want_web:
-            # Phase 11 item 83: only the search text leaves the PC; the pages are untrusted
+            # Phase 11 item 83: the model decides whether to search; only the search text leaves
+            # the PC, and the pages are untrusted
             yield sse("searching_web", {})
             query = await web_service.make_query(provider, model, question)
-            yield sse("searching_web", {"query": query})
-            sources["web_query"] = query
-            try:
-                pages = await web_service.search_pages(query, len(sources["items"]) + 1)
-                sources["items"] = [*sources["items"], *pages]
-            except AppError as e:
-                sources["web_error"] = e.code
+            if query is None:
+                yield sse("searching_web", {"skipped": True})  # nothing was sent
+            else:
+                yield sse("searching_web", {"query": query})
+                sources["web_query"] = query
+                try:
+                    pages = await web_service.search_pages(query, len(sources["items"]) + 1)
+                    sources["items"] = [*sources["items"], *pages]
+                except AppError as e:
+                    sources["web_error"] = e.code
         if want_knowledge or want_web:
             with Session(engine) as s:
                 msg = s.get(Message, reply_id)

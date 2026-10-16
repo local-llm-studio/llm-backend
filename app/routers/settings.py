@@ -38,6 +38,8 @@ DEFAULTS: dict[str, Any] = {
     "chat.last_model": "",
     # name new chats with the model after the first reply
     "chat.auto_title": True,
+    # Phase 11: new chats start with "Search the web" on (the model decides per question)
+    "chat.web_search": True,
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
     # Knowledge page: one embedding model for all documents

@@ -19,7 +19,8 @@ were approved on 2026-10-16, before their code was written.
 5. **Privacy:** chat content and file content never leave the PC. The only exceptions are the
    optional `web_fetch` tool, URLs the user approves opening, and the search text of `youtube_play`, `spotify_play` and `web_results`
    (sent by the backend to YouTube, the Spotify Web API or DuckDuckGo, the same text their search pages would send).
-   Phase 11 (approved 2026-10-16): in a chat with "Search the web" on (off by default), the search
+   Phase 11 (approved 2026-10-16): in a chat with "Search the web" on (on by default since 2026-10-17, at the user's request;
+   the model decides per question and a question it does not search for sends nothing), the search
    text the chat model writes goes to DuckDuckGo and the public pages found are fetched (no local
    or private addresses, capped); their text is untrusted. Python (Run) and previews run in a
    sandboxed frame with an opaque origin that cannot reach the app, the API, files or the internet.

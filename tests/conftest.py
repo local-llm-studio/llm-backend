@@ -28,10 +28,24 @@ def _no_real_model_folders(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(myai, "default_root", lambda data_dir: tmp_path / "myai-root")
 
 
+@pytest.fixture(autouse=True)
+def _no_web_search_decision(monkeypatch):
+    # Web search is on in every chat and the model decides per question: one more model call.
+    # Most tests count provider calls exactly, so by default the decision is "no search";
+    # test_web_search and test_research set their own.
+    from app.services import web
+
+    async def no_search(provider, model, question):
+        return None
+
+    monkeypatch.setattr(web, "make_query", no_search)
+
+
 @pytest.fixture
 def client(cfg: Settings):
     with TestClient(create_app(cfg, PORT), base_url=f"http://127.0.0.1:{PORT}") as c:
         # Most tests count provider calls exactly; auto-titles add one. test_summaries turns it on.
         # Memory proposals add a note to every system prompt; test_memories turns it on.
-        c.patch("/api/settings", json={"chat.auto_title": False, "memory.propose": False})
+        # Web search adds a step before every reply; test_web_search and test_research turn it on.
+        c.patch("/api/settings", json={"chat.auto_title": False, "memory.propose": False, "chat.web_search": False})
         yield c

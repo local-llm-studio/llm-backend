@@ -12,6 +12,8 @@ from app.errors import AppError
 from app.services import web
 from tests.test_knowledge import OLLAMA, ollama_reply, sse_events
 
+REAL_MAKE_QUERY = web.make_query  # taken before conftest replaces it for each test
+
 RESULTS = [
     {"title": "Cat clinic Vientiane", "url": "https://vet.example.la/", "snippet": "Spay and neuter"},
     {"title": "Pets forum", "url": "https://forum.example.org/t/1", "snippet": "Ask here"},
@@ -108,7 +110,10 @@ def test_a_chat_with_web_search_gives_the_model_numbered_untrusted_pages(client,
     chat = client.post("/api/chats").json()
     url = f"/api/chats/{chat['id']}"
     client.patch(url, json={"provider": "ollama", "model": "a:1b"})
-    assert client.get(url).json()["use_web"] is False
+    assert client.get(url).json()["use_web"] is False  # the tests' own setting (conftest)
+    client.patch("/api/settings", json={"chat.web_search": True})
+    assert client.post("/api/chats").json()["use_web"] is True  # what users get by default
+    client.patch(url, json={"use_web": False})
     client.post(f"{url}/messages", json={"content": "cat clinic?"})
     assert "web_page" not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
 
@@ -150,3 +155,46 @@ async def test_private_answers_from_dns_are_refused(monkeypatch, host):
     with pytest.raises(AppError) as e:
         await web._public("https://name.example.org/")
     assert e.value.params["reason"] == "local"
+
+
+class Decider:
+    def __init__(self, answer=None, fail=False):
+        self.answer, self.fail = answer, fail
+
+    async def complete(self, model, messages, max_tokens=None):
+        if self.fail:
+            raise RuntimeError("model gone")
+        return self.answer
+
+
+async def test_the_model_decides_whether_to_search():
+    assert await REAL_MAKE_QUERY(Decider("<think>a shop: search</think>\ncat clinic Vientiane"), "m", "q") == (
+        "cat clinic Vientiane"
+    )
+    assert await REAL_MAKE_QUERY(Decider("NO_SEARCH"), "m", "hello") is None
+    assert await REAL_MAKE_QUERY(Decider("no search"), "m", "hello") is None
+    assert await REAL_MAKE_QUERY(Decider(""), "m", "hello") is None
+    # no decision: nothing is sent (not even the question)
+    assert await REAL_MAKE_QUERY(Decider(fail=True), "m", "my private question") is None
+
+
+@respx.mock
+def test_a_question_that_needs_no_search_sends_nothing(client, monkeypatch):
+    async def no(provider, model, question):
+        return None
+
+    async def never(q, first_n, pages=web.PAGES):
+        raise AssertionError("no search may run")
+
+    monkeypatch.setattr(web, "make_query", no)
+    monkeypatch.setattr(web, "search_pages", never)
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("Hello!"))
+    client.patch("/api/settings", json={"chat.web_search": True})
+    chat = client.post("/api/chats").json()
+    url = f"/api/chats/{chat['id']}"
+    client.patch(url, json={"provider": "ollama", "model": "a:1b"})
+    events = sse_events(client.post(f"{url}/messages", json={"content": "hello"}).text)
+    assert ("searching_web", {"skipped": True}) in events and events[-1][0] == "done"
+    assert "web_page" not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    start = next(d for e, d in events if e == "start")
+    assert "web_query" not in start["assistant_message"]["sources"]
