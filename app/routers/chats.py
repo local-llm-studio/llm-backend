@@ -23,6 +23,7 @@ from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
 from ..services import answer_style, chat_tree, chatlogs, corrections, summaries
 from ..services import attachments as attachment_service
+from ..services import followups as followups_service
 from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services import streaming as streaming_service
@@ -830,6 +831,30 @@ def activate(message_id: str, request: Request, session: SessionDep) -> dict:
     session.commit()
     _sync_files(request, chat.id)
     return chat_detail(session, chat)
+
+
+@router.post("/api/messages/{message_id}/followups")
+async def followups(message_id: str, session: SessionDep) -> dict:
+    """Suggested next questions for a finished answer (made once, then kept)."""
+    msg = chat_tree.get_message(session, message_id)
+    chat = chat_tree.get_chat(session, msg.chat_id)
+    if msg.followups_json is not None:
+        return {"followups": json.loads(msg.followups_json)}
+    if (
+        msg.role != "assistant"
+        or msg.status != "complete"
+        or chat.kind != "chat"
+        or not msg.parent_id
+        or not settings_router.read_all(session)["chat.followups"]
+    ):
+        return {"followups": []}
+    question = chat_tree.get_message(session, msg.parent_id).content
+    provider = get_provider(msg.provider or chat.provider, session)
+    found = await followups_service.make(provider, msg.model or chat.model or "", question, msg.content)
+    msg.followups_json = json.dumps(found, ensure_ascii=False)
+    session.add(msg)
+    session.commit()
+    return {"followups": found}
 
 
 @router.post("/api/messages/{message_id}/stop")

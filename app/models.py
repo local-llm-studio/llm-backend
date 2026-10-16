@@ -91,6 +91,7 @@ class Message(SQLModel, table=True):
     sources_json: str | None = None  # document excerpts given to the model for this reply
     input_source: str = "text"  # 'voice' when the user message came from speech
     memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
+    followups_json: str | None = None  # Phase 12: suggested next questions (JSON list)
     pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
     reasoning: str | None = None  # the model's thinking before the answer; never sent back to it
     reasoning_ms: int | None = None  # first to last reasoning piece, measured

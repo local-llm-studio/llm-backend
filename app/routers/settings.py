@@ -42,6 +42,8 @@ DEFAULTS: dict[str, Any] = {
     "chat.web_search": True,
     # how answers are laid out: "rich" (tables, lists, headings when they help) or "plain"
     "chat.answer_style": "rich",
+    # Phase 12: three suggested next questions under the last answer
+    "chat.followups": True,
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
     # Knowledge page: one embedding model for all documents
