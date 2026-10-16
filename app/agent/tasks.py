@@ -265,6 +265,7 @@ class TaskRunner:
                 approval_seconds=float(minutes * 60),
                 snapshot_dir=self._snapshots,
                 config_override=override,
+                compact=True,
             )
             self._reply = reply_id
             end_code = None

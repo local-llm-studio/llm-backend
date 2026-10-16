@@ -102,6 +102,8 @@ class AgentRun:
     # Phase 10 readiness test: its own folders and policy instead of the user's settings; the
     # user's master switch still applies (enabled is always read from the saved settings)
     config_override: agent_config.AgentConfig | None = None
+    # Phase 10 tasks: fold older steps into a summary when the context nears its limit
+    compact: bool = False
 
 
 class _EndTurn(Exception):
@@ -325,8 +327,21 @@ async def agent_reply(run: AgentRun, history: list[dict], start_payload: dict, o
         return sse("delta", {"text": piece})
 
     yield sse("start", start_payload)
+    limit = None
+    if run.compact:
+        from ..services.summaries import context_limit
+
+        try:
+            limit = await context_limit(run.provider, run.model, run.params)
+        except Exception:  # noqa: BLE001 - an unknown context size only means no compaction
+            log.warning("Context size of %s unknown; no compaction", run.model, exc_info=True)
+            limit = None
     try:
         while True:
+            if run.compact:
+                from .compact import maybe_compact
+
+                messages = await maybe_compact(run.provider, run.model, messages, limit)
             round_text = ""
             calls: list[ToolCallRequest] = []
             # each round is a new answer: a <think> block may open it, as in a plain chat
