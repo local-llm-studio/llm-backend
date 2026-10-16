@@ -150,7 +150,7 @@ def list_bench(request: Request, session: SessionDep) -> dict:
     return {
         "runs": [bench.run_dict(r) for r in rows],
         "progress": request.app.state.bench.progress,
-        "ready_ratio": bench.READY_RATIO,
+        "ready_ratio": agent_config.read(session).ready_percent / 100,
         "tasks": [t.id for t in bench.bench_tasks.TASKS],
     }
 

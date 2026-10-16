@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
 from ..errors import AppError
-from ..models import Chat, Message
+from ..models import AgentTask, Chat, Message
 from ..providers import PROVIDERS
 from ..services import chat_tree
 from ..services.pulls import check_model_name
@@ -101,7 +101,10 @@ def create_compare(body: CompareBody, session: SessionDep) -> dict:
 @router.get("/api/compare")
 def list_compares(session: SessionDep) -> list[dict]:
     chats = session.exec(
-        select(Chat).where(Chat.kind == "compare").order_by(col(Chat.created_at).desc()).limit(LIST_LIMIT)
+        select(Chat)
+        .where(Chat.kind == "compare", col(Chat.id).not_in(select(AgentTask.chat_id)))  # tasks have their own page
+        .order_by(col(Chat.created_at).desc())
+        .limit(LIST_LIMIT)
     )
     return [
         {"id": c.id, "title": c.title, "targets": _targets(c), "created_at": c.created_at.isoformat()} for c in chats

@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .agent import builtin, command, files  # noqa: F401 — registers the agent tools
+from .agent import builtin, command, files, plan  # noqa: F401 — registers the agent tools
 from .agent.approvals import Approvals
 from .agent.paths import protected_folders
 from .config import Settings, settings
@@ -42,6 +42,7 @@ from .routers import (
     providers,
     review,
     stats,
+    tasks,
     training,
     translate,
     updates,
@@ -123,6 +124,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         from .agent import bench as agent_bench
 
         agent_bench.mark_interrupted(engine)
+        from .agent import tasks as agent_tasks
+
+        agent_tasks.mark_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
@@ -137,6 +141,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
         app.state.bench.shutdown()
+        app.state.tasks.shutdown()
         app.state.voice_engines.shutdown()
         engine.dispose()
         # a worker thread that never returns would keep the process (and app.lock) alive; only the
@@ -157,6 +162,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .agent.bench import BenchRunner
 
     app.state.bench = BenchRunner(get_engine, cfg.data_dir, app.state.agent_protected)
+    from .agent.tasks import TaskRunner
+
+    app.state.tasks = TaskRunner(get_engine, cfg.data_dir, app.state.agent_protected, app.state.approvals)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)
@@ -178,6 +186,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(providers.router)
     app.include_router(chats.router)
     app.include_router(folders.router)
+    app.include_router(tasks.router)
     app.include_router(io.router)
     app.include_router(review.router)
     app.include_router(compare.router)

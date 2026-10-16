@@ -215,6 +215,29 @@ class AgentBenchRun(SQLModel, table=True):
     finished_at: datetime | None = None
 
 
+class AgentTask(SQLModel, table=True):
+    """Phase 10: a long task in one folder. Its turns live in a hidden chat (kind 'compare')."""
+
+    __tablename__ = "agent_tasks"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    chat_id: str = Field(foreign_key="chats.id", ondelete="CASCADE", unique=True)
+    goal: str
+    folder: str
+    provider: str
+    model: str
+    status: str = "running"  # running | paused | done | failed | stopped
+    plan_json: str = "[]"  # [{text, status: todo|doing|done}], kept by the model (update_plan)
+    steps: int = 0
+    max_steps: int = 100
+    max_minutes: int = 60
+    allow_edits: bool = False  # T2 in the task folder without asking (not overwrites, edits, T3)
+    report: str = ""
+    error_json: str | None = None
+    created_at: datetime = Field(default_factory=now)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
 class AIProfile(SQLModel, table=True):
     """My AI (PHASE9.md): one of the user's own models. `method` is how it is made: 'scratch'
     (trained from zero), 'finetune' (from a downloaded base model) or 'distill' (a teacher AI

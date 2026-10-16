@@ -41,6 +41,10 @@ class Tool:
     timeout: float = 30.0
     # Some tools are behind their own switch in Settings (run_command, web_fetch).
     enabled: Callable[[AgentConfig], bool] = field(default=lambda cfg: True)
+    # Phase 10: a tool whose result is the model's own data (update_plan) does not taint the turn
+    taints: bool = True
+    # Phase 10: offered only in tasks (the Tasks page), never in a chat turn
+    task_only: bool = False
 
     def __post_init__(self) -> None:
         assert self.tier in TIERS, self.tier
@@ -61,5 +65,9 @@ def register(tool: Tool) -> Tool:
     return tool
 
 
-def available(config: AgentConfig, registry: dict[str, Tool] | None = None) -> dict[str, Tool]:
-    return {name: t for name, t in (REGISTRY if registry is None else registry).items() if t.enabled(config)}
+def available(config: AgentConfig, registry: dict[str, Tool] | None = None, task: bool = False) -> dict[str, Tool]:
+    return {
+        name: t
+        for name, t in (REGISTRY if registry is None else registry).items()
+        if t.enabled(config) and (task or not t.task_only)
+    }

@@ -271,8 +271,10 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
             snapshots.save(run.engine, run.snapshot_dir, call_id, run.chat_id, snap)
         except Exception:  # the change is done; only its undo is lost
             log.exception("Could not save the snapshot of %s", call_id)
-    # Whatever a tool returns (file text, command output, even file names) is untrusted from now on.
-    run.tainted = True
+    # Whatever a tool returns (file text, command output, even file names) is untrusted from now on
+    # (except the model's own plan: update_plan returns nothing from outside).
+    if tool.taints:
+        run.tainted = True
     if error:
         out["result"] = wrap_untrusted(
             tool.name, f"Failed: {error.code} {json.dumps(error.params, ensure_ascii=False)}"

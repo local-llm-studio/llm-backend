@@ -50,7 +50,7 @@ approved on 2026-10-16, before their code was written.
 ## 4. Tiers (fixed in code)
 | Tier | Tools | Strongest policy allowed |
 |---|---|---|
-| T0 | list_dir, find_files, read_text_file; Phase 10: grep_files, update_plan (no side effects, does not taint) | Auto-allow (asks once the turn is tainted) |
+| T0 | list_dir, find_files, read_text_file; Phase 10: grep_files, update_plan (no side effects, does not taint) | Auto-allow (asks once the turn is tainted). update_plan is always allowed: it reads nothing and changes no file, it only stores the model's checklist on the task, and it is offered in tasks only |
 | T1 | open_app, open_url, web_search, youtube_search | "Allow for this chat" (asks in voice turns and tainted turns) |
 | T2 | create_file, write_file, copy, move, rename; Phase 10: edit_file | "Allow for this chat within one chosen folder"; in a task, "allow edits in this task's folder" (diff still shown for overwrites and edits) |
 | T3 | delete (Recycle Bin), run_command, web_fetch | Always ask, every time |

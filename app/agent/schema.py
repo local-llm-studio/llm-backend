@@ -37,6 +37,11 @@ def _check(name: str, value: Any, spec: dict) -> Any:
         if not isinstance(value, list) or len(value) > spec.get("maxItems", 100):
             raise _bad(name, "type")
         return [_check(name, v, spec["items"]) for v in value]
+    elif kind == "object":
+        # nested objects (Phase 10 update_plan items): the same strict rules as the top level
+        if not isinstance(value, dict):
+            raise _bad(name, "type")
+        return validate(value, spec)
     else:
         raise _bad(name, "schema")
     if "enum" in spec and value not in spec["enum"]:

@@ -23,6 +23,15 @@ MAX_APPS = 30
 POLICY_CHOICES = {"T0": ("ask", "auto"), "T1": ("ask", "chat"), "T2": ("ask", "chat_folder")}
 
 
+# integer settings and their ranges (max_steps is per chat turn; the others are Phase 10 tasks)
+TASK_LIMITS = {
+    "max_steps": (1, 20),
+    "max_task_steps": (1, 200),
+    "max_task_minutes": (5, 480),
+    "ready_percent": (50, 100),
+}
+
+
 @dataclass
 class AgentConfig:
     enabled: bool = False  # the master switch: off stops everything (kill switch)
@@ -32,6 +41,11 @@ class AgentConfig:
     max_steps: int = 8
     run_command: bool = False
     web_fetch: bool = False
+    # Phase 10 tasks (threat model T-8): tool calls and minutes per task; the share of the
+    # readiness test a model must pass before tasks run on it (a heuristic)
+    max_task_steps: int = 100
+    max_task_minutes: int = 60
+    ready_percent: int = 80
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -91,10 +105,11 @@ def write(
             if not isinstance(value, bool):
                 raise _bad(key)
             setattr(cfg, key, value)
-        elif key == "max_steps":
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 20:
+        elif key in TASK_LIMITS:
+            low, high = TASK_LIMITS[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 raise _bad(key)
-            cfg.max_steps = value
+            setattr(cfg, key, value)
         elif key == "policy":
             if not isinstance(value, dict) or any(value.get(t, "ask") not in POLICY_CHOICES[t] for t in POLICY_CHOICES):
                 raise _bad(key)
