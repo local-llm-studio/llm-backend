@@ -778,3 +778,36 @@ register(
 )
 
 from . import notion  # noqa: E402,F401 - registers the Notion tools (Phase 12 item 100)
+
+# --- run_python: the model runs Python in the browser sandbox (Phase 12 item 97, T-17) ------
+
+# set at app start: whether Pyodide is downloaded (the tool is offered only then)
+python_ready = lambda: False  # noqa: E731
+
+
+def _python_preview(args: dict, ctx: ToolContext) -> dict:
+    code = args["code"]
+    if not code.strip():
+        raise AppError("INVALID_TOOL_ARGS", field="code", reason="length")
+    return {"code": code, "where": "sandbox"}
+
+
+async def _python_never(args: dict, ctx: ToolContext) -> str:
+    raise AppError("PYTHON_NO_BROWSER")  # the loop runs client-side tools through the open app
+
+
+register(
+    Tool(
+        "run_python",
+        "T0",
+        "Run Python code (numpy, pandas, matplotlib) to calculate, analyze data or draw charts. It runs "
+        "in a sandbox without files or internet; the chat's attached files are in the working folder. "
+        "print() what you need; you get the output back.",
+        _obj(code={"type": "string", "maxLength": 20_000}),
+        run=_python_never,
+        preview=_python_preview,
+        timeout=120.0,
+        enabled=lambda cfg: python_ready(),
+        client_side=True,
+    )
+)

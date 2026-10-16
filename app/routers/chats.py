@@ -680,6 +680,7 @@ def _start_reply(
                 # Document excerpts and attached files are untrusted content too.
                 tainted=bool(sources["items"]) or bool(files.get(parent.id)),
                 snapshot_dir=request.app.state.cfg.data_dir / "agent" / "snapshots",
+                client_exec=request.app.state.client_exec,
             )
             history = agent_loop.with_instruction(build_history(), cfg)
             replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))

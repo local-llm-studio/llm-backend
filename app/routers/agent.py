@@ -75,6 +75,23 @@ def put_settings(changes: dict[str, Any], request: Request, session: SessionDep)
     return _status(request, cfg)
 
 
+class ClientResult(BaseModel):
+    """What the open app's Python sandbox gave back for a run_python call (T-17)."""
+
+    nonce: str = Field(min_length=10, max_length=100)
+    stdout: str = Field(default="", max_length=200_000)
+    stderr: str = Field(default="", max_length=50_000)
+    error: str = Field(default="", max_length=50_000)
+    images: list[str] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/api/agent/calls/{call_id}/client-result")
+async def client_result(call_id: str, body: ClientResult, request: Request) -> dict:
+    if not request.app.state.client_exec.resolve(call_id, body.nonce, body.model_dump(exclude={"nonce"})):
+        raise AppError("APPROVAL_NOT_FOUND", 404, call_id=call_id)
+    return {"ok": True}
+
+
 @router.post("/api/agent/connectors/notion/test")
 async def test_notion(session: SessionDep) -> dict:
     """Who the saved Notion token belongs to (Settings › Connectors). Sends only the token."""

@@ -45,6 +45,8 @@ class Tool:
     taints: bool = True
     # Phase 10: offered only in tasks (the Tasks page), never in a chat turn
     task_only: bool = False
+    # Phase 12: runs in the open app (run_python); never in tasks or the readiness test
+    client_side: bool = False
 
     def __post_init__(self) -> None:
         assert self.tier in TIERS, self.tier
@@ -69,5 +71,5 @@ def available(config: AgentConfig, registry: dict[str, Tool] | None = None, task
     return {
         name: t
         for name, t in (REGISTRY if registry is None else registry).items()
-        if t.enabled(config) and (task or not t.task_only)
+        if t.enabled(config) and (task or not t.task_only) and not (task and t.client_side)
     }

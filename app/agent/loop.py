@@ -30,6 +30,7 @@ from ..services.think_split import ThinkSplitter
 from . import admin, audit, paths, policy, schema, snapshots
 from . import config as agent_config
 from .approvals import APPROVAL_SECONDS, Approvals
+from .client_exec import ClientExec
 from .tools import Tool, ToolContext
 
 log = logging.getLogger(__name__)
@@ -104,6 +105,8 @@ class AgentRun:
     config_override: agent_config.AgentConfig | None = None
     # Phase 10 tasks: fold older steps into a summary when the context nears its limit
     compact: bool = False
+    # Phase 12: where tools that run in the open app wait for it (None: no app, e.g. in tasks)
+    client_exec: "ClientExec | None" = None
 
 
 class _EndTurn(Exception):
@@ -160,6 +163,32 @@ async def _run_tool(tool: Tool, args: dict, ctx: ToolContext, stop: asyncio.Even
     if task.cancelled():
         raise _Stopped
     return task.result()
+
+
+async def _wait_client(future: asyncio.Future, seconds: float, stop: asyncio.Event) -> dict:
+    stopper = asyncio.ensure_future(stop.wait())
+    try:
+        done, _ = await asyncio.wait({future, stopper}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopper.cancel()
+    if stopper in done:
+        raise _Stopped
+    if future not in done:
+        raise AppError("PYTHON_TIMEOUT", seconds=int(seconds))
+    return future.result()
+
+
+def client_output(result: dict) -> str:
+    """The text the model gets from a run in the browser (capped; pictures are counted, not sent)."""
+    parts = []
+    for key, label in (("stdout", "Output"), ("stderr", "Errors and warnings"), ("error", "Python error")):
+        text = str(result.get(key) or "")[:10_000]
+        if text.strip():
+            parts.append(f"{label}:\n{text}")
+    images = len(result.get("images") or [])
+    if images:
+        parts.append(f"{images} chart(s) were drawn and shown to the user.")
+    return "\n\n".join(parts) or "Done, with no output."
 
 
 async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out: dict) -> AsyncIterator[str]:
@@ -259,7 +288,18 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
         call_ctx = ToolContext(
             cfg, paths.effective_protected(run.protected, cfg), run.chat_id, preview, read_hashes=run.read_hashes
         )
-        output = await _run_tool(tool, args, call_ctx, stop)
+        if tool.client_side:
+            # Phase 12 (T-17): the open app runs it and posts the output back with the nonce
+            if run.client_exec is None:
+                raise AppError("PYTHON_NO_BROWSER")
+            nonce, future = run.client_exec.open(call_id)
+            yield sse("tool_client_exec", {"id": call_id, "nonce": nonce, "tool": tool.name, "args": args})
+            try:
+                output = client_output(await _wait_client(future, tool.timeout, stop))
+            finally:
+                run.client_exec.close(call_id)
+        else:
+            output = await _run_tool(tool, args, call_ctx, stop)
     except _Stopped:
         audit.update(run.engine, call_id, status="cancelled", duration_ms=int((time.monotonic() - started) * 1000))
         raise

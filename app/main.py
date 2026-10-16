@@ -174,6 +174,12 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .agent.tasks import TaskRunner
 
     app.state.pyodide = PyodideSetup(cfg.data_dir)
+    from .agent import builtin as agent_builtin
+    from .agent.client_exec import ClientExec
+    from .services import pyodide as pyodide_service
+
+    agent_builtin.python_ready = lambda: pyodide_service.installed(cfg.data_dir)
+    app.state.client_exec = ClientExec()
     app.state.tasks = TaskRunner(get_engine, cfg.data_dir, app.state.agent_protected, app.state.approvals)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
