@@ -13,13 +13,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import col, delete, select
 
-from ..agent import admin, audit, loop, policy, snapshots
+from ..agent import admin, audit, bench, loop, policy, snapshots
 from ..agent import config as agent_config
 from ..agent.approvals import APPROVAL_SECONDS
 from ..agent.files import INSTALL_COMMAND, has_send2trash
 from ..agent.tools import REGISTRY
 from ..errors import AppError
-from ..models import Chat, ToolCall
+from ..models import AgentBenchRun, Chat, ToolCall
 from .deps import SessionDep
 
 router = APIRouter()
@@ -131,6 +131,34 @@ def list_calls(
     undo = snapshots.status_map(session, [r.id for r in rows])
     items = [{**audit.to_dict(r, undo.get(r.id)), "chat_title": titles.get(r.chat_id, "")} for r in rows]
     return {"items": items, "total": total}
+
+
+class BenchBody(BaseModel):
+    provider: str = Field(pattern="^(ollama|lmstudio)$")
+    model: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/api/agent/bench")
+def start_bench(body: BenchBody, request: Request) -> dict:
+    """Run one model through the readiness test (Phase 10 item 70); one run at a time."""
+    return {"id": request.app.state.bench.start(body.provider, body.model)}
+
+
+@router.get("/api/agent/bench")
+def list_bench(request: Request, session: SessionDep) -> dict:
+    rows = session.exec(select(AgentBenchRun).order_by(col(AgentBenchRun.started_at).desc()).limit(50))
+    return {
+        "runs": [bench.run_dict(r) for r in rows],
+        "progress": request.app.state.bench.progress,
+        "ready_ratio": bench.READY_RATIO,
+        "tasks": [t.id for t in bench.bench_tasks.TASKS],
+    }
+
+
+@router.post("/api/agent/bench/cancel")
+def cancel_bench(request: Request) -> dict:
+    request.app.state.bench.cancel()
+    return {"cancelling": request.app.state.bench.busy()}
 
 
 @router.post("/api/agent/calls/{call_id}/undo")

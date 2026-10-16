@@ -15,7 +15,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -99,6 +99,9 @@ class AgentRun:
     read_hashes: dict[str, str] = field(default_factory=dict)
     # DATA_DIR/agent/snapshots: T2 changes are saved there for undo (None: no snapshots)
     snapshot_dir: Path | None = None
+    # Phase 10 readiness test: its own folders and policy instead of the user's settings; the
+    # user's master switch still applies (enabled is always read from the saved settings)
+    config_override: agent_config.AgentConfig | None = None
 
 
 class _EndTurn(Exception):
@@ -110,6 +113,8 @@ def _load(run: AgentRun) -> tuple[agent_config.AgentConfig, bool, policy.Grants]
     """Settings are read again for every call, so the kill switch applies at once."""
     with Session(run.engine) as s:
         cfg = agent_config.read(s)
+        if run.config_override is not None:
+            cfg = replace(run.config_override, enabled=cfg.enabled)
         chat = s.get(Chat, run.chat_id)
         mode = bool(chat and chat.agent_mode)
         grants = policy.Grants.from_json(chat.agent_grants_json if chat else None)

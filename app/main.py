@@ -120,6 +120,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         mark_interrupted(engine)
         attachments.cleanup(engine, cfg.data_dir)
         eval_service.mark_interrupted(engine)
+        from .agent import bench as agent_bench
+
+        agent_bench.mark_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
@@ -133,6 +136,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         app.state.setup.shutdown()
         app.state.indexer.shutdown()
         app.state.evals.shutdown()
+        app.state.bench.shutdown()
         app.state.voice_engines.shutdown()
         engine.dispose()
         # a worker thread that never returns would keep the process (and app.lock) alive; only the
@@ -150,6 +154,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.approvals = Approvals()
     app.state.evals = EvalRunner(get_engine, lambda: app.state.translator)
     app.state.agent_protected = protected_folders(cfg.data_dir)
+    from .agent.bench import BenchRunner
+
+    app.state.bench = BenchRunner(get_engine, cfg.data_dir, app.state.agent_protected)
     app.state.indexer = Indexer(get_engine, VectorStore(cfg.data_dir / "knowledge" / "vectors.db"))
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)

@@ -199,6 +199,22 @@ class AgentSnapshot(SQLModel, table=True):
     undone_at: datetime | None = None
 
 
+class AgentBenchRun(SQLModel, table=True):
+    """Phase 10: one model's readiness test (app/agent/bench_tasks.py)."""
+
+    __tablename__ = "agent_bench_runs"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    provider: str
+    model: str
+    status: str = "running"  # running | finished | cancelled | failed | interrupted
+    passed: int = 0
+    total: int = 0
+    results_json: str = "[]"  # [{id, passed, reason, steps, seconds, answer}]
+    error_json: str | None = None
+    started_at: datetime = Field(default_factory=now)
+    finished_at: datetime | None = None
+
+
 class AIProfile(SQLModel, table=True):
     """My AI (PHASE9.md): one of the user's own models. `method` is how it is made: 'scratch'
     (trained from zero), 'finetune' (from a downloaded base model) or 'distill' (a teacher AI
