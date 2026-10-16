@@ -25,6 +25,7 @@ from ..services import attachments as attachment_service
 from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import memory as memory_service
 from ..services import search as search_service
+from ..services import streaming as streaming_service
 from ..services import web as web_service
 from ..services.streaming import request_stop, sse, stream_reply
 from ..translate import service as translate_service
@@ -73,6 +74,7 @@ class NewMessage(BaseModel):
     parent_id: str | None = None  # default: the chat's active leaf
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # files from the composer
     source: Literal["text", "voice"] = "text"  # voice turns are treated more strictly in Agent mode
+    research: bool = False  # Phase 11 item 84: deep research (needs "Search the web" on)
 
 
 def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -273,6 +275,38 @@ async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespac
     return upto
 
 
+async def _research(provider, model, question: str, reply_id: str, sources: dict, state: dict):
+    """Run the deep research, yielding its progress as SSE events; the pages go into `sources`."""
+    stop = asyncio.Event()
+    streaming_service._stops[reply_id] = stop  # Stop works before the answer starts streaming
+    queue: asyncio.Queue[str] = asyncio.Queue()
+
+    async def progress(step: str, **data) -> None:
+        await queue.put(sse("researching", {"step": step, **data}))
+
+    task = asyncio.ensure_future(
+        web_service.research(provider, model, question, len(sources["items"]) + 1, progress, stop.is_set)
+    )
+    sources["research"] = True
+    try:
+        while not task.done() or not queue.empty():
+            getter = asyncio.ensure_future(queue.get())
+            done, _ = await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+            if getter in done:
+                yield getter.result()
+            else:
+                getter.cancel()
+        try:
+            sources["items"] = [*sources["items"], *task.result()]
+        except web_service.Stopped:
+            state["stopped"] = True
+        except AppError as e:
+            sources["web_error"] = e.code
+    finally:
+        task.cancel()
+        streaming_service._stops.pop(reply_id, None)
+
+
 async def _find_sources(engine, indexer, question: str, k: int) -> dict:
     """Excerpts for "Use my documents". Any problem is reported, never stops the reply."""
     from ..rag import deps
@@ -381,6 +415,7 @@ def _start_reply(
     chat: Chat,
     parent: Message,
     target: tuple[str, str] | None = None,
+    research: bool = False,
 ) -> StreamingResponse:
     """Create the assistant message under `parent` and stream the provider's reply into it.
 
@@ -431,6 +466,9 @@ def _start_reply(
         history = corrections.with_examples(history, matches)
         history = rag_prompt.with_excerpts(history, [i for i in sources["items"] if i.get("kind") != "web"])
         history = web_service.with_pages(history, sources["items"])
+        if research_state["on"] and history and history[0]["role"] == "system":
+            report = f"{history[0]['content']}\n\n{web_service.REPORT_INSTRUCTION}"
+            history = [{"role": "system", "content": report}, *history[1:]]
         if images and history and history[-1]["role"] == "user":
             if vision["ok"]:
                 pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
@@ -446,6 +484,9 @@ def _start_reply(
     want_summary = is_chat and settings["chat.auto_summarize"]
     want_knowledge = is_chat and chat.use_knowledge
     want_web = is_chat and chat.use_web
+    if research and not want_web:
+        raise AppError("WEB_SEARCH_OFF", 409)
+    research_state = {"on": research, "stopped": False}
     top_k = settings["rag.top_k"]
     sources: dict = {"items": [], "error": None}
     want_agent = is_chat and chat.agent_mode
@@ -492,7 +533,11 @@ def _start_reply(
                     snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
         if want_knowledge:
             sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k))
-        if want_web:
+        if want_web and research_state["on"]:
+            # Phase 11 item 84: planned searches and notes from every page read; Stop works between steps
+            async for event in _research(provider, model, question, reply_id, sources, research_state):
+                yield event
+        elif want_web:
             # Phase 11 item 83: only the search text leaves the PC; the pages are untrusted
             yield sse("searching_web", {})
             query = await web_service.make_query(provider, model, question)
@@ -548,6 +593,16 @@ def _start_reply(
                     s.add(msg)
                     s.commit()
             raise
+        if research_state["stopped"]:
+            # Stop during the research: no answer is written
+            with Session(engine) as s:
+                msg = s.get(Message, reply_id)
+                if msg:
+                    msg.status = "stopped"
+                    s.add(msg)
+                    s.commit()
+                    yield sse("done", {"message": chat_tree.message_dict(msg, s)})
+            return
         if agent["available"]:
             with Session(engine) as s:
                 cfg = agent_config.read(s)
@@ -618,7 +673,7 @@ def send_message(chat_id: str, body: NewMessage, request: Request, session: Sess
     if not chat.title:
         chat.title = " ".join(body.content.split())[:TITLE_LENGTH]
     session.flush()
-    return _start_reply(request, session, chat, user)
+    return _start_reply(request, session, chat, user, research=body.research)
 
 
 @router.post("/api/messages/{message_id}/regenerate")
