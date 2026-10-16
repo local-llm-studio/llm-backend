@@ -17,7 +17,7 @@ from ..agent import policy as agent_policy
 from ..agent import tools as agent_tools
 from ..db import get_engine
 from ..errors import AppError
-from ..models import AIProfile, Chat, Message, now
+from ..models import AIProfile, Chat, ChatFolder, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
@@ -30,6 +30,7 @@ from ..services import web as web_service
 from ..services.streaming import request_stop, sse, stream_reply
 from ..translate import service as translate_service
 from . import attachments as attachments_router
+from . import folders as folders_router
 from . import memories as memories_router
 from . import settings as settings_router
 from .deps import SessionDep
@@ -307,7 +308,24 @@ async def _research(provider, model, question: str, reply_id: str, sources: dict
         streaming_service._stops.pop(reply_id, None)
 
 
-async def _find_sources(engine, indexer, question: str, k: int) -> dict:
+def _project(session, chat: Chat) -> ChatFolder | None:
+    """The chat's folder when it acts as a project (instructions or chosen documents)."""
+    if chat.kind != "chat" or not chat.folder_id:
+        return None
+    folder = session.get(ChatFolder, chat.folder_id)
+    if folder is None or (not folder.instructions and folder.document_ids_json is None):
+        return None
+    return folder
+
+
+def _with_project(system_prompt: str, project: ChatFolder | None) -> str:
+    if project is None or not project.instructions:
+        return system_prompt
+    block = f'Instructions of the project "{project.name}":\n{project.instructions}'
+    return f"{system_prompt}\n\n{block}" if system_prompt else block
+
+
+async def _find_sources(engine, indexer, question: str, k: int, documents: list[str] | None = None) -> dict:
     """Excerpts for "Use my documents". Any problem is reported, never stops the reply."""
     from ..rag import deps
 
@@ -315,7 +333,7 @@ async def _find_sources(engine, indexer, question: str, k: int) -> dict:
         return {"items": [], "error": "RAG_EXTRA_MISSING"}
     try:
         with Session(engine) as s:
-            items = await indexer.search(s, question, k)
+            items = await indexer.search(s, question, k, documents)
     except AppError as e:
         return {"items": [], "error": e.code}
     return {"items": items, "error": None}
@@ -449,8 +467,11 @@ def _start_reply(
     # Lao pivot translation: a Lao question goes to the model in English or Thai, and the answer
     # comes back translated to Lao (both texts are kept).
     pivot = {"lang": chat.pivot_lang if chat.kind == "chat" and translate_service.is_lao(parent.content) else ""}
+    project = _project(session, chat)  # Phase 11 item 86: the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
+        system_prompt=_with_project(chat.system_prompt, project),
+        summary=chat.summary,
+        summary_upto_id=chat.summary_upto_id,
     )
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
@@ -532,7 +553,8 @@ def _start_reply(
                         summaries.save_summary(s, chat_id, text, upto.id)
                     snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
         if want_knowledge:
-            sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k))
+            docs = folders_router.document_ids(project) if project else None
+            sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k, docs))
         if want_web and research_state["on"]:
             # Phase 11 item 84: planned searches and notes from every page read; Stop works between steps
             async for event in _research(provider, model, question, reply_id, sources, research_state):
@@ -713,8 +735,11 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
 
     path = chat_tree.path_to(session, msg.id)
     snap_path = [_snapshot(m) for m in path]
+    project = _project(session, chat)  # Phase 11 item 86: the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=chat.system_prompt, summary=chat.summary, summary_upto_id=chat.summary_upto_id
+        system_prompt=_with_project(chat.system_prompt, project),
+        summary=chat.summary,
+        summary_upto_id=chat.summary_upto_id,
     )
     settings = settings_router.read_all(session)
     parent = chat_tree.get_message(session, msg.parent_id)

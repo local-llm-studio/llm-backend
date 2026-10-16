@@ -153,22 +153,29 @@ class Indexer:
             self._tasks.pop(document_id, None)
             self.progress.pop(document_id, None)
 
-    async def search(self, session: Session, question: str, k: int) -> list[dict]:
-        """The k excerpts nearest to the question, from documents indexed with the current model."""
+    async def search(self, session: Session, question: str, k: int, documents: list[str] | None = None) -> list[dict]:
+        """The k excerpts nearest to the question, from documents indexed with the current model
+        (only from `documents` when given: a project's chosen documents)."""
+        if documents is not None and not documents:
+            return []
         provider_name, model = embed_settings(session)
         if not model:
             raise AppError("EMBED_MODEL_NOT_SET")
         provider = get_provider(provider_name, session)
         vector = (await self._embed(provider, model, [question]))[0]
-        hits = await asyncio.to_thread(self.store.search, vector, k * 3)  # extra, for filtered-out ones
+        # extra, for filtered-out ones (many more when only some documents count)
+        hits = await asyncio.to_thread(self.store.search, vector, k * 3 if documents is None else k * 30)
         if not hits:
             return []
         ids = [cid for cid, _ in hits]
-        rows = session.exec(
+        query = (
             select(Chunk, Document)
             .join(Document, Document.id == Chunk.document_id)  # type: ignore[arg-type]
             .where(col(Chunk.id).in_(ids), Document.status == "ready", Document.embed_model == model)
-        ).all()
+        )
+        if documents is not None:
+            query = query.where(col(Document.id).in_(documents))
+        rows = session.exec(query).all()
         by_id = {c.id: (c, d) for c, d in rows}
         out = []
         for cid, distance in hits:

@@ -2,12 +2,14 @@
 (chats.folder_id, set with PATCH /api/chats/{id}). Deleting a folder keeps its chats: they move out
 of it."""
 
+import json
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import col, select, update
 
 from ..errors import AppError
-from ..models import Chat, ChatFolder
+from ..models import Chat, ChatFolder, Document
 from .deps import SessionDep
 
 router = APIRouter()
@@ -25,8 +27,37 @@ class FolderBody(BaseModel):
         return v
 
 
+class FolderPatch(BaseModel):
+    """Rename, or set the project: instructions and the documents its chats search."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    instructions: str | None = Field(default=None, max_length=4000)
+    document_ids: list[str] | None = Field(default=None, max_length=500)
+    all_documents: bool | None = None  # True: back to every document
+
+    @field_validator("name")
+    @classmethod
+    def _trimmed(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("empty")
+        return v
+
+
+def document_ids(f: ChatFolder) -> list[str] | None:
+    return json.loads(f.document_ids_json) if f.document_ids_json else None
+
+
 def folder_dict(f: ChatFolder) -> dict:
-    return {"id": f.id, "name": f.name, "created_at": f.created_at.isoformat()}
+    return {
+        "id": f.id,
+        "name": f.name,
+        "created_at": f.created_at.isoformat(),
+        "instructions": f.instructions,
+        "document_ids": document_ids(f),
+    }
 
 
 def get_folder(session, folder_id: str) -> ChatFolder:
@@ -51,9 +82,17 @@ def create_folder(body: FolderBody, session: SessionDep) -> dict:
 
 
 @router.patch("/api/folders/{folder_id}")
-def rename_folder(folder_id: str, body: FolderBody, session: SessionDep) -> dict:
+def update_folder(folder_id: str, body: FolderPatch, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
-    folder.name = body.name
+    if body.name is not None:
+        folder.name = body.name
+    if body.instructions is not None:
+        folder.instructions = body.instructions.strip()
+    if body.all_documents:
+        folder.document_ids_json = None
+    elif body.document_ids is not None:
+        known = {d.id for d in session.exec(select(Document).where(col(Document.id).in_(body.document_ids)))}
+        folder.document_ids_json = json.dumps([i for i in dict.fromkeys(body.document_ids) if i in known])
     session.add(folder)
     session.commit()
     session.refresh(folder)

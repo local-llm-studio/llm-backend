@@ -63,6 +63,10 @@ class ChatFolder(SQLModel, table=True):
     __tablename__ = "chat_folders"
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
+    # Phase 11 projects: added to the system prompt of its chats; the Knowledge documents its
+    # chats search (JSON list of ids; None: all documents)
+    instructions: str = ""
+    document_ids_json: str | None = None
     created_at: datetime = Field(default_factory=now)
 
 
