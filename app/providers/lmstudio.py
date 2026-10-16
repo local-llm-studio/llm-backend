@@ -24,6 +24,7 @@ from .base import (
     PullProgress,
     ToolCallRequest,
     parse_arguments,
+    without_thinking,
 )
 
 POLL_SECONDS = 1.0
@@ -192,6 +193,8 @@ class LMStudioProvider(Provider):
             body["temperature"] = params.temperature
         if params.max_tokens is not None:
             body["max_tokens"] = params.max_tokens
+        if params.think == "off":
+            body["messages"] = without_thinking(messages)
         if tools:
             body["tools"] = tools
         usage = None

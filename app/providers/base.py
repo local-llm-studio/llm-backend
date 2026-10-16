@@ -58,10 +58,23 @@ class ChatParams:
     temperature: float | None = None
     max_tokens: int | None = None
     num_ctx: int | None = None
+    think: str | None = None  # Phase 12: "off" asks the model not to think first; None: its own way
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ChatParams":
-        return cls(**{k: d.get(k) for k in ("temperature", "max_tokens", "num_ctx")})
+        return cls(**{k: d.get(k) for k in ("temperature", "max_tokens", "num_ctx", "think")})
+
+
+NO_THINK = "/no_think"  # the Qwen3 soft switch: answer without a thinking part
+
+
+def without_thinking(messages: list[dict]) -> list[dict]:
+    """The messages with the no-thinking switch in the system message (models that do not know
+    it ignore one short line)."""
+    if messages and messages[0].get("role") == "system":
+        first = messages[0]
+        return [{**first, "content": f"{first.get('content') or ''}\n\n{NO_THINK}"}, *messages[1:]]
+    return [{"role": "system", "content": NO_THINK}, *messages]
 
 
 @dataclass

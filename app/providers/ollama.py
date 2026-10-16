@@ -22,6 +22,7 @@ from .base import (
     PullProgress,
     ToolCallRequest,
     parse_arguments,
+    without_thinking,
 )
 
 
@@ -76,6 +77,10 @@ class OllamaProvider(Provider):
         body: dict = {"model": model, "messages": messages, "stream": True}
         if options:
             body["options"] = options
+        if params.think == "off":
+            body["messages"] = without_thinking(messages)
+            if "thinking" in await self._capabilities_or_none(model):
+                body["think"] = False  # only models that can think accept the field
         if tools:
             body["tools"] = tools
         try:
@@ -118,6 +123,12 @@ class OllamaProvider(Provider):
 
     def user_message_with_images(self, text: str, images: list[tuple[str, str]]) -> dict:
         return {"role": "user", "content": text, "images": [data for _mime, data in images]}
+
+    async def _capabilities_or_none(self, model: str) -> list[str]:
+        try:
+            return await self._capabilities(model)
+        except AppError:
+            return []
 
     async def _capabilities(self, model: str) -> list[str]:
         try:

@@ -82,6 +82,12 @@ def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     rules = {"temperature": (float, 0.0, 2.0), "max_tokens": (int, 1, 1_000_000), "num_ctx": (int, 256, 10_000_000)}
     for key, value in params.items():
+        if key == "think":  # Phase 12: "off" or none (the model's own way)
+            if value not in (None, "auto", "off"):
+                raise AppError("INVALID_PARAM", key=key)
+            if value == "off":
+                out[key] = value
+            continue
         if key not in rules:
             raise AppError("INVALID_PARAM", key=key)
         if value is None:
