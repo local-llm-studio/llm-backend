@@ -2,7 +2,8 @@
 
 T0 read only, inside the allowed folders: list_dir, find_files, read_text_file.
 T1 open things for the user (nothing comes back to the model): open_app, open_url,
-web_search, youtube_search; youtube_play (the first video's title comes back, untrusted).
+web_search, youtube_search; youtube_play (the first video's title comes back, untrusted);
+web_results (search results come back, untrusted).
 
 Every path is resolved with paths.resolve_in_roots() in preview() (what the dialog shows) and
 again in run(), just before acting.
@@ -18,7 +19,8 @@ import re
 import stat
 import sys
 import webbrowser
-from urllib.parse import quote_plus, urlsplit, urlunsplit
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, quote_plus, urlsplit, urlunsplit
 
 import httpx
 
@@ -623,5 +625,122 @@ register(
         preview=_spotify_preview,
         timeout=25.0,
         enabled=_spotify_on,
+    )
+)
+
+
+# --- web_results: search results the model may read and recommend (T-15) -------------------
+
+DDG_URL = "https://html.duckduckgo.com/html/"
+MAX_RESULTS = 8
+
+
+class _ResultsParser(HTMLParser):
+    """Titles, links and snippets from DuckDuckGo's HTML results page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: list[dict] = []
+        self._field: str | None = None  # "title" or "snippet" while inside that link
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "a":
+            return
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        if "result__a" in classes:
+            self.items.append({"title": "", "url": a.get("href") or "", "snippet": ""})
+            self._field = "title"
+        elif "result__snippet" in classes and self.items:
+            self._field = "snippet"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self._field = None
+
+    def handle_data(self, data: str) -> None:
+        if self._field and self.items:
+            self.items[-1][self._field] += data
+
+
+def _result_url(href: str) -> str | None:
+    """The real address behind a result link (DuckDuckGo wraps it as /l/?uddg=...); None for
+    ads and anything that is not a public http(s) address."""
+    if href.startswith("//"):
+        href = "https:" + href
+    parts = urlsplit(href)
+    if parts.hostname and parts.hostname.endswith("duckduckgo.com"):
+        if parts.path != "/l/":
+            return None  # ads go through /y.js
+        href = (parse_qs(parts.query).get("uddg") or [""])[0]
+    try:
+        return check_url(href)
+    except AppError:
+        return None
+
+
+def search_results(page: str) -> list[dict]:
+    parser = _ResultsParser()
+    parser.feed(page)
+    out: list[dict] = []
+    for item in parser.items:
+        url = _result_url(item["url"])
+        if url is None or any(r["url"] == url for r in out):
+            continue
+        out.append(
+            {
+                "title": " ".join(item["title"].split())[:200],
+                "url": url,
+                "snippet": " ".join(item["snippet"].split())[:300],
+            }
+        )
+        if len(out) == MAX_RESULTS:
+            break
+    return out
+
+
+def _results_preview(args: dict, ctx: ToolContext) -> dict:
+    q = " ".join(args["query"].split())
+    if not q:
+        raise AppError("INVALID_TOOL_ARGS", field="query", reason="length")
+    return {"query": q, "engine": "DuckDuckGo"}
+
+
+async def _results_page(query: str) -> str:
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en"}
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, headers=headers) as client:
+            r = await client.get(DDG_URL, params={"q": query})
+    except httpx.HTTPError as e:
+        raise AppError("WEB_SEARCH_FAILED", reason="search_network") from e
+    if r.status_code != 200:
+        raise AppError("WEB_SEARCH_FAILED", reason="search_http", http=r.status_code)
+    return r.text[:MAX_PAGE_BYTES]
+
+
+async def _results_run(args: dict, ctx: ToolContext) -> str:
+    q = _results_preview(args, ctx)["query"]
+    results = search_results(await _results_page(q))
+    if not results:
+        return "No results were found for this search."
+    lines = [
+        "Search results (from DuckDuckGo). Recommend only links listed here, copied exactly; never make up a link."
+    ]
+    for i, r in enumerate(results, 1):
+        lines.append(f"{i}. {r['title']}\n   {r['url']}" + (f"\n   {r['snippet']}" if r["snippet"] else ""))
+    return "\n".join(lines)
+
+
+register(
+    Tool(
+        "web_results",
+        "T1",
+        "Search the web and get the results back (titles, links, short text), so you can answer "
+        "with links to recommend. Use it when the user asks you to find places, shops, pages or "
+        "information. Only the search text is sent.",
+        _obj(query={"type": "string", "maxLength": 300}),
+        run=_results_run,
+        preview=_results_preview,
+        timeout=25.0,
     )
 )

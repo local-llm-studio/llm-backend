@@ -218,3 +218,59 @@ async def test_a_user_protected_folder_inside_a_root_is_refused(tmp_path):
     with pytest.raises(AppError) as e:
         await REGISTRY["read_text_file"].run({"path": str(root / "private" / "a.txt")}, ctx)
     assert e.value.params["reason"] == "protected"
+
+
+# --- web_results ----------------------------------------------------------------------------
+
+VET = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fvet.example.la%2Fspay%3Fa%3D1"
+DDG_PAGE = f"""
+<div class="result results_links web-result result--ad">
+  <a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad_domain=x.com&amp;u3=1">Ad</a>
+</div>
+<div class="result results_links web-result">
+  <h2 class="result__title"><a rel="nofollow" class="result__a"
+     href="{VET}&amp;rut=abc">Vet  <b>clinic</b> Vientiane</a></h2>
+  <a class="result__snippet" href="{VET}">Spay and
+     neuter for cats</a>
+</div>
+<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=http%3A%2F%2F192.168.1.1%2F">Router</a></div>
+<div class="result"><a class="result__a" href="{VET}">Same</a></div>
+<div class="result"><a class="result__a" href="https://cats.example.org/">Cats</a></div>
+"""
+
+
+def test_search_results_drop_ads_local_and_repeated_links():
+    out = builtin.search_results(DDG_PAGE)
+    assert out == [
+        {
+            "title": "Vet clinic Vientiane",
+            "url": "https://vet.example.la/spay?a=1",
+            "snippet": "Spay and neuter for cats",
+        },
+        {"title": "Cats", "url": "https://cats.example.org/", "snippet": ""},
+    ]
+
+
+async def test_web_results_return_untrusted_links(monkeypatch):
+    async def page(q):
+        assert q == "ร้านทำหมันแมว ลาว"
+        return DDG_PAGE
+
+    monkeypatch.setattr(builtin, "_results_page", page)
+    tool = REGISTRY["web_results"]
+    assert tool.tier == "T1" and tool.taints is True
+    assert tool.preview({"query": " ร้านทำหมันแมว   ลาว "}, _ctx()) == {
+        "query": "ร้านทำหมันแมว ลาว",
+        "engine": "DuckDuckGo",
+    }
+    out = await tool.run({"query": "ร้านทำหมันแมว ลาว"}, _ctx())
+    assert "1. Vet clinic Vientiane\n   https://vet.example.la/spay?a=1" in out and "never make up a link" in out
+    assert "192.168" not in out and "y.js" not in out
+
+
+@respx.mock
+async def test_web_results_report_a_failed_search():
+    respx.get(builtin.DDG_URL).mock(return_value=httpx.Response(202, text="rate limited"))
+    with pytest.raises(AppError) as e:
+        await REGISTRY["web_results"].run({"query": "x"}, _ctx())
+    assert e.value.code == "WEB_SEARCH_FAILED" and e.value.params == {"reason": "search_http", "http": 202}

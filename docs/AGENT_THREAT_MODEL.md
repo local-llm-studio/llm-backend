@@ -5,7 +5,7 @@ chosen folders, and run commands. The model only proposes tool calls; the backen
 them and executes only what these rules allow or the user approves. This document was
 approved on 2026-10-08, before any agent code was written (PROMPT.md item 23). The Phase 10
 additions (tasks, grep_files, edit_file, snapshots and undo, compaction; marked "Phase 10") were
-approved on 2026-10-16, before their code was written. The Auto mode, `youtube_play` and `spotify_play` additions (marked "Auto mode")
+approved on 2026-10-16, before their code was written. The Auto mode, `youtube_play`, `spotify_play` and `web_results` additions (marked "Auto mode")
 were approved on 2026-10-16, before their code was written.
 
 ## 1. What is protected
@@ -17,8 +17,8 @@ were approved on 2026-10-16, before their code was written.
 4. **The system:** Windows folders, Program Files, the registry, system settings, installed
    software, credentials (browser passwords, cookies, SSH keys, `.env` files outside the roots).
 5. **Privacy:** chat content and file content never leave the PC. The only exceptions are the
-   optional `web_fetch` tool, URLs the user approves opening, and the search text of `youtube_play` and `spotify_play`
-   (sent by the backend to YouTube or the Spotify Web API, the same text their search pages would send).
+   optional `web_fetch` tool, URLs the user approves opening, and the search text of `youtube_play`, `spotify_play` and `web_results`
+   (sent by the backend to YouTube, the Spotify Web API or DuckDuckGo, the same text their search pages would send).
 6. **The user's accounts and other people:** no email, messages, purchases or payments.
 
 ## 2. Trust boundaries
@@ -36,7 +36,7 @@ were approved on 2026-10-16, before their code was written.
 |---|---|---|
 | T-1 | **The model makes a mistake** (wrong file, wrong tool, invented path) | Deny by default. Fixed risk tiers in code. Every argument is validated against a strict JSON schema; unknown fields are rejected. T2 and T3 always ask. The dialog shows what the **backend** will run (resolved absolute path, final URL, exact command), not the model's description. Overwrites show a diff. Delete goes to the Recycle Bin, one path per call. |
 | T-2 | **Voice misrecognition** ("delete" heard instead of "list") | Turns that start from voice are flagged on the user message. In those turns, T1 always asks, even when "allow for this chat" is on. T0 auto-allow still applies, because reading cannot change anything. |
-| T-3 | **Prompt injection** from files, command output, web pages or file names | Every tool result is wrapped as `<untrusted_tool_result>` with a system instruction never to follow instructions found in it. **Taint rule:** once any tool result enters the turn, every later call in that turn asks, including T0 and "allow for this chat". No tool sends data off the machine except `web_fetch`, which is T3 and off by default. Phase 10: `grep_files` results are untrusted like any tool result, and a compaction summary made from tainted content stays tainted (taint never resets inside a task). `open_url` and the searches return nothing to the model. Auto mode: `open_app`, `open_url`, `web_search` and `youtube_search` return a fixed text written by the backend, so they do not taint; `youtube_play` and `spotify_play` return a title from YouTube or Spotify, so they taint. Approval cannot come from model text (see T-9). |
+| T-3 | **Prompt injection** from files, command output, web pages or file names | Every tool result is wrapped as `<untrusted_tool_result>` with a system instruction never to follow instructions found in it. **Taint rule:** once any tool result enters the turn, every later call in that turn asks, including T0 and "allow for this chat". No tool sends data off the machine except `web_fetch`, which is T3 and off by default. Phase 10: `grep_files` results are untrusted like any tool result, and a compaction summary made from tainted content stays tainted (taint never resets inside a task). `open_url` and the searches return nothing to the model. Auto mode: `open_app`, `open_url`, `web_search` and `youtube_search` return a fixed text written by the backend, so they do not taint; `youtube_play` and `spotify_play` return a title from YouTube or Spotify, and `web_results` returns search results (titles, links, snippets from DuckDuckGo, links checked like `open_url`, ads dropped, at most 8), so they taint. Approval cannot come from model text (see T-9). |
 | T-4 | **Path traversal** (`..`, absolute paths outside roots, `C:` drive-relative paths) | A single `resolve_in_roots(path)` function: join to a root, `os.path.realpath` (strict), then check that the result is equal to or under a root, comparing with `os.path.normcase`. Applied on every call and again just before acting (re-check closes a time-of-check race). |
 | T-5 | **Symlinks and junctions** leaving the roots | `realpath` follows symlinks and junctions, and the result must still be inside a root. During `find_files` and `list_dir`, entries whose real path leaves the roots are skipped and not followed. Reparse points are detected with `os.lstat` and `st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT`. |
 | T-6 | **Special Windows paths** | Rejected: UNC paths (`\\server\…`), `\\?\` and `\\.\` prefixes, device names (CON, NUL, COM1–9, LPT1–9, with any extension), alternate data streams (`:` after the drive letter), trailing dots or spaces, and paths over 260 characters unless inside a root. Network drives are rejected by checking that `GetDriveTypeW` is fixed or removable. |
@@ -54,7 +54,7 @@ were approved on 2026-10-16, before their code was written.
 | Tier | Tools | Strongest policy allowed |
 |---|---|---|
 | T0 | list_dir, find_files, read_text_file; Phase 10: grep_files, update_plan (no side effects, does not taint) | Auto-allow (asks once the turn is tainted). update_plan is always allowed: it reads nothing and changes no file, it only stores the model's checklist on the task, and it is offered in tasks only. Auto mode: no asking, also in tainted turns |
-| T1 | open_app, open_url, web_search, youtube_search; Auto mode: youtube_play, spotify_play (only with Spotify app keys) | "Allow for this chat" (asks in voice turns and tainted turns); Auto mode: no asking except in tainted turns |
+| T1 | open_app, open_url, web_search, youtube_search; Auto mode: youtube_play, spotify_play (only with Spotify app keys), web_results | "Allow for this chat" (asks in voice turns and tainted turns); Auto mode: no asking except in tainted turns |
 | T2 | create_file, write_file, copy, move, rename; Phase 10: edit_file | "Allow for this chat within one chosen folder"; in a task, "allow edits in this task's folder" (diff still shown for overwrites and edits) |
 | T3 | delete (Recycle Bin), run_command, web_fetch | Always ask, every time |
 
