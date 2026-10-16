@@ -112,7 +112,7 @@ CHOICES = {
     "ui.language": {"en", "lo", "th"},
     "ui.theme": {"system", "light", "dark"},
     "ui.mode": {"chat", "studio"},
-    "ui.page.chat": {"chat", "memory", "knowledge", "review", "models"},
+    "ui.page.chat": {"chat", "memory", "knowledge", "review", "models", "customize"},
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
