@@ -71,6 +71,17 @@ class ChatFolder(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
+class Prompt(SQLModel, table=True):
+    """A saved prompt (Phase 12 item 95): put into the message box with "/" or the Prompts button."""
+
+    __tablename__ = "prompts"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    title: str
+    text: str
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
 class Message(SQLModel, table=True):
     __tablename__ = "messages"
     id: str = Field(default_factory=new_id, primary_key=True)

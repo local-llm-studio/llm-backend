@@ -39,6 +39,7 @@ from .routers import (
     knowledge,
     memories,
     myai,
+    prompts,
     providers,
     review,
     sandbox,
@@ -201,6 +202,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(compare.router)
     app.include_router(knowledge.router)
     app.include_router(agent.router)
+    app.include_router(prompts.router)
     app.include_router(sandbox.router)
     app.include_router(stats.router)
     app.include_router(backup.router)
