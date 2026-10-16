@@ -40,6 +40,8 @@ DEFAULTS: dict[str, Any] = {
     "chat.auto_title": True,
     # Phase 11: new chats start with "Search the web" on (the model decides per question)
     "chat.web_search": True,
+    # how answers are laid out: "rich" (tables, lists, headings when they help) or "plain"
+    "chat.answer_style": "rich",
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
     # Knowledge page: one embedding model for all documents
@@ -122,6 +124,7 @@ CHOICES = {
     "voices.read_chars_per_s": {6, 8, 10, 12, 15},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
+    "chat.answer_style": {"rich", "plain"},
     "backup.schedule": {"off", "daily", "weekly"},
     "backup.keep": {3, 7, 14, 30},
     "training.min_records": {10, 20, 50, 100, 200},

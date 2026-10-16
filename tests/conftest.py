@@ -47,5 +47,13 @@ def client(cfg: Settings):
         # Most tests count provider calls exactly; auto-titles add one. test_summaries turns it on.
         # Memory proposals add a note to every system prompt; test_memories turns it on.
         # Web search adds a step before every reply; test_web_search and test_research turn it on.
-        c.patch("/api/settings", json={"chat.auto_title": False, "memory.propose": False, "chat.web_search": False})
+        c.patch(
+            "/api/settings",
+            json={
+                "chat.auto_title": False,
+                "memory.propose": False,
+                "chat.web_search": False,
+                "chat.answer_style": "plain",
+            },
+        )
         yield c

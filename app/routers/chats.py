@@ -21,8 +21,8 @@ from ..models import AIProfile, Chat, ChatFolder, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
+from ..services import answer_style, chat_tree, chatlogs, corrections, summaries
 from ..services import attachments as attachment_service
-from ..services import chat_tree, chatlogs, corrections, summaries
 from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services import streaming as streaming_service
@@ -488,6 +488,8 @@ def _start_reply(
         history = corrections.with_examples(history, matches)
         history = rag_prompt.with_excerpts(history, [i for i in sources["items"] if i.get("kind") != "web"])
         history = web_service.with_pages(history, sources["items"])
+        if is_chat:
+            history = answer_style.with_style(history, settings["chat.answer_style"])
         if research_state["on"] and history and history[0]["role"] == "system":
             report = f"{history[0]['content']}\n\n{web_service.REPORT_INSTRUCTION}"
             history = [{"role": "system", "content": report}, *history[1:]]
