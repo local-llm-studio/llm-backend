@@ -1,5 +1,6 @@
 """Image generation (PHASE12.md item 99): setup in Settings, and pictures in a chat."""
 
+import json
 import logging
 import random
 import re
@@ -104,6 +105,7 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     session.commit()
     reply_id, provider_name, llm = reply.id, chat.provider, chat.model
     prompt = body.prompt.strip()
+    still_loaded = None  # the chat model, when it could not be taken out of graphics memory
     if provider_name and llm:
         try:
             provider = get_provider(provider_name, session)
@@ -111,8 +113,10 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
             # a small GPU cannot hold the chat model and the picture model together
             if provider.capabilities().can_unload:
                 await provider.unload(llm)
+            else:
+                still_loaded = llm
         except AppError:
-            pass
+            still_loaded = llm
     started = time.monotonic()
     seed = body.seed if body.seed is not None else random.randint(0, 2**31 - 1)
     async with setup.lock:
@@ -135,6 +139,11 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
                 msg.content += f"\n\nPrompt: {prompt}"  # what the picture model was given
         else:
             msg.status, msg.error_code = "error", error.code if error else "IMAGE_FAILED"
+            params = {**(error.params if error else {}), **({"chat_model": still_loaded} if still_loaded else {})}
+            if params:
+                # what the picture program said, shown with the error (and in the log)
+                msg.error_params_json = json.dumps(params, ensure_ascii=False, default=str)
+                log.warning("Picture failed: %s %s", error.code if error else "IMAGE_FAILED", params)
         s.add(msg)
         s.commit()
         from .chats import chat_detail

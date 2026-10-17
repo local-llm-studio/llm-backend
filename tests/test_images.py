@@ -112,3 +112,32 @@ def test_a_thai_request_is_drawn_from_an_english_description(client, monkeypatch
     question, answer = out["messages"][-2:]
     assert question["content"] == "สร้างรูปแมวน่ารัก"
     assert answer["content"].endswith("Prompt: a cute cat, soft light")
+
+
+def test_a_failed_picture_keeps_what_the_program_said(client, monkeypatch):
+    async def fail(*a):
+        raise AppError("IMAGE_FAILED", reason="image_program", detail="ggml_vulkan: out of memory")
+
+    monkeypatch.setattr(images, "engine_installed", lambda d: True)
+    monkeypatch.setattr(images, "installed_models", lambda d: ["sd15"])
+    monkeypatch.setattr(images, "generate", fail)
+    chat = client.post("/api/chats").json()
+    out = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "a cat"}).json()
+    answer = out["messages"][-1]
+    assert answer["status"] == "error" and answer["error_code"] == "IMAGE_FAILED"
+    assert answer["error_params"] == {"reason": "image_program", "detail": "ggml_vulkan: out of memory"}
+
+
+@respx.mock
+def test_a_chat_model_that_could_not_be_unloaded_is_named_on_failure(client, monkeypatch):
+    async def fail(*a):
+        raise AppError("IMAGE_FAILED", reason="image_program", detail="out of memory")
+
+    monkeypatch.setattr(images, "engine_installed", lambda d: True)
+    monkeypatch.setattr(images, "installed_models", lambda d: ["sd15"])
+    monkeypatch.setattr(images, "generate", fail)
+    respx.post("http://localhost:11434/api/generate").respond(500, json={"error": "busy"})
+    chat = client.post("/api/chats").json()
+    client.patch(f"/api/chats/{chat['id']}", json={"provider": "ollama", "model": "a:1b"})
+    out = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "a cat"}).json()
+    assert out["messages"][-1]["error_params"]["chat_model"] == "a:1b"

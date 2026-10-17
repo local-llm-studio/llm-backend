@@ -177,6 +177,7 @@ class Message(SQLModel, table=True):
     reasoning_ms: int | None = None  # first to last reasoning piece, measured
     first_token_ms: int | None = None  # request to the first piece (model load + reading the prompt)
     load_ms: int | None = None  # Phase 13: loading the model, when the provider says (Ollama)
+    error_params_json: str | None = None  # the error's details (e.g. why a picture failed)
     prompt_parts_json: str | None = None  # Phase 13: characters per part of the prompt, and what was cut
     created_at: datetime = Field(default_factory=now)
 

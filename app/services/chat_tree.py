@@ -79,6 +79,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "completion_tokens": m.completion_tokens,
         "rating": m.rating,
         "error_code": m.error_code,
+        "error_params": json.loads(m.error_params_json) if m.error_params_json else None,
         "corrections_used": m.corrections_used,
         "sources": json.loads(m.sources_json) if m.sources_json else None,
         "input_source": m.input_source,

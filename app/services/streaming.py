@@ -210,6 +210,9 @@ def _finish(
         "duration_ms": duration_ms,
         "tokens_per_sec": round(tps, 1) if tps else None,
         "error_code": error.code if error else None,
+        "error_params_json": json.dumps(error.params, ensure_ascii=False, default=str)
+        if error and error.params
+        else None,
         "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens,
         "first_token_ms": int((first_token_at - started) * 1000) if first_token_at else None,
