@@ -92,7 +92,7 @@ def test_large_project_documents_are_searched(client):
     folder = client.post("/api/folders", json={"name": "Farm"}).json()
     client.patch(f"/api/folders/{folder['id']}", json={"document_ids": [doc]})
     url = _chat_in(client, folder["id"])
-    client.patch(url, json={"use_knowledge": True, "params": {"num_ctx": 1024}})  # room for ~800 characters
+    client.patch(url, json={"use_knowledge": True, "params": {"num_ctx": 2048}})  # whole: ~1,600 characters
     events = sse_events(client.post(f"{url}/messages", json={"content": "rice?"}).text)
     sources = next(d for e, d in events if e == "start")["assistant_message"]["sources"]
     assert not sources.get("whole") and all(i["part"] >= 1 for i in sources["items"])

@@ -14,5 +14,8 @@ def get_provider(name: str | None, session: Session) -> Provider:
 
     if name not in PROVIDERS:
         raise AppError("UNKNOWN_PROVIDER", provider=name or "")
-    base_url = read_all(session)[f"providers.{name}.base_url"]
-    return PROVIDERS[name](base_url)
+    values = read_all(session)
+    provider = PROVIDERS[name](values[f"providers.{name}.base_url"])
+    if name == "ollama":
+        provider.keep_alive = values["providers.ollama.keep_alive"]  # type: ignore[attr-defined]
+    return provider

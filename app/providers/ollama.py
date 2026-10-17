@@ -28,6 +28,8 @@ from .base import (
 
 class OllamaProvider(Provider):
     name = "ollama"
+    # Phase 13: sent as keep_alive with each chat (setting providers.ollama.keep_alive); None: Ollama's own 5m
+    keep_alive: str | None = None
 
     def capabilities(self) -> Capabilities:
         # pull: POST /api/pull, delete: DELETE /api/delete, loaded: GET /api/ps,
@@ -75,6 +77,8 @@ class OllamaProvider(Provider):
             if v is not None
         }
         body: dict = {"model": model, "messages": messages, "stream": True}
+        if self.keep_alive:
+            body["keep_alive"] = self.keep_alive  # Phase 13: how long the model stays loaded after
         if options:
             body["options"] = options
         if params.think == "off":
@@ -105,11 +109,13 @@ class OllamaProvider(Provider):
                     if data.get("done"):
                         count, duration = data.get("eval_count"), data.get("eval_duration")
                         tps = count / (duration / 1e9) if count and duration else None
+                        load = data.get("load_duration")  # nanoseconds; small when it was loaded already
                         yield ChatEvent(
                             done=True,
                             prompt_tokens=data.get("prompt_eval_count"),
                             completion_tokens=count,
                             tokens_per_sec=tps,
+                            extra={"load_ms": int(load / 1e6)} if load else {},
                         )
         except httpx.HTTPError as e:
             raise self.unreachable() from e

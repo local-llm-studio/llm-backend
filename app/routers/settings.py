@@ -32,6 +32,8 @@ DEFAULTS: dict[str, Any] = {
     "ui.chat_panel": True,
     "providers.ollama.base_url": "http://localhost:11434",
     "providers.lmstudio.base_url": "http://localhost:1234",
+    # Phase 13: how long Ollama keeps the chat model loaded after a reply (loading it again is slow)
+    "providers.ollama.keep_alive": "30m",
     "storage.save_to_files": True,
     "chat.last_system_prompt": "",
     "chat.last_provider": "ollama",
@@ -115,6 +117,7 @@ CHOICES = {
     "ui.theme": {"system", "light", "dark"},
     "ui.mode": {"chat", "studio"},
     "ui.page.chat": {"chat", "projects", "memory", "knowledge", "review", "models", "customize"},
+    "providers.ollama.keep_alive": {"5m", "30m", "2h", "24h"},
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never

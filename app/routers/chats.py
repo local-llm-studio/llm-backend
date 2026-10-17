@@ -22,7 +22,7 @@ from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
 from ..rag import whole as rag_whole
-from ..services import answer_style, chat_tree, chatlogs, corrections, summaries
+from ..services import answer_style, chat_tree, chatlogs, corrections, prompt_budget, summaries
 from ..services import attachments as attachment_service
 from ..services import followups as followups_service
 from ..services import memory as memory_service
@@ -447,6 +447,17 @@ async def _translate_back(engine, translator, reply_id: str, lang: str) -> dict:
     return {"message_id": reply_id, "error": None}
 
 
+def _save_prompt_parts(engine, reply_id: str, info: dict, start: dict) -> None:
+    """Phase 13: what the prompt was made of, kept with the answer (and sent with "start")."""
+    with Session(engine) as s:
+        msg = s.get(Message, reply_id)
+        if msg:
+            msg.prompt_parts_json = json.dumps(info)
+            s.add(msg)
+            s.commit()
+    start["assistant_message"]["prompt_parts"] = info
+
+
 def _take_proposals(engine, reply_id: str) -> list[str] | None:
     """Move <remember> facts out of the saved answer into memory_proposals (nothing is saved as a
     memory). None when the reply had none."""
@@ -488,10 +499,13 @@ def _start_reply(
     # Attachments: document text goes into its message (untrusted, labeled); images only with
     # the newest user message, and only if the model can see them (checked in prepare()).
     files = attachments_router.for_messages(session, [m.id for m in path if m.role == "user"])
+    doc_chars: dict[str, int] = {}  # attached document text per message (prompt parts)
     for m in snap_path:
         docs = [(a.filename, a.text or "") for a in files.get(m.id, []) if a.kind == "document"]
         if docs:
-            m.content = f"{m.content}\n\n{attachment_service.documents_block(docs)}"
+            block = attachment_service.documents_block(docs)
+            doc_chars[m.id] = len(block) + 2
+            m.content = f"{m.content}\n\n{block}"
     images = [
         (a.mime, request.app.state.cfg.data_dir / a.path, a.filename)
         for a in files.get(parent.id, [])
@@ -514,22 +528,40 @@ def _start_reply(
     facts = memories_router.enabled_facts(session) if want_memory else []
 
     def build_history() -> list[dict]:
+        # Phase 13: each part's size is recorded (shown under the answer), and reference text is
+        # cut to what still fits the context when its size is known
+        parts = dict.fromkeys(prompt_budget.PARTS, 0)
         recent = summaries.history_with_summary(snap_chat, snap_path)
         history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)
+        parts["system"] = prompt_budget.system_chars(history)
+        parts["attachments"] = sum(doc_chars.get(m.id, 0) for m in recent)
+        parts["conversation"] = max(0, prompt_budget.message_chars(history) - parts["attachments"])
+
+        def grow(name: str, add) -> None:
+            nonlocal history
+            before = prompt_budget.system_chars(history)
+            history = add(history)
+            parts[name] += prompt_budget.system_chars(history) - before
+
         if want_memory:
-            history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
-        history = corrections.with_examples(history, matches)
-        history = rag_prompt.with_excerpts(
-            history, [i for i in sources["items"] if i.get("kind") != "web"], whole=bool(sources.get("whole"))
-        )
-        history = web_service.with_pages(history, sources["items"])
+            grow("memory", lambda h: memory_service.with_memories(h, facts, propose=settings["memory.propose"]))
+        grow("corrections", lambda h: corrections.with_examples(h, matches))
+        style = settings["chat.answer_style"] if is_chat else "plain"
+        later = (len(answer_style.RICH) if style == "rich" else 0) + len(skill["body"])
+        used = prompt_budget.system_chars(history) + prompt_budget.message_chars(history) + later
+        room = prompt_budget.room_for_references(ctx["limit"], used, params.max_tokens)
+        refs, cut = prompt_budget.fit(sources["items"], room)
+        docs = [i for i in refs if i.get("kind") != "web"]
+        grow("documents", lambda h: rag_prompt.with_excerpts(h, docs, whole=bool(sources.get("whole"))))
+        grow("web", lambda h: web_service.with_pages(h, refs))
         if is_chat:
-            history = answer_style.with_style(history, settings["chat.answer_style"])
+            grow("style", lambda h: answer_style.with_style(h, style))
         if skill["name"]:
-            history = skills_service.with_skill(history, skill["name"], skill["body"])
+            grow("skill", lambda h: skills_service.with_skill(h, skill["name"], skill["body"]))
         if research_state["on"] and history and history[0]["role"] == "system":
             report = f"{history[0]['content']}\n\n{web_service.REPORT_INSTRUCTION}"
-            history = [{"role": "system", "content": report}, *history[1:]]
+            grow("web", lambda h: [{"role": "system", "content": report}, *h[1:]])
+        prompt_info.update(parts=parts, trimmed=cut, context=ctx["limit"])
         if images and history and history[-1]["role"] == "user":
             if vision["ok"]:
                 pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
@@ -557,6 +589,8 @@ def _start_reply(
     # Phase 13: the skills this chat may use (name, description, body) and the one chosen
     skill_rows = [(x.name, x.description, x.body) for x in skills_router.enabled_skills(session)] if is_chat else []
     skill: dict = {"name": None, "body": ""}
+    ctx: dict = {"limit": None}  # the context size in tokens, when known (prepare)
+    prompt_info: dict = {}
     voice = parent.input_source == "voice"
     reply = Message(
         chat_id=chat.id,
@@ -588,6 +622,10 @@ def _start_reply(
 
     async def prepare():
         """Before the reply: summarize a long chat, find document excerpts."""
+        try:
+            ctx["limit"] = await summaries.context_limit(provider, model, params)
+        except Exception:  # noqa: BLE001 - unknown: nothing is cut
+            ctx["limit"] = None
         if skill_rows:
             # `/name` picks a skill directly; otherwise the chat's own model chooses (or none)
             chosen = skills_service.forced(question, {n for n, _, _ in skill_rows})
@@ -617,7 +655,7 @@ def _start_reply(
             whole = None
             if docs:
                 with Session(engine) as s:
-                    whole = await rag_whole.whole_documents(s, docs, rag_whole.budget(params.num_ctx))
+                    whole = await rag_whole.whole_documents(s, docs, rag_whole.budget(ctx["limit"] or params.num_ctx))
             if whole:
                 sources.update(items=whole, error=None, whole=True)
             else:
@@ -725,14 +763,19 @@ def _start_reply(
                 extra_roots=project_roots,
             )
             project_folder = project_roots[0] if project_roots else None
-            history = agent_loop.with_instruction(build_history(), cfg, project_folder)
+            built = build_history()
+            history = agent_loop.with_instruction(built, cfg, project_folder)
+            prompt_info["parts"]["agent"] = prompt_budget.system_chars(history) - prompt_budget.system_chars(built)
+            _save_prompt_parts(engine, reply_id, prompt_info, start)
             replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))
         else:
+            history = build_history()
+            _save_prompt_parts(engine, reply_id, prompt_info, start)
             replies = stream_reply(
                 engine,
                 provider,
                 model,
-                build_history(),
+                history,
                 params,
                 reply_id,
                 start,
