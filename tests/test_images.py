@@ -83,3 +83,32 @@ def test_no_picture_without_the_setup_or_with_a_bad_size(client):
     r = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "x"})
     assert r.status_code == 409 and r.json()["error"]["code"] == "IMAGE_NOT_INSTALLED"
     assert client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "x", "size": 999}).status_code == 400
+
+
+@respx.mock
+def test_a_thai_request_is_drawn_from_an_english_description(client, monkeypatch):
+    import json
+
+    from tests.test_knowledge import OLLAMA, ollama_reply
+
+    given = {}
+
+    async def fake(data_dir, key, prompt, negative, size, steps, seed):
+        given["prompt"] = prompt
+        return PNG
+
+    monkeypatch.setattr(images, "engine_installed", lambda d: True)
+    monkeypatch.setattr(images, "installed_models", lambda d: ["sd15"])
+    monkeypatch.setattr(images, "generate", fake)
+    route = respx.post(f"{OLLAMA}/api/chat").mock(
+        return_value=ollama_reply('<think>x</think>\n"a cute cat, soft light"')
+    )
+    respx.post(f"{OLLAMA}/api/generate").respond(json={})  # unloading the chat model
+    chat = client.post("/api/chats").json()
+    client.patch(f"/api/chats/{chat['id']}", json={"provider": "ollama", "model": "a:1b"})
+    out = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "สร้างรูปแมวน่ารัก", "seed": 3}).json()
+    assert given["prompt"] == "a cute cat, soft light"
+    assert json.loads(route.calls[0].request.content)["messages"][1]["content"] == "สร้างรูปแมวน่ารัก"
+    question, answer = out["messages"][-2:]
+    assert question["content"] == "สร้างรูปแมวน่ารัก"
+    assert answer["content"].endswith("Prompt: a cute cat, soft light")

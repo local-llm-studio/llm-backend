@@ -1,6 +1,8 @@
 """Image generation (PHASE12.md item 99): setup in Settings, and pictures in a chat."""
 
+import logging
 import random
+import re
 import time
 
 from fastapi import APIRouter, Request
@@ -17,6 +19,35 @@ from ..services import images as service
 from .deps import SessionDep
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+# Phase 13: the picture models understand English only, so a request in Lao or Thai is first
+# turned into an English picture description by the chat's own model (on this PC).
+PROMPT_WRITER = (
+    "Turn the user's request into a short English description of the picture for an image "
+    "generator: the subject, its look and the style, as comma-separated phrases, at most 40 words. "
+    "Reply with the description only. /no_think"
+)
+PROMPT_TOKENS = 600  # reasoning models may think first
+
+
+async def english_prompt(provider, model: str, text: str) -> str:
+    """The request in English for the picture model; the text itself when it is English already
+    or the chat model cannot help."""
+    if re.fullmatch(r"[\x00-\x7f]*", text):
+        return text
+    try:
+        reply = await provider.complete(
+            model,
+            [{"role": "system", "content": PROMPT_WRITER}, {"role": "user", "content": text[:1000]}],
+            max_tokens=PROMPT_TOKENS,
+        )
+    except AppError:
+        log.warning("Could not write an English picture prompt; drawing the request as written")
+        return text
+    reply = re.sub(r"<think>.*?</think>", "", reply or "", flags=re.S)
+    line = next((ln.strip().strip("\"'`*") for ln in reply.splitlines() if ln.strip()), "")
+    return line[:500] or text
 
 
 class DownloadBody(BaseModel):
@@ -72,10 +103,12 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     session.add(chat)
     session.commit()
     reply_id, provider_name, llm = reply.id, chat.provider, chat.model
-    # a small GPU cannot hold the chat model and the picture model together
+    prompt = body.prompt.strip()
     if provider_name and llm:
         try:
             provider = get_provider(provider_name, session)
+            prompt = await english_prompt(provider, llm, prompt)
+            # a small GPU cannot hold the chat model and the picture model together
             if provider.capabilities().can_unload:
                 await provider.unload(llm)
         except AppError:
@@ -85,7 +118,7 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     async with setup.lock:
         try:
             png = await service.generate(
-                data_dir, body.model, body.prompt.strip(), body.negative.strip(), body.size, body.steps, seed
+                data_dir, body.model, prompt, body.negative.strip(), body.size, body.steps, seed
             )
             error = None
         except AppError as e:
@@ -98,6 +131,8 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
             s.add(Attachment(message_id=reply_id, kind="image", filename=f"image-{seed}.png", mime="image/png",
                              size=len(png), path=rel, sha256=sha))  # fmt: skip
             msg.status, msg.content = "complete", f"{name} · seed {seed}"
+            if prompt != body.prompt.strip():
+                msg.content += f"\n\nPrompt: {prompt}"  # what the picture model was given
         else:
             msg.status, msg.error_code = "error", error.code if error else "IMAGE_FAILED"
         s.add(msg)
