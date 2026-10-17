@@ -22,7 +22,7 @@ from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
 from ..rag import whole as rag_whole
-from ..services import answer_style, chat_tree, chatlogs, corrections, prompt_budget, summaries
+from ..services import answer_style, chat_tree, chatlogs, corrections, prompt_budget, reply_language, summaries
 from ..services import attachments as attachment_service
 from ..services import followups as followups_service
 from ..services import memory as memory_service
@@ -563,6 +563,10 @@ def _start_reply(
         if research_state["on"] and history and history[0]["role"] == "system":
             report = f"{history[0]['content']}\n\n{web_service.REPORT_INSTRUCTION}"
             grow("web", lambda h: [{"role": "system", "content": report}, *h[1:]])
+        if is_chat and not pivot["lang"] and not agent["available"]:
+            # a Thai or Lao question is answered in that language (a Lao pivot is translated back;
+            # with the agent the rule goes after its instructions, so it stays last)
+            grow("style", lambda h: reply_language.with_language(h, question))
         prompt_info.update(parts=parts, trimmed=cut, context=ctx["limit"])
         if images and history and history[-1]["role"] == "user":
             if vision["ok"]:
@@ -768,6 +772,11 @@ def _start_reply(
             built = build_history()
             history = agent_loop.with_instruction(built, cfg, project_folder)
             prompt_info["parts"]["agent"] = prompt_budget.system_chars(history) - prompt_budget.system_chars(built)
+            if not pivot["lang"]:
+                with_rule = reply_language.with_language(history, question)
+                added = prompt_budget.system_chars(with_rule) - prompt_budget.system_chars(history)
+                prompt_info["parts"]["style"] += added
+                history = with_rule
             _save_prompt_parts(engine, reply_id, prompt_info, start)
             replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))
         else:
