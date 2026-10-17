@@ -17,8 +17,15 @@ log = logging.getLogger(__name__)
 
 EXTRAS: dict[str, dict] = {
     "voice": {
-        "packages": ["faster-whisper>=1.1", "transformers>=4.40", "torch>=2.2", "numpy>=1.26", "huggingface-hub>=0.23"],
-        "modules": ["faster_whisper", "transformers", "torch", "numpy", "huggingface_hub"],
+        "packages": [
+            "faster-whisper>=1.1",
+            "transformers>=4.40",
+            "torch>=2.2",
+            "numpy>=1.26",
+            "huggingface-hub>=0.23",
+            "uroman>=1.3",
+        ],
+        "modules": ["faster_whisper", "transformers", "torch", "numpy", "huggingface_hub", "uroman"],
         "approx_mb": 1200,  # torch (CPU build) is most of it
     },
     "rag": {

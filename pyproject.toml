@@ -30,6 +30,7 @@ voice = [
   "torch>=2.2",               # the default PyPI wheel on Windows is CPU-only; TTS runs on CPU
   "numpy>=1.26",
   "huggingface-hub>=0.23",    # explicit model downloads into DATA_DIR/models
+  "uroman>=1.3",              # the Lao voice (MMS-TTS) romanizes Lao text with it
 ]
 # Phase 5 (Knowledge page). sqlite-vec instead of ChromaDB: one small wheel, no server, no
 # telemetry; vectors live in DATA_DIR/knowledge/vectors.db.
