@@ -5,17 +5,21 @@ registration of trained versions. Chats answer only with an AI's trained model."
 import asyncio
 import json
 import re
+import shutil
+import zipfile
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
+from starlette.background import BackgroundTask
 
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
-from ..services import corrections, dataset_view
+from ..services import ai_package, corrections, dataset_view
 from ..services import myai as service
 from ..services.training import HF_REPO
 from . import settings as settings_router
@@ -489,6 +493,106 @@ async def register_run(session: Session, profile: AIProfile, run: str, provider:
     session.commit()
     service.write_manifest(session, profile)
     return to_dict(session, profile, with_versions=True)
+
+
+# --- One AI as one .zip, to move it to another PC (PHASE13.md item 109) ----------------------
+
+
+def _profile_for_package(profile: AIProfile) -> dict[str, Any]:
+    item = {k: getattr(profile, k) for k in ai_package.PROFILE_FIELDS}
+    item["params"] = json.loads(profile.params_json or "{}")
+    item["status"] = profile.status
+    if item["teacher_provider"] == "myai":
+        item["teacher_provider"] = item["teacher_model"] = None  # an id means nothing elsewhere
+    return item
+
+
+def _tmp_dir(request: Request) -> Path:
+    folder = request.app.state.cfg.data_dir / "tmp"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+@router.get("/api/myai/{ai_id}/package")
+async def export_package(ai_id: str, request: Request, session: SessionDep, training: bool = False) -> FileResponse:
+    """The AI as one .zip: settings, training data, trained versions (and training runs if asked)."""
+    profile = _get(session, ai_id)
+    folder = Path(profile.folder)
+    if not folder.is_dir():
+        raise AppError("MYAI_FOLDER_MISSING", 404, folder=str(folder))
+    out = _tmp_dir(request) / f"{profile.slug}-{new_id()[:8]}.zip"
+    try:
+        await asyncio.to_thread(ai_package.write_package, out, _profile_for_package(profile), folder, training)
+    except OSError as e:
+        out.unlink(missing_ok=True)
+        raise AppError("AI_PACKAGE_FAILED", 500, reason=str(e)[:200]) from e
+    name = re.sub(r"[^\w.-]+", "-", profile.name).strip("-") or profile.slug
+    return FileResponse(
+        out,
+        media_type="application/zip",
+        filename=f"{name}-my-ai.zip",
+        background=BackgroundTask(out.unlink, missing_ok=True),  # the copy goes once it is sent
+    )
+
+
+@router.post("/api/myai/package")
+async def import_package(request: Request, session: SessionDep) -> dict:
+    """A .zip from "Download as .zip" (the raw body) becomes a new AI, ready to use when its
+    versions can be registered (LM Studio or Ollama must list the model)."""
+    tmp = _tmp_dir(request) / f"import-{new_id()}.zip"
+    try:
+        with tmp.open("wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        return await _import_package(request, session, tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+async def _import_package(request: Request, session: Session, tmp: Path) -> dict:
+    try:
+        z = zipfile.ZipFile(tmp)
+    except (zipfile.BadZipFile, OSError) as e:
+        raise AppError("AI_PACKAGE_INVALID", 400, reason="not_zip") from e
+    with z:
+        manifest = ai_package.read_manifest(z)
+        raw = manifest["profile"]
+        try:
+            # untrusted: Agent mode off; an AI used as teacher on the other PC means nothing here
+            item = ProfileBody.model_validate({**raw, "agent_mode": False, "status": None})
+        except ValueError as e:
+            raise AppError("AI_PACKAGE_INVALID", 400, reason="profile") from e
+        if item.teacher_provider == "myai":
+            item.teacher_provider = item.teacher_model = None
+        fields = _check(session, item)
+        root = _root(request, session)
+        root.mkdir(parents=True, exist_ok=True)
+        entries = ai_package.check_entries(z, ai_package.free_space(root))
+        profile = _create(request, session, fields, notes="imported package")
+        folder = Path(profile.folder)
+        try:
+            await asyncio.to_thread(ai_package.unpack, z, entries, folder)
+        except AppError:
+            shutil.rmtree(folder, ignore_errors=True)
+            session.delete(profile)
+            session.commit()
+            raise
+    runs = await asyncio.to_thread(ai_package.relink_versions, folder, profile.id)
+    registered, pending = [], []
+    for run in runs:
+        try:
+            await register_run(session, profile, run)
+            registered.append(run)
+        except AppError as e:
+            pending.append({"run": run, "code": e.code})
+    session.refresh(profile)
+    if registered and raw.get("status") == "ready":
+        profile.status = "ready"
+        service.touch(profile)
+        session.add(profile)
+        session.commit()
+        service.write_manifest(session, profile)
+    return {"ai": to_dict(session, profile, with_versions=True), "registered": registered, "pending": pending}
 
 
 # --- Training data of an AI (Compare, Review answers) ------------------------------------------
