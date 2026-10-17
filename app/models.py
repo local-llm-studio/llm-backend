@@ -68,6 +68,8 @@ class ChatFolder(SQLModel, table=True):
     # chats search (JSON list of ids; None: all documents)
     instructions: str = ""
     document_ids_json: str | None = None
+    # Phase 13 (T-20): a folder on this PC its Agent-mode chats may use, like an allowed folder
+    root_path: str | None = None
     created_at: datetime = Field(default_factory=now)
 
 

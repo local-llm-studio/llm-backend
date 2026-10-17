@@ -342,11 +342,12 @@ async def _research(provider, model, question: str, reply_id: str, sources: dict
 
 
 def _project(session, chat: Chat) -> ChatFolder | None:
-    """The chat's folder when it acts as a project (instructions or chosen documents)."""
+    """The chat's folder when it acts as a project (instructions, chosen documents or, Phase 13,
+    a folder on this PC)."""
     if chat.kind != "chat" or not chat.folder_id:
         return None
     folder = session.get(ChatFolder, chat.folder_id)
-    if folder is None or (not folder.instructions and folder.document_ids_json is None):
+    if folder is None or (not folder.instructions and folder.document_ids_json is None and not folder.root_path):
         return None
     return folder
 
@@ -696,8 +697,16 @@ def _start_reply(
                     yield sse("done", {"message": chat_tree.message_dict(msg, s)})
             return
         if agent["available"]:
+            project_roots: list[str] = []
             with Session(engine) as s:
                 cfg = agent_config.read(s)
+                if project is not None and project.root_path:
+                    # T-20: checked again now (it may be gone, or protected since); unusable: left out
+                    try:
+                        project_roots = [folders_router.check_project_root(request, s, project.root_path)]
+                    except AppError:
+                        project_roots = []
+            cfg = agent_loop.with_roots(cfg, project_roots)
             run = agent_loop.AgentRun(
                 engine=engine,
                 provider=provider,
@@ -713,8 +722,10 @@ def _start_reply(
                 tainted=bool(sources["items"]) or bool(files.get(parent.id)),
                 snapshot_dir=request.app.state.cfg.data_dir / "agent" / "snapshots",
                 client_exec=request.app.state.client_exec,
+                extra_roots=project_roots,
             )
-            history = agent_loop.with_instruction(build_history(), cfg)
+            project_folder = project_roots[0] if project_roots else None
+            history = agent_loop.with_instruction(build_history(), cfg, project_folder)
             replies = agent_loop.agent_reply(run, history, start, on_finish=lambda: _sync_files(request, chat_id))
         else:
             replies = stream_reply(

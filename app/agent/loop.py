@@ -13,6 +13,7 @@ import asyncio
 import html
 import json
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
@@ -61,10 +62,24 @@ def stop_all(approvals: Approvals, chat_id: str | None = None) -> int:
     return len(hit)
 
 
-def with_instruction(history: list[dict], config: agent_config.AgentConfig) -> list[dict]:
+def with_roots(cfg: agent_config.AgentConfig, extra: list[str]) -> agent_config.AgentConfig:
+    """The settings with more allowed folders (a project's folder, T-20); never saved."""
+    known = {os.path.normcase(r) for r in cfg.roots}
+    more = [r for r in extra if os.path.normcase(r) not in known]
+    return replace(cfg, roots=[*cfg.roots, *more]) if more else cfg
+
+
+def with_instruction(
+    history: list[dict], config: agent_config.AgentConfig, project_folder: str | None = None
+) -> list[dict]:
     folders = ", ".join(config.roots) if config.roots else "none (file tools will be refused)"
     apps = ", ".join(a["name"] for a in config.apps) if config.apps else "none"
     text = f"{INSTRUCTION}\n\nAllowed folders: {folders}\nApps you may open: {apps}"
+    if project_folder:
+        text += (
+            f"\nThis chat's project folder: {project_folder}. When the question needs the project's "
+            "files, list and read them there with the file tools."
+        )
     if history and history[0]["role"] == "system":
         return [{"role": "system", "content": f"{history[0]['content']}\n\n{text}"}, *history[1:]]
     return [{"role": "system", "content": text}, *history]
@@ -103,6 +118,8 @@ class AgentRun:
     # Phase 10 readiness test: its own folders and policy instead of the user's settings; the
     # user's master switch still applies (enabled is always read from the saved settings)
     config_override: agent_config.AgentConfig | None = None
+    # Phase 13 (T-20): the chat's project folder, one more allowed folder for this reply only
+    extra_roots: list[str] = field(default_factory=list)
     # Phase 10 tasks: fold older steps into a summary when the context nears its limit
     compact: bool = False
     # Phase 12: where tools that run in the open app wait for it (None: no app, e.g. in tasks)
@@ -120,6 +137,7 @@ def _load(run: AgentRun) -> tuple[agent_config.AgentConfig, bool, policy.Grants]
         cfg = agent_config.read(s)
         if run.config_override is not None:
             cfg = replace(run.config_override, enabled=cfg.enabled)
+        cfg = with_roots(cfg, run.extra_roots)
         chat = s.get(Chat, run.chat_id)
         mode = bool(chat and chat.agent_mode)
         grants = policy.Grants.from_json(chat.agent_grants_json if chat else None)

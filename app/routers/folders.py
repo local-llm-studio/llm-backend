@@ -4,10 +4,12 @@ of it."""
 
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import col, select, update
 
+from ..agent import config as agent_config
+from ..agent import paths as agent_paths
 from ..errors import AppError
 from ..models import Chat, ChatFolder, Document
 from .deps import SessionDep
@@ -34,6 +36,8 @@ class FolderPatch(BaseModel):
     instructions: str | None = Field(default=None, max_length=4000)
     document_ids: list[str] | None = Field(default=None, max_length=500)
     all_documents: bool | None = None  # True: back to every document
+    # Phase 13 (T-20): the project's folder on this PC for Agent mode; "" removes it
+    root_path: str | None = Field(default=None, max_length=1000)
 
     @field_validator("name")
     @classmethod
@@ -44,6 +48,13 @@ class FolderPatch(BaseModel):
         if not v:
             raise ValueError("empty")
         return v
+
+
+def check_project_root(request: Request, session, raw: str) -> str:
+    """The real path of a project folder, or PATH_DENIED (the same rules as Agent folders)."""
+    cfg = agent_config.read(session)
+    protected = agent_paths.effective_protected(request.app.state.agent_protected, cfg)
+    return agent_paths.check_root(raw.strip(), protected, request.app.state.cfg.data_dir)
 
 
 def document_ids(f: ChatFolder) -> list[str] | None:
@@ -57,6 +68,7 @@ def folder_dict(f: ChatFolder) -> dict:
         "created_at": f.created_at.isoformat(),
         "instructions": f.instructions,
         "document_ids": document_ids(f),
+        "root_path": f.root_path,
     }
 
 
@@ -82,8 +94,11 @@ def create_folder(body: FolderBody, session: SessionDep) -> dict:
 
 
 @router.patch("/api/folders/{folder_id}")
-def update_folder(folder_id: str, body: FolderPatch, session: SessionDep) -> dict:
+def update_folder(folder_id: str, body: FolderPatch, request: Request, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
+    if body.root_path is not None:
+        # checked like an allowed folder of the Agent (T-20): local, not a drive root, not protected
+        folder.root_path = check_project_root(request, session, body.root_path) if body.root_path.strip() else None
     if body.name is not None:
         folder.name = body.name
     if body.instructions is not None:
