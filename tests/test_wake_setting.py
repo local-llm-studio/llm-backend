@@ -12,3 +12,10 @@ def test_wake_word_is_off_by_default_and_the_phrase_is_checked(client):
     # off stays off: it is a saved setting, read again at every start
     client.patch("/api/settings", json={"voice.wake_word": False})
     assert client.get("/api/settings").json()["values"]["voice.wake_word"] is False
+
+
+def test_the_wake_chat_is_remembered_and_checked(client):
+    assert client.get("/api/settings").json()["values"]["voice.wake_chat"] == ""
+    chat = client.post("/api/chats").json()["id"]
+    assert client.patch("/api/settings", json={"voice.wake_chat": chat}).json()["values"]["voice.wake_chat"] == chat
+    assert client.patch("/api/settings", json={"voice.wake_chat": "../etc"}).status_code == 400

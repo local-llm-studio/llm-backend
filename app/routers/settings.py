@@ -105,6 +105,8 @@ DEFAULTS: dict[str, Any] = {
     # and it stays off after a restart
     "voice.wake_word": False,
     "voice.wake_phrase": "Hey",
+    # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
+    "voice.wake_chat": "",
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
     "voices.take_min_s": 1,
     "voices.take_max_s": 20,
@@ -181,6 +183,10 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         if not exe.is_absolute() or not exe.is_file() or not exe.name.lower().startswith("python"):
             raise AppError("INVALID_SETTING", key=key)
         return str(exe)
+    if key == "voice.wake_chat":
+        if not isinstance(value, str) or (value and not re.fullmatch(r"[0-9a-f]{32}", value)):
+            raise AppError("INVALID_SETTING", key=key)
+        return value
     if key == "voice.wake_phrase":
         phrase = " ".join(str(value).split()) if isinstance(value, str) else ""
         if not 1 <= len(phrase) <= 40:
