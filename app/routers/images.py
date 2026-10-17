@@ -5,6 +5,7 @@ import logging
 import random
 import re
 import time
+from pathlib import Path
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -30,6 +31,42 @@ PROMPT_WRITER = (
     "Reply with the description only. /no_think"
 )
 PROMPT_TOKENS = 600  # reasoning models may think first
+
+
+EDIT_WRITER = (
+    "The user wants to change a picture. Write a short English description of the NEW picture for "
+    "an image generator: keep what the change does not touch, apply the change, as comma-separated "
+    "phrases, at most 40 words. Reply with the description only. /no_think"
+)
+
+
+async def edited_prompt(provider, model: str, before: str, change: str) -> str:
+    """The description of the changed picture (the earlier prompt plus the change)."""
+    try:
+        reply = await provider.complete(
+            model,
+            [
+                {"role": "system", "content": EDIT_WRITER},
+                {"role": "user", "content": f"Picture: {before[:600]}\nChange: {change[:600]}"},
+            ],
+            max_tokens=PROMPT_TOKENS,
+        )
+    except AppError:
+        return f"{before}, {change}"
+    reply = re.sub(r"<think>.*?</think>", "", reply or "", flags=re.S)
+    line = next((ln.strip().strip("\"'`*") for ln in reply.splitlines() if ln.strip()), "")
+    return line[:500] or f"{before}, {change}"
+
+
+def _source(session, chat_id: str, attachment_id: str) -> tuple[Path, str]:
+    """The earlier picture to edit (it must be one of this chat's pictures) and its prompt."""
+    a = session.get(Attachment, attachment_id)
+    msg = session.get(Message, a.message_id) if a and a.message_id else None
+    if a is None or a.kind != "image" or msg is None or msg.chat_id != chat_id:
+        raise AppError("ATTACHMENT_NOT_FOUND", 404, attachment_id=attachment_id)
+    m = re.search(r"Prompt: (.+)$", msg.content or "", flags=re.S)
+    parent = session.get(Message, msg.parent_id) if msg.parent_id else None
+    return Path(a.path), (m.group(1).strip() if m else (parent.content if parent else ""))
 
 
 async def english_prompt(provider, model: str, text: str) -> str:
@@ -62,6 +99,9 @@ class ImageBody(BaseModel):
     size: int = 512
     steps: int = Field(default=0, ge=0, le=60)  # 0: the model's own default
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
+    # Phase 13: change an earlier picture of this chat (its attachment id) instead of starting anew
+    edit_of: str | None = Field(default=None, max_length=64)
+    strength: float = Field(default=0.6, ge=0.2, le=0.9)
 
 
 @router.get("/api/images/status")
@@ -93,6 +133,7 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     if not service.engine_installed(data_dir) or body.model not in service.installed_models(data_dir):
         raise AppError("IMAGE_NOT_INSTALLED", 409)
     chat = chat_tree.get_chat(session, chat_id)
+    source = _source(session, chat.id, body.edit_of) if body.edit_of else None
     user = Message(chat_id=chat.id, parent_id=chat.active_leaf_id, role="user", content=body.prompt.strip())
     session.add(user)
     session.flush()
@@ -105,11 +146,17 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     session.commit()
     reply_id, provider_name, llm = reply.id, chat.provider, chat.model
     prompt = body.prompt.strip()
+    if source:
+        prompt = f"{source[1]}, {prompt}"  # without a chat model: the earlier prompt and the change
     still_loaded = None  # the chat model, when it could not be taken out of graphics memory
     if provider_name and llm:
         try:
             provider = get_provider(provider_name, session)
-            prompt = await english_prompt(provider, llm, prompt)
+            prompt = (
+                await edited_prompt(provider, llm, source[1], body.prompt.strip())
+                if source
+                else await english_prompt(provider, llm, prompt)
+            )
             # a small GPU cannot hold the chat model and the picture model together
             if provider.capabilities().can_unload:
                 await provider.unload(llm)
@@ -122,7 +169,15 @@ async def make_image(chat_id: str, body: ImageBody, request: Request, session: S
     async with setup.lock:
         try:
             png = await service.generate(
-                data_dir, body.model, prompt, body.negative.strip(), body.size, body.steps, seed
+                data_dir,
+                body.model,
+                prompt,
+                body.negative.strip(),
+                body.size,
+                body.steps,
+                seed,
+                init=data_dir / source[0] if source else None,
+                strength=body.strength,
             )
             error = None
         except AppError as e:

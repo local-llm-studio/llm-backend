@@ -54,6 +54,10 @@ def client(cfg: Settings):
                 "memory.propose": False,
                 "chat.web_search": False,
                 "chat.answer_style": "plain",
+                # new chats answer at once and use no memories by default (Phase 13); most tests
+                # were written for chats that think and remember (test_prompt_budget checks the default)
+                "chat.think_first": True,
+                "chat.use_memory": True,
             },
         )
         yield c

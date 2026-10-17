@@ -42,6 +42,10 @@ DEFAULTS: dict[str, Any] = {
     "chat.auto_title": True,
     # Phase 11: new chats start with "Search the web" on (the model decides per question)
     "chat.web_search": True,
+    # Phase 13 (user's choice 2026-10-17): new chats answer at once and use no memories; only
+    # web search is on. Each chat can still switch these in the message box.
+    "chat.think_first": False,
+    "chat.use_memory": False,
     # how answers are laid out: "rich" (tables, lists, headings when they help) or "plain"
     "chat.answer_style": "rich",
     # Phase 12: three suggested next questions under the last answer

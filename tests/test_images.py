@@ -62,7 +62,7 @@ async def test_setup_keeps_only_files_with_the_pinned_checksum(tmp_path, monkeyp
 
 
 def test_a_picture_becomes_an_answer_with_the_image(client, cfg, monkeypatch):
-    async def fake(data_dir, key, prompt, negative, size, steps, seed):
+    async def fake(data_dir, key, prompt, negative, size, steps, seed, **kw):
         assert prompt == "a cat in Vientiane" and size == 512
         return PNG
 
@@ -93,7 +93,7 @@ def test_a_thai_request_is_drawn_from_an_english_description(client, monkeypatch
 
     given = {}
 
-    async def fake(data_dir, key, prompt, negative, size, steps, seed):
+    async def fake(data_dir, key, prompt, negative, size, steps, seed, **kw):
         given["prompt"] = prompt
         return PNG
 
@@ -115,7 +115,7 @@ def test_a_thai_request_is_drawn_from_an_english_description(client, monkeypatch
 
 
 def test_a_failed_picture_keeps_what_the_program_said(client, monkeypatch):
-    async def fail(*a):
+    async def fail(*a, **kw):
         raise AppError("IMAGE_FAILED", reason="image_program", detail="ggml_vulkan: out of memory")
 
     monkeypatch.setattr(images, "engine_installed", lambda d: True)
@@ -130,7 +130,7 @@ def test_a_failed_picture_keeps_what_the_program_said(client, monkeypatch):
 
 @respx.mock
 def test_a_chat_model_that_could_not_be_unloaded_is_named_on_failure(client, monkeypatch):
-    async def fail(*a):
+    async def fail(*a, **kw):
         raise AppError("IMAGE_FAILED", reason="image_program", detail="out of memory")
 
     monkeypatch.setattr(images, "engine_installed", lambda d: True)
@@ -141,3 +141,34 @@ def test_a_chat_model_that_could_not_be_unloaded_is_named_on_failure(client, mon
     client.patch(f"/api/chats/{chat['id']}", json={"provider": "ollama", "model": "a:1b"})
     out = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "a cat"}).json()
     assert out["messages"][-1]["error_params"]["chat_model"] == "a:1b"
+
+
+def test_an_edit_starts_from_the_earlier_picture_of_the_same_chat(client, monkeypatch):
+    calls = []
+
+    async def fake(data_dir, key, prompt, negative, size, steps, seed, init=None, strength=0.6):
+        calls.append({"prompt": prompt, "init": init, "strength": strength})
+        return PNG
+
+    monkeypatch.setattr(images, "engine_installed", lambda d: True)
+    monkeypatch.setattr(images, "installed_models", lambda d: ["sd15"])
+    monkeypatch.setattr(images, "generate", fake)
+    chat = client.post("/api/chats").json()
+    first = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "a cat on a sofa"}).json()
+    pic = first["messages"][-1]["attachments"][0]["id"]
+    out = client.post(
+        f"/api/chats/{chat['id']}/images", json={"prompt": "make it black", "edit_of": pic, "strength": 0.5}
+    ).json()
+    assert calls[1]["init"] is not None and calls[1]["init"].is_file() and calls[1]["strength"] == 0.5
+    assert calls[1]["prompt"] == "a cat on a sofa, make it black"  # no chat model: the two joined
+    assert out["messages"][-2]["content"] == "make it black" and out["messages"][-1]["status"] == "complete"
+    other = client.post("/api/chats").json()
+    r = client.post(f"/api/chats/{other['id']}/images", json={"prompt": "x", "edit_of": pic})
+    assert r.status_code == 404  # a picture of another chat cannot be edited from here
+
+
+def test_the_command_starts_from_the_init_picture(tmp_path):
+    cmd = images.command(tmp_path, "sd15", "p", "", 512, 0, 1, tmp_path / "o.png", tmp_path / "in.png", 0.4)
+    i = cmd.index("--init-img")
+    assert cmd[i + 1] == str(tmp_path / "in.png") and cmd[cmd.index("--strength") + 1] == "0.4"
+    assert "--init-img" not in images.command(tmp_path, "sd15", "p", "", 512, 0, 1, tmp_path / "o.png")

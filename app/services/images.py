@@ -182,9 +182,20 @@ class ImageSetup:
 
 
 def command(
-    data_dir: Path, key: str, prompt: str, negative: str, size: int, steps: int, seed: int, out: Path
+    data_dir: Path,
+    key: str,
+    prompt: str,
+    negative: str,
+    size: int,
+    steps: int,
+    seed: int,
+    out: Path,
+    init: Path | None = None,
+    strength: float = 0.6,
 ) -> list[str]:
     m = MODELS[key]
+    # Phase 13: an edit starts from the earlier picture (image to image); strength is how much changes
+    start = ["--init-img", str(init), "--strength", str(strength)] if init else []
     return [
         str(engine_dir(data_dir) / ENGINE["exe"]),
         "--model", str(model_path(data_dir, key)),
@@ -197,11 +208,22 @@ def command(
         "--cfg-scale", str(m["cfg"]),
         "--seed", str(seed),
         "--type", "f16",
+        *start,
         *m["extra"],
     ]  # fmt: skip
 
 
-async def generate(data_dir: Path, key: str, prompt: str, negative: str, size: int, steps: int, seed: int) -> bytes:
+async def generate(
+    data_dir: Path,
+    key: str,
+    prompt: str,
+    negative: str,
+    size: int,
+    steps: int,
+    seed: int,
+    init: Path | None = None,
+    strength: float = 0.6,
+) -> bytes:
     """The PNG bytes of one picture; IMAGE_* errors otherwise."""
     if not engine_installed(data_dir) or key not in installed_models(data_dir):
         raise AppError("IMAGE_NOT_INSTALLED", 409)
@@ -210,7 +232,7 @@ async def generate(data_dir: Path, key: str, prompt: str, negative: str, size: i
     out.unlink(missing_ok=True)
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     proc = await asyncio.create_subprocess_exec(
-        *command(data_dir, key, prompt, negative, size, steps, seed, out),
+        *command(data_dir, key, prompt, negative, size, steps, seed, out, init, strength),
         cwd=str(engine_dir(data_dir)),
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,

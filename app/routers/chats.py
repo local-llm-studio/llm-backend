@@ -197,6 +197,8 @@ def create_chat(session: SessionDep, body: NewChat | None = None) -> dict:
         provider=s["chat.last_provider"] or "ollama",
         model=s["chat.last_model"] or None,
         use_web=bool(s["chat.web_search"]),
+        use_memory=bool(s["chat.use_memory"]),
+        params_json="{}" if s["chat.think_first"] else json.dumps({"think": "off"}),
     )
     session.add(chat)
     session.commit()
