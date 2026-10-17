@@ -101,6 +101,10 @@ DEFAULTS: dict[str, Any] = {
     # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
     "voice.handsfree_idle_minutes": 10,
     "voice.barge_in": False,
+    # Phase 13 (rule V-1): listen for a wake phrase while the app runs; off until switched on,
+    # and it stays off after a restart
+    "voice.wake_word": False,
+    "voice.wake_phrase": "Hey",
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
     "voices.take_min_s": 1,
     "voices.take_max_s": 20,
@@ -177,6 +181,11 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         if not exe.is_absolute() or not exe.is_file() or not exe.name.lower().startswith("python"):
             raise AppError("INVALID_SETTING", key=key)
         return str(exe)
+    if key == "voice.wake_phrase":
+        phrase = " ".join(str(value).split()) if isinstance(value, str) else ""
+        if not 1 <= len(phrase) <= 40:
+            raise AppError("INVALID_SETTING", key=key)
+        return phrase
     if key in ("backup.folder", "myai.folder") and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():

@@ -1,0 +1,14 @@
+"""The wake phrase setting (PHASE13.md item 110, rule V-1)."""
+
+
+def test_wake_word_is_off_by_default_and_the_phrase_is_checked(client):
+    values = client.get("/api/settings").json()["values"]
+    assert values["voice.wake_word"] is False and values["voice.wake_phrase"] == "Hey"
+    assert client.patch("/api/settings", json={"voice.wake_word": True}).status_code == 200
+    r = client.patch("/api/settings", json={"voice.wake_phrase": "  Hey   Studio "})
+    assert r.json()["values"]["voice.wake_phrase"] == "Hey Studio"
+    for bad in ("", "   ", "x" * 41, 5):
+        assert client.patch("/api/settings", json={"voice.wake_phrase": bad}).status_code == 400, bad
+    # off stays off: it is a saved setting, read again at every start
+    client.patch("/api/settings", json={"voice.wake_word": False})
+    assert client.get("/api/settings").json()["values"]["voice.wake_word"] is False
