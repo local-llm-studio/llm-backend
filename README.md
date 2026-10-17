@@ -78,9 +78,11 @@ The desktop app (`../llm-desktop`) builds a Windows installer that bundles all o
 
 - **Normal**: double-click `llm-backend\start.bat`, or `start-hidden.vbs` without a console window
   (to start at logon, put a shortcut to it in `shell:startup`).
-- **Development** (hot reload): terminal 1 `cd llm-backend`, `set DEV_ORIGIN=http://localhost:5173`,
-  `.venv\Scripts\python -m app.main`; terminal 2 `cd llm-frontend`, `pnpm dev`; open
-  http://localhost:5173.
+  Open http://127.0.0.1:8765 (no DEV_ORIGIN needed: the backend serves the built frontend).
+- **Development** (hot reload): double-click `llm-backend\dev.bat`. It opens the backend with
+  `DEV_ORIGIN=http://localhost:5173` (only for that window) and `pnpm dev`, then
+  http://localhost:5173. By hand: terminal 1 `cd llm-backend`, `set DEV_ORIGIN=http://localhost:5173`,
+  `.venv\Scripts\python -m app.main`; terminal 2 `cd llm-frontend`, `pnpm dev`.
 - A database update (migration) runs by itself at start, after a backup of the old file.
 - **Restart** after updating the code or installing an extra: Settings > Updates and about >
   **Restart backend** (not while training runs). Started by `start.bat`, the new backend opens
