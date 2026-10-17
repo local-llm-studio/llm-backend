@@ -21,6 +21,7 @@ from ..models import AIProfile, Chat, ChatFolder, Message, now
 from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
+from ..rag import whole as rag_whole
 from ..services import answer_style, chat_tree, chatlogs, corrections, summaries
 from ..services import attachments as attachment_service
 from ..services import followups as followups_service
@@ -517,7 +518,9 @@ def _start_reply(
         if want_memory:
             history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
         history = corrections.with_examples(history, matches)
-        history = rag_prompt.with_excerpts(history, [i for i in sources["items"] if i.get("kind") != "web"])
+        history = rag_prompt.with_excerpts(
+            history, [i for i in sources["items"] if i.get("kind") != "web"], whole=bool(sources.get("whole"))
+        )
         history = web_service.with_pages(history, sources["items"])
         if is_chat:
             history = answer_style.with_style(history, settings["chat.answer_style"])
@@ -609,7 +612,15 @@ def _start_reply(
                     snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
         if want_knowledge:
             docs = folders_router.document_ids(project) if project else None
-            sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k, docs))
+            # a project's own documents go in full while they fit, else excerpts are searched
+            whole = None
+            if docs:
+                with Session(engine) as s:
+                    whole = await rag_whole.whole_documents(s, docs, rag_whole.budget(params.num_ctx))
+            if whole:
+                sources.update(items=whole, error=None, whole=True)
+            else:
+                sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k, docs))
         if want_web and research_state["on"]:
             # Phase 11 item 84: planned searches and notes from every page read; Stop works between steps
             async for event in _research(provider, model, question, reply_id, sources, research_state):
@@ -813,7 +824,9 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
         history = memory_service.with_memories(history, facts, propose=settings["memory.propose"])
     history = corrections.with_examples(history, matches)
     items = sources.get("items") or []
-    history = rag_prompt.with_excerpts(history, [i for i in items if i.get("kind") != "web"])
+    history = rag_prompt.with_excerpts(
+        history, [i for i in items if i.get("kind") != "web"], whole=bool(sources.get("whole"))
+    )
     history = web_service.with_pages(history, items)
     if not history or history[-1]["role"] != "assistant":
         raise refuse("not_an_answer")

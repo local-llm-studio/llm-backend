@@ -60,3 +60,49 @@ def test_a_project_searches_only_its_documents(client):
     assert names == {"songs.txt"}
     system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
     assert "farm.txt" not in system
+
+
+@respx.mock
+def test_small_project_documents_go_in_full(client):
+    setup_model(client)
+    embed_route()
+    upload(client, "farm.txt", b"The rice harvest is in October.\n\nPlant again in May.")
+    wait_ready(client)
+    doc = client.get("/api/knowledge/documents").json()[0]["id"]
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("May [1]."))
+    folder = client.post("/api/folders", json={"name": "Farm"}).json()
+    client.patch(f"/api/folders/{folder['id']}", json={"document_ids": [doc]})
+    url = _chat_in(client, folder["id"])
+    client.patch(url, json={"use_knowledge": True})
+    events = sse_events(client.post(f"{url}/messages", json={"content": "when to plant?"}).text)
+    sources = next(d for e, d in events if e == "start")["assistant_message"]["sources"]
+    assert sources["whole"] is True and [(i["name"], i["part"]) for i in sources["items"]] == [("farm.txt", 0)]
+    system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    assert "project documents in full" in system and "Plant again in May." in system
+
+
+@respx.mock
+def test_large_project_documents_are_searched(client):
+    setup_model(client)
+    embed_route()
+    upload(client, "big.txt", ("rice " * 400).encode())  # 2000 characters
+    wait_ready(client)
+    doc = client.get("/api/knowledge/documents").json()[0]["id"]
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ok"))
+    folder = client.post("/api/folders", json={"name": "Farm"}).json()
+    client.patch(f"/api/folders/{folder['id']}", json={"document_ids": [doc]})
+    url = _chat_in(client, folder["id"])
+    client.patch(url, json={"use_knowledge": True, "params": {"num_ctx": 1024}})  # room for ~800 characters
+    events = sse_events(client.post(f"{url}/messages", json={"content": "rice?"}).text)
+    sources = next(d for e, d in events if e == "start")["assistant_message"]["sources"]
+    assert not sources.get("whole") and all(i["part"] >= 1 for i in sources["items"])
+    system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    assert "excerpts from the user's own documents" in system
+
+
+def test_budget_follows_the_context():
+    from app.rag import whole
+
+    assert whole.budget(None) == int(4096 * 0.4 * 2)
+    assert whole.budget(8192) == int(8192 * 0.4 * 2)
+    assert whole.budget(1_000_000) == whole.MAX_CHARS
