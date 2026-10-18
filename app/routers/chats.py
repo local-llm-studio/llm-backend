@@ -22,6 +22,7 @@ from ..providers import PROVIDERS, get_provider
 from ..providers.base import ChatParams
 from ..rag import prompt as rag_prompt
 from ..rag import whole as rag_whole
+from ..remote_guard import is_remote
 from ..services import answer_style, chat_tree, chatlogs, corrections, prompt_budget, reply_language, summaries
 from ..services import attachments as attachment_service
 from ..services import followups as followups_service
@@ -253,6 +254,8 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
         chat.title_auto = False  # a name the user gave is never replaced
     if changes.pop("keep", None):
         chat.temporary = False
+    if is_remote(request) and (changes.get("agent_mode") or changes.get("agent_auto")):
+        raise AppError("REMOTE_PC_ONLY", 403)  # T-21: Agent mode is switched on at the PC only
     if changes.get("agent_mode"):
         blocked = agent_policy.gate(agent_config.read(session), True, agent_admin.is_elevated())
         if blocked:
@@ -600,7 +603,8 @@ def _start_reply(
     research_state = {"on": research, "stopped": False}
     top_k = settings["rag.top_k"]
     sources: dict = {"items": [], "error": None}
-    want_agent = is_chat and chat.agent_mode
+    # T-21: a message from a paired phone runs without agent tools (approvals are made at the PC)
+    want_agent = is_chat and chat.agent_mode and not is_remote(request)
     agent: dict = {"available": False, "reason": None}
     # Phase 13: the skills this chat may use (name, description, body) and the one chosen
     skill_rows = [(x.name, x.description, x.body) for x in skills_router.enabled_skills(session)] if is_chat else []

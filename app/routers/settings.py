@@ -107,6 +107,9 @@ DEFAULTS: dict[str, Any] = {
     "voice.wake_phrase": "Hey",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
+    # Phase 14 item 115 (T-21): phone over home Wi-Fi; switched in Settings with /api/remote/start
+    "remote.enabled": False,
+    "remote.port": 8766,
     # Phase 14 item 114: tesseract.exe when it is not in the usual folders ("" = look for it)
     "ocr.tesseract_path": "",
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)

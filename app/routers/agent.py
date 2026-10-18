@@ -58,11 +58,20 @@ def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
         "tool_spec_chars": len(json.dumps([t.spec() for t in REGISTRY.values() if t.enabled(cfg)], ensure_ascii=False)),
         # The `agent` extra (send2trash) is needed for delete only.
         "extra": {"installed": has_send2trash(), "install_command": INSTALL_COMMAND},
+        # Phase 14 item 116 (T-22): Playwright and its Chromium for the agent's browser
+        "browser": request.app.state.chromium.as_dict(),
     }
 
 
 @router.get("/api/agent")
 def get_agent(request: Request, session: SessionDep) -> dict:
+    return _status(request, agent_config.read(session))
+
+
+@router.post("/api/agent/browser/install")
+def install_browser(request: Request, session: SessionDep) -> dict:
+    """Downloads Chromium with Playwright into DATA_DIR/agent/browser-bin (the user asked)."""
+    request.app.state.chromium.start()
     return _status(request, agent_config.read(session))
 
 

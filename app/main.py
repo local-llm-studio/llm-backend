@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .agent import browser as agent_browser
 from .agent import builtin, command, files, plan  # noqa: F401 — registers the agent tools
 from .agent.approvals import Approvals
 from .agent.paths import protected_folders
@@ -56,6 +57,7 @@ from .routers import (
     voices,
 )
 from .routers import ocr as ocr_router
+from .routers import remote as remote_router
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard, SecurityHeaders
@@ -149,7 +151,16 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
 
         app.state.schedule_runs = set()  # Run now tasks, kept so they are not collected early
         schedule_task = asyncio.create_task(schedule_service.scheduled_prompts(app))
+        # Phase 14 item 115 (T-21): phone access, when it was left on
+        app.state.remote.port = int(_setting("remote.port"))
+        if _setting("remote.enabled"):
+            try:
+                await app.state.remote.start()
+            except AppError as e:
+                log.warning("Phone access did not start: %s", e.code)
         yield
+        await app.state.remote.stop()
+        await agent_browser.POOL.shutdown()
         idle_task.cancel()
         backup_task.cancel()
         schedule_task.cancel()
@@ -211,12 +222,20 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.ocr_path = lambda: _setting("ocr.tesseract_path")
     ocr_service.configure(cfg.data_dir, app.state.ocr_path)
     app.state.ocr_setup = ocr_service.OcrSetup(cfg.data_dir)
+    agent_browser.configure(cfg.data_dir)  # Phase 14 item 116 (T-22)
+    app.state.chromium = agent_browser.ChromiumSetup(cfg.data_dir)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None
     app.state.voice_status = app.state.whisper.status
     app.add_exception_handler(AppError, app_error_handler)
     app.add_middleware(OriginGuard, get_port=lambda: app.state.port, dev_origin=cfg.dev_origin)
     app.add_middleware(SecurityHeaders)
+    # outermost: marks and checks requests on the phone listener before anything else (T-21)
+    from .remote_guard import RemoteGuard
+    from .services.remote import RemoteServer
+
+    app.state.remote = RemoteServer(app, cfg.data_dir, 8766)
+    app.add_middleware(RemoteGuard, get_remote=lambda: app.state.remote)
     app.include_router(health.router)
     app.include_router(settings_router.router)
     app.include_router(providers.router)
@@ -244,6 +263,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(translate.router)
     app.include_router(extras.router)
     app.include_router(ocr_router.router)
+    app.include_router(remote_router.router)
     app.include_router(updates.router)
     app.include_router(catalog.router)
     app.include_router(system_router.router)

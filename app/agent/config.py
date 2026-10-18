@@ -43,6 +43,8 @@ class AgentConfig:
     max_steps: int = 8
     run_command: bool = False
     web_fetch: bool = False
+    # Phase 14 item 116 (threat model T-22): the agent's own browser; off until the user turns it on
+    browser: bool = False
     # Phase 10 tasks (threat model T-8): tool calls and minutes per task; the share of the
     # readiness test a model must pass before tasks run on it (a heuristic)
     max_task_steps: int = 100
@@ -126,7 +128,7 @@ def write(
             if value and elevated:
                 raise AppError("AGENT_ADMIN_REFUSED", 403)
             cfg.enabled = value
-        elif key in ("run_command", "web_fetch"):
+        elif key in ("run_command", "web_fetch", "browser"):
             if not isinstance(value, bool):
                 raise _bad(key)
             setattr(cfg, key, value)

@@ -54,6 +54,15 @@ ocr = [
   "pypdfium2>=5.14",          # 5.14.0 on PyPI 2026-10-19; BSD-3-Clause / Apache-2.0 (PDFium)
   "pillow>=13.0",             # 13.0.0 on PyPI 2026-10-19; PNG for Tesseract
 ]
+# Phase 14 item 115 (phone over home Wi-Fi): certificates made on this PC, and the QR code.
+remote = [
+  "cryptography>=46",         # 50.0.2 on PyPI 2026-10-19; Apache-2.0 OR BSD-3-Clause
+  "segno>=1.6",               # 1.6.6 on PyPI 2026-10-19; BSD-3-Clause; QR code as SVG
+]
+# Phase 14 item 116 (Agent browser, threat model T-22); Chromium downloads separately.
+browser = [
+  "playwright>=1.64",         # 1.64.0 on PyPI 2026-10-19; Apache-2.0
+]
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]

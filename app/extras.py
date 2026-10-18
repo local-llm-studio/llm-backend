@@ -41,6 +41,10 @@ EXTRAS: dict[str, dict] = {
     "agent": {"packages": ["send2trash>=1.8"], "modules": ["send2trash"], "approx_mb": 1},
     # Phase 14 item 114: scanned PDF pages are rendered to images for Tesseract
     "ocr": {"packages": ["pypdfium2>=5.14", "pillow>=13.0"], "modules": ["pypdfium2", "PIL"], "approx_mb": 15},
+    # Phase 14 item 115: the phone listener's certificates and the pairing QR code
+    "remote": {"packages": ["cryptography>=46", "segno>=1.6"], "modules": ["cryptography", "segno"], "approx_mb": 10},
+    # Phase 14 item 116: the agent's browser (Chromium itself downloads separately, Settings › Agent)
+    "browser": {"packages": ["playwright>=1.64"], "modules": ["playwright"], "approx_mb": 45},
 }
 LOG_LINES = 40
 

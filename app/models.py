@@ -73,6 +73,18 @@ class ChatFolder(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
+class RemoteDevice(SQLModel, table=True):
+    """A phone paired over home Wi-Fi (Phase 14 item 115, T-21). Only the device key's SHA-256 is
+    kept; removing the row signs the phone out at once."""
+
+    __tablename__ = "remote_devices"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    name: str
+    key_hash: str = Field(unique=True)
+    created_at: datetime = Field(default_factory=now)
+    last_seen: datetime | None = None
+
+
 class Prompt(SQLModel, table=True):
     """A saved prompt (Phase 12 item 95): put into the message box with "/" or the Prompts button."""
 

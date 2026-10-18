@@ -59,7 +59,8 @@ def test_install_runs_the_fixed_list_once_at_a_time(client):
 
     client.app.state.installer = extras.Installer(runner=fake_pip)
     s = client.get("/api/extras").json()
-    assert set(s["extras"]) == {"voice", "rag", "translate", "agent"} and s["job"] is None
+    # Phase 14 added ocr, remote and browser
+    assert set(s["extras"]) == {"voice", "rag", "translate", "agent", "ocr", "remote", "browser"} and s["job"] is None
     r = client.post("/api/extras/rag/install").json()
     assert r["job"]["state"] == "running"
     assert client.post("/api/extras/voice/install").json()["error"]["code"] == "INSTALL_BUSY"
