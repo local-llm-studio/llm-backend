@@ -85,6 +85,68 @@ def model_installed(data_dir: Path) -> bool:
     return (model_dir(data_dir) / ".lls-complete").is_file()
 
 
+# What the model needs (Phase 14, asked 2026-10-19: check the PC before suggesting the download).
+# VRAM: the 5B model in bfloat16 with CPU offload; below 12 GB it does not fit at all. RAM: the parts
+# waiting on the CPU (text encoder, transformer) need room. These are estimates from the model's
+# size, not measured here (the development laptop cannot run it).
+NEED_VRAM_GB = 16
+MIN_VRAM_GB = 12
+NEED_RAM_GB = 32
+MIN_RAM_GB = 16
+DISK_HEADROOM_GB = 5
+
+
+def machine_check(data_dir: Path) -> dict:
+    """This PC against what video needs: "ok" (recommended), "maybe" (may run out of memory or be
+    very slow) or "no" (it cannot run, or there is not enough disk space), with the reasons."""
+    from .. import system
+
+    gpu, ram = system.gpu_info(), system.ram_info()
+    need_disk = (MODEL["bytes"] + PACKAGES_APPROX_GB * 1024**3) / 1024**3 + DISK_HEADROOM_GB
+    try:
+        free_disk = shutil.disk_usage(data_dir).free / 1024**3
+    except OSError:
+        free_disk = None
+    vram = gpu["vram_total_bytes"] / 1024**3 if gpu.get("status") == "ok" else None
+    ram_gb = ram["total_bytes"] / 1024**3 if ram.get("status") == "ok" else None
+    reasons: list[str] = []
+    verdict = "ok"
+
+    def worse(level: str) -> None:
+        nonlocal verdict
+        order = {"ok": 0, "maybe": 1, "no": 2}
+        if order[level] > order[verdict]:
+            verdict = level
+
+    if vram is None:
+        reasons.append("no_gpu")
+        worse("no")
+    elif vram < MIN_VRAM_GB:
+        reasons.append("low_vram")
+        worse("no")
+    elif vram < NEED_VRAM_GB:
+        reasons.append("tight_vram")
+        worse("maybe")
+    if ram_gb is not None and ram_gb < MIN_RAM_GB - 1:
+        reasons.append("low_ram")
+        worse("no")
+    elif ram_gb is not None and ram_gb < NEED_RAM_GB - 1:  # "32 GB" sticks report a little less
+        reasons.append("tight_ram")
+        worse("maybe")
+    if free_disk is not None and free_disk < need_disk:
+        reasons.append("low_disk")
+        worse("no")
+    return {
+        "verdict": verdict,
+        "reasons": reasons,
+        "gpu": gpu.get("name") if gpu.get("status") == "ok" else None,
+        "vram_gb": round(vram, 1) if vram is not None else None,
+        "ram_gb": round(ram_gb, 1) if ram_gb is not None else None,
+        "disk_free_gb": round(free_disk, 1) if free_disk is not None else None,
+        "need": {"vram_gb": NEED_VRAM_GB, "ram_gb": NEED_RAM_GB, "disk_gb": round(need_disk)},
+    }
+
+
 def frames_for(seconds: int) -> int:
     """Wan wants 4k+1 frames: 2 s -> 49, 5 s -> 121."""
     return (seconds * FPS // 4) * 4 + 1

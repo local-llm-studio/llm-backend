@@ -152,3 +152,29 @@ def test_a_failing_worker_is_shown_with_what_it_said(client, cfg, monkeypatch):
 
 def test_phones_cannot_make_videos():
     assert not remote.allowed("POST", "/api/videos") and not remote.allowed("GET", "/api/video/status")
+
+
+def test_the_pc_is_checked_before_the_download_is_suggested(client, monkeypatch, tmp_path):
+    from app import system
+
+    GB = 1024**3
+
+    def pc(vram, ram, free):
+        gpu = (
+            {"status": "ok", "name": "NVIDIA RTX", "vram_total_bytes": vram * GB} if vram else {"status": "unavailable"}
+        )
+        monkeypatch.setattr(system, "gpu_info", lambda: gpu)
+        monkeypatch.setattr(system, "ram_info", lambda: {"status": "ok", "total_bytes": int(ram * GB)})
+        monkeypatch.setattr(service.shutil, "disk_usage", lambda p: type("U", (), {"free": free * GB})())
+        return service.machine_check(tmp_path)
+
+    rtx_5070_ti = pc(16, 31.8, 500)
+    assert rtx_5070_ti["verdict"] == "ok" and rtx_5070_ti["reasons"] == []
+    assert pc(12, 31.8, 500)["reasons"] == ["tight_vram"] and pc(12, 31.8, 500)["verdict"] == "maybe"
+    assert pc(16, 15.4, 500)["reasons"] == ["tight_ram"]  # a 16 GB PC reports a little less
+    laptop = pc(4, 15.4, 569)
+    assert laptop["verdict"] == "no" and laptop["reasons"] == ["low_vram", "tight_ram"]
+    assert pc(None, 32, 500)["reasons"] == ["no_gpu"]
+    assert pc(24, 64, 20)["reasons"] == ["low_disk"] and pc(24, 64, 20)["verdict"] == "no"
+    # shown before setup only
+    assert client.get("/api/video/status").json()["machine"]["need"]["vram_gb"] == 16

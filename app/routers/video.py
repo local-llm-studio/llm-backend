@@ -41,7 +41,11 @@ def _row(v: Video) -> dict:
 
 @router.get("/api/video/status")
 def status(request: Request) -> dict:
-    return request.app.state.video_setup.status()
+    data = request.app.state.video_setup.status()
+    if not (data["libraries"] and data["model"]):
+        # before setup: does this PC fit the model? (the page recommends, or advises against)
+        data["machine"] = service.machine_check(request.app.state.cfg.data_dir)
+    return data
 
 
 @router.post("/api/video/setup")
