@@ -100,7 +100,7 @@ DEFAULTS: dict[str, Any] = {
     "voice.speed": 1.0,
     # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
     "voice.handsfree_idle_minutes": 10,
-    "voice.barge_in": False,
+    "voice.barge_in": True,  # Phase 14: talking over a reply stops it, like the big voice apps
     # Phase 13 (rule V-1): listen for a wake phrase while the app runs; off until switched on,
     # and it stays off after a restart
     "voice.wake_word": False,
