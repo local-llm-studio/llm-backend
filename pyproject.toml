@@ -49,6 +49,11 @@ translate = [
   "sentencepiece>=0.2",       # 0.2.2 on PyPI 2026-10-08; the model's tokenizer
   "huggingface-hub>=0.23",    # explicit model download into DATA_DIR/models/translate
 ]
+# Phase 14 item 114 (OCR): PDF pages without text are rendered to images for Tesseract.
+ocr = [
+  "pypdfium2>=5.14",          # 5.14.0 on PyPI 2026-10-19; BSD-3-Clause / Apache-2.0 (PDFium)
+  "pillow>=13.0",             # 13.0.0 on PyPI 2026-10-19; PNG for Tesseract
+]
 dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]

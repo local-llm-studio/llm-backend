@@ -89,6 +89,19 @@ def extract(ext: str, data: bytes) -> str:
     return text
 
 
+def image_text(data: bytes) -> str | None:
+    """Phase 14 item 114: the text in an attached image, by OCR when it is set up (else None).
+    Models that cannot see images get it instead of the picture; a failure only means no text."""
+    from . import ocr
+
+    if not ocr.ready():
+        return None
+    try:
+        return ocr.image_text(data).strip() or None
+    except AppError:
+        return None
+
+
 def store(data_dir: Path, data: bytes, ext: str) -> tuple[str, str]:
     """Write the file once per content. Returns (relative path, sha256)."""
     sha = hashlib.sha256(data).hexdigest()

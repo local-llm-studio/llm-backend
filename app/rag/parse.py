@@ -1,4 +1,6 @@
 """Text from uploaded files: PDF (pypdf), DOCX, XLSX and PPTX (zip + defusedxml), TXT/MD.
+Phase 14 item 114: scanned PDF pages and photos of pages are read by OCR (Tesseract) when it is
+set up; without it they are refused with a hint (PDF_NEEDS_OCR / OCR_NOT_READY).
 
 Files come from the user but may have come from anywhere, so sizes are checked before anything
 is unpacked, and XML is parsed with defusedxml (no entity expansion, no external entities).
@@ -20,7 +22,13 @@ TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    # photos of pages (Phase 14 item 114): their text is read by OCR
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
 }
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -41,11 +49,20 @@ def _pdf(data: bytes) -> str:
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
+    from ..services import ocr
+
     try:
         reader = PdfReader(io.BytesIO(data))
-        return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+        pages = [(page.extract_text() or "") for page in reader.pages]
     except (PdfReadError, ValueError, KeyError) as e:
         raise AppError("FILE_UNREADABLE", detail=str(e)[:200]) from e
+    if ocr.wants_ocr(pages):
+        # mostly scans: read the pages without text by OCR, when it is set up
+        if ocr.ready() and ocr.pdf_extra_installed():
+            pages = ocr.pdf_pages_text(data, pages)
+        elif not any(p.strip() for p in pages):
+            raise AppError("PDF_NEEDS_OCR", 422)
+    return "\n\n".join(pages)
 
 
 def _docx(data: bytes) -> str:
@@ -217,6 +234,10 @@ def extract_text(filename: str, data: bytes) -> str:
         text = _xlsx(data)
     elif ext == ".pptx":
         text = _pptx(data)
+    elif ext in IMAGE_EXTENSIONS:
+        from ..services import ocr
+
+        text = ocr.image_text(data)
     else:
         text = _text(data)
     text = text.replace("\x00", "")

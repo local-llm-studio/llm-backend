@@ -513,6 +513,7 @@ def _start_reply(
         for a in files.get(parent.id, [])
         if a.kind == "image"
     ]
+    image_texts = {a.filename: a.text for a in files.get(parent.id, []) if a.kind == "image" and a.text}
     vision = {"ok": False}
     # Lao pivot translation: a Lao question goes to the model in English or Thai, and the answer
     # comes back translated to Lao (both texts are kept).
@@ -573,9 +574,15 @@ def _start_reply(
                 pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
                 history[-1] = provider.user_message_with_images(history[-1]["content"], pics)
             else:
-                names = ", ".join(name for _, _, name in images)
-                note = f"[The user attached images ({names}), but this model cannot see images.]"
-                history[-1] = {**history[-1], "content": f"{history[-1]['content']}\n\n{note}"}
+                # Phase 14 item 114: the text read from the images by OCR, when there is some
+                read = [(name, image_texts[name]) for _, _, name in images if image_texts.get(name)]
+                unread = [name for _, _, name in images if not image_texts.get(name)]
+                notes = []
+                if read:
+                    notes.append(attachment_service.documents_block(read))
+                if unread:
+                    notes.append(f"[The user attached images ({', '.join(unread)}), but this model cannot see images.]")
+                history[-1] = {**history[-1], "content": "\n\n".join([history[-1]["content"], *notes])}
         return history
 
     is_chat = chat.kind == "chat"

@@ -39,6 +39,8 @@ EXTRAS: dict[str, dict] = {
         "approx_mb": 60,
     },
     "agent": {"packages": ["send2trash>=1.8"], "modules": ["send2trash"], "approx_mb": 1},
+    # Phase 14 item 114: scanned PDF pages are rendered to images for Tesseract
+    "ocr": {"packages": ["pypdfium2>=5.14", "pillow>=13.0"], "modules": ["pypdfium2", "PIL"], "approx_mb": 15},
 }
 LOG_LINES = 40
 

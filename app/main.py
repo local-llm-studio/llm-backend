@@ -55,6 +55,7 @@ from .routers import (
     voice,
     voices,
 )
+from .routers import ocr as ocr_router
 from .routers import settings as settings_router
 from .routers import system as system_router
 from .security import OriginGuard, SecurityHeaders
@@ -205,6 +206,11 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.translator = Translator(models_root)
     app.state.voice_engines = Engines(cfg.data_dir)  # Voice Studio: engines in their own environments
     app.state.installer = Installer()
+    from .services import ocr as ocr_service
+
+    app.state.ocr_path = lambda: _setting("ocr.tesseract_path")
+    ocr_service.configure(cfg.data_dir, app.state.ocr_path)
+    app.state.ocr_setup = ocr_service.OcrSetup(cfg.data_dir)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None
     app.state.voice_status = app.state.whisper.status
@@ -237,6 +243,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(evals.router)
     app.include_router(translate.router)
     app.include_router(extras.router)
+    app.include_router(ocr_router.router)
     app.include_router(updates.router)
     app.include_router(catalog.router)
     app.include_router(system_router.router)

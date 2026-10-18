@@ -79,7 +79,7 @@ async def upload(request: Request, session: SessionDep, filename: str = "") -> d
         raise AppError("DOCUMENT_EMPTY")
     name = Path(filename.replace("\\", "/")).name[:200] or "file"
     kind, mime, ext = service.classify(name, data)
-    text = service.extract(ext, data) if kind == "document" else None
+    text = service.extract(ext, data) if kind == "document" else service.image_text(data)
     rel, sha = service.store(request.app.state.cfg.data_dir, data, ext)
     a = Attachment(kind=kind, filename=name, mime=mime, size=len(data), path=rel, sha256=sha, text=text)
     session.add(a)

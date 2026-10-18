@@ -107,6 +107,8 @@ DEFAULTS: dict[str, Any] = {
     "voice.wake_phrase": "Hey",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
+    # Phase 14 item 114: tesseract.exe when it is not in the usual folders ("" = look for it)
+    "ocr.tesseract_path": "",
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
     "voices.take_min_s": 1,
     "voices.take_max_s": 20,
@@ -181,6 +183,11 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
     if key == "training.python" and value:
         exe = Path(str(value))
         if not exe.is_absolute() or not exe.is_file() or not exe.name.lower().startswith("python"):
+            raise AppError("INVALID_SETTING", key=key)
+        return str(exe)
+    if key == "ocr.tesseract_path" and value:
+        exe = Path(str(value))
+        if not exe.is_absolute() or not exe.is_file() or not exe.name.lower().startswith("tesseract"):
             raise AppError("INVALID_SETTING", key=key)
         return str(exe)
     if key == "voice.wake_chat":
