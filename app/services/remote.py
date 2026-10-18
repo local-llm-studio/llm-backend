@@ -41,7 +41,7 @@ SEEN_EVERY_S = 300  # how often last_seen is written
 PC_ONLY_PREFIXES = (
     "/api/agent", "/api/remote", "/api/backup", "/api/system", "/api/updates", "/api/extras",
     "/api/ocr", "/api/connectors", "/api/myai", "/api/training", "/api/voices", "/api/tasks",
-    "/api/sandbox", "/api/io", "/api/schedules", "/api/skills", "/api/plugins",
+    "/api/sandbox", "/api/io", "/api/schedules", "/api/skills", "/api/plugins", "/api/video", "/api/videos",
 )  # fmt: skip
 PHONE_WRITE_PREFIXES = ("/api/chats", "/api/messages", "/api/attachments", "/api/voice/transcribe", "/api/voice/tts")
 

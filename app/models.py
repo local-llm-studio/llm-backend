@@ -73,6 +73,28 @@ class ChatFolder(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
+class Video(SQLModel, table=True):
+    """A video made on the Video page (Phase 14 item 118): queued, running, done or failed."""
+
+    __tablename__ = "videos"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    prompt: str
+    model_prompt: str | None = None  # what the video model was given (English), when it differs
+    image_path: str | None = None  # the start picture (an attachment file), for picture-to-video
+    width: int
+    height: int
+    frames: int
+    steps: int
+    seed: int
+    status: str = "queued"  # queued | running | done | failed | stopped
+    step: int = 0
+    error_code: str | None = None
+    error_detail: str | None = None
+    path: str | None = None  # videos/<id>.mp4 under DATA_DIR
+    duration_ms: int | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
 class RemoteDevice(SQLModel, table=True):
     """A phone paired over home Wi-Fi (Phase 14 item 115, T-21). Only the device key's SHA-256 is
     kept; removing the row signs the phone out at once."""

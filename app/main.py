@@ -60,6 +60,7 @@ from .routers import ocr as ocr_router
 from .routers import remote as remote_router
 from .routers import settings as settings_router
 from .routers import system as system_router
+from .routers import video as video_router
 from .security import OriginGuard, SecurityHeaders
 from .services import evals as eval_service
 from .services.evals import EvalRunner
@@ -143,6 +144,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         from .agent import tasks as agent_tasks
 
         agent_tasks.mark_interrupted(engine)
+        from .services import video as video_service
+
+        video_service.mark_interrupted(engine)
         if recovered:
             log.info("Marked %d unfinished replies as interrupted", recovered)
         idle_task = asyncio.create_task(unload_idle_voice(app))
@@ -161,6 +165,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         yield
         await app.state.remote.stop()
         await agent_browser.POOL.shutdown()
+        await app.state.videos.shutdown()
         idle_task.cancel()
         backup_task.cancel()
         schedule_task.cancel()
@@ -224,6 +229,10 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.ocr_setup = ocr_service.OcrSetup(cfg.data_dir)
     agent_browser.configure(cfg.data_dir)  # Phase 14 item 116 (T-22)
     app.state.chromium = agent_browser.ChromiumSetup(cfg.data_dir)
+    from .services import video as video_service
+
+    app.state.video_setup = video_service.VideoSetup(cfg.data_dir)  # Phase 14 item 118
+    app.state.videos = video_service.VideoJobs(cfg.data_dir, get_engine)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None
     app.state.voice_status = app.state.whisper.status
@@ -264,6 +273,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(extras.router)
     app.include_router(ocr_router.router)
     app.include_router(remote_router.router)
+    app.include_router(video_router.router)
     app.include_router(updates.router)
     app.include_router(catalog.router)
     app.include_router(system_router.router)
