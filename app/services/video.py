@@ -123,6 +123,8 @@ class VideoSetup:
         self.error: str | None = None
         self.log: list[str] = []
         self._run = runner or self._subprocess
+        self._proc: subprocess.Popen | None = None
+        self._cancelled = False
 
     def status(self) -> dict:
         model_bytes = _folder_bytes(model_dir(self.data_dir)) if self.state == "model" else 0
@@ -152,6 +154,7 @@ class VideoSetup:
             encoding="utf-8",
             errors="replace",
         )
+        self._proc = proc
         if stdin is not None:
             proc.stdin.write(stdin)
         proc.stdin.close()
@@ -168,7 +171,7 @@ class VideoSetup:
     def start(self) -> None:
         if self.state in ("libraries", "model"):
             raise AppError("VIDEO_SETUP_BUSY", 409)
-        self.error, self.log = None, []
+        self.error, self.log, self._cancelled = None, [], False
         self.state = "libraries" if not libraries_installed(self.data_dir) else "model"
 
         def work() -> None:
@@ -195,12 +198,33 @@ class VideoSetup:
                     (folder / ".lls-complete").write_text(MODEL["revision"])
                 self.state = "idle"
             except AppError as e:
-                self.state, self.error = "error", e.params.get("reason", e.code)
+                if self._cancelled:
+                    self._remove_partial()
+                    self.state, self.error = "idle", None
+                else:
+                    self.state, self.error = "error", e.params.get("reason", e.code)
             except Exception as e:  # noqa: BLE001 - disk or network: say so on the page
                 log.warning("Video setup failed: %s", e)
                 self.state, self.error = "error", "unknown"
+            finally:
+                self._proc = None
 
         threading.Thread(target=work, daemon=True).start()
+
+    def cancel(self) -> None:
+        """Stop the install or the download; what was only half done is deleted (frees the space)."""
+        if self.state not in ("libraries", "model"):
+            return
+        self._cancelled = True
+        if self._proc is not None:
+            self._proc.kill()
+
+    def _remove_partial(self) -> None:
+        if not libraries_installed(self.data_dir):
+            shutil.rmtree(site_dir(self.data_dir), ignore_errors=True)
+        if not model_installed(self.data_dir):
+            shutil.rmtree(model_dir(self.data_dir), ignore_errors=True)
+        shutil.rmtree(root(self.data_dir) / "hf-cache", ignore_errors=True)
 
     def remove(self) -> None:
         if self.state in ("libraries", "model"):

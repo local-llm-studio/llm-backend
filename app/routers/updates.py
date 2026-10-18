@@ -52,6 +52,12 @@ def download(request: Request, session: SessionDep) -> dict:
     return status(request)
 
 
+@router.post("/api/updates/cancel")
+def cancel(request: Request) -> dict:
+    request.app.state.updater.cancel()
+    return status(request)
+
+
 @router.post("/api/updates/prepare")
 def prepare(request: Request, session: SessionDep) -> dict:
     """Before installing: back up everything, then hand over the verified installer's path."""

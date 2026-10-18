@@ -167,14 +167,12 @@ def test_download_refuses_when_disk_is_too_small(tmp_path, monkeypatch):
 
 
 def test_download_marks_complete(tmp_path, monkeypatch):
-    import sys
 
-    def fake_snapshot(repo_id, local_dir):
-        (local_dir / "model.bin").write_bytes(b"x" * 10)
+    def fake_fetch(job, repo, pinned):  # the download runs in its own process in the app
+        (job.path / "model.bin").write_bytes(b"x" * 10)
 
-    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_snapshot))
     monkeypatch.setattr(deps, "require", lambda *m: None)
-    dl = models.Downloads(tmp_path)
+    dl = models.Downloads(tmp_path, fetch=fake_fetch)
     monkeypatch.setattr(dl, "repo_size", lambda repo: 10)
     job = dl.start("whisper", "tiny")
     for _ in range(100):

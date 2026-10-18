@@ -4,8 +4,11 @@ A model counts as present only after a download finished (a `.complete` marker),
 download is never loaded. Loading never contacts the network.
 """
 
+import json
 import logging
 import shutil
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,10 +63,11 @@ def _dir_bytes(path: Path) -> int:
 class Job:
     kind: str
     size: str | None
-    state: str = "running"  # running | done | error
+    state: str = "running"  # running | done | error | cancelled
     total_bytes: int | None = None
     path: Path = field(default_factory=Path)
     error_code: str | None = None
+    proc: object = field(default=None, repr=False)  # the download process (Cancel stops it)
 
     def as_dict(self) -> dict:
         done = _dir_bytes(self.path) if self.state == "running" else (self.total_bytes or 0)
@@ -80,10 +84,11 @@ class Job:
 class Downloads:
     """One download at a time per model, in a background thread."""
 
-    def __init__(self, models_root: Path):
+    def __init__(self, models_root: Path, fetch=None):
         self.root = models_root
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        self._fetch = fetch or self._fetch_in_process
 
     @staticmethod
     def key(kind: str, size: str | None) -> str:
@@ -104,6 +109,8 @@ class Downloads:
             job = self.jobs.get(key)
             if job and job.state == "running":
                 return job
+            if job and job.state == "cancelled" and job.proc is not None:
+                raise AppError("DOWNLOAD_BUSY", 409)  # the cancelled one is still cleaning up
             if is_downloaded(path):
                 job = Job(kind, size, "done", _dir_bytes(path), path)
                 self.jobs[key] = job
@@ -122,13 +129,34 @@ class Downloads:
         threading.Thread(target=self._run, args=(job, repo), daemon=True).start()
         return job
 
-    def _run(self, job: Job, repo: str) -> None:
-        from huggingface_hub import snapshot_download
+    def _fetch_in_process(self, job: Job, repo: str, pinned: dict) -> None:
+        """snapshot_download in its own process, so Cancel can stop it (a thread cannot be stopped).
+        Only fixed arguments: the repo, its pinned revision and the folder, as JSON."""
+        code = (
+            "import json, sys; from huggingface_hub import snapshot_download; "
+            "snapshot_download(**json.loads(sys.argv[1]))"
+        )
+        args = json.dumps({"repo_id": repo, "local_dir": str(job.path), **pinned})
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code, args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        job.proc = proc
+        _, err = proc.communicate()
+        if proc.returncode != 0 and job.state != "cancelled":
+            raise RuntimeError((err or b"").decode("utf-8", "replace")[-500:])
 
+    def _run(self, job: Job, repo: str) -> None:
         try:
             log.info("Downloading %s into %s", repo, job.path)
             pinned = {"revision": REVISIONS[repo]} if repo in REVISIONS else {}
-            snapshot_download(repo_id=repo, local_dir=job.path, **pinned)
+            self._fetch(job, repo, pinned)
+            if job.state == "cancelled":
+                shutil.rmtree(job.path, ignore_errors=True)  # nothing half-downloaded is kept
+                return
             (job.path / MARKER).write_text("ok", encoding="utf-8")
             job.state = "done"
             log.info("Downloaded %s", repo)
@@ -136,11 +164,21 @@ class Downloads:
             log.exception("Download of %s failed", repo)
             job.state, job.error_code = "error", "DOWNLOAD_FAILED"
             del e
+        finally:
+            job.proc = None
+
+    def cancel(self, kind: str, size: str | None) -> Job | None:
+        job = self.jobs.get(self.key(kind, size))
+        if job and job.state == "running":
+            job.state = "cancelled"
+            if job.proc is not None:
+                job.proc.kill()
+        return job
 
     def status(self, kind: str, size: str | None) -> dict:
         path = model_dir(self.root, kind, size)
         job = self.jobs.get(self.key(kind, size))
-        if job:
+        if job and job.state != "cancelled":
             return job.as_dict()
         return {
             "kind": kind,

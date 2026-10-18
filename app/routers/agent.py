@@ -75,6 +75,12 @@ def install_browser(request: Request, session: SessionDep) -> dict:
     return _status(request, agent_config.read(session))
 
 
+@router.post("/api/agent/browser/cancel")
+def cancel_browser(request: Request, session: SessionDep) -> dict:
+    request.app.state.chromium.cancel()
+    return _status(request, agent_config.read(session))
+
+
 @router.put("/api/agent/settings")
 def put_settings(changes: dict[str, Any], request: Request, session: SessionDep) -> dict:
     cfg_app = request.app.state.cfg

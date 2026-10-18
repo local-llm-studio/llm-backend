@@ -39,3 +39,9 @@ def install_tesseract(request: Request) -> dict:
     """Downloads the pinned Tesseract installer and opens it; the user finishes it in its window."""
     request.app.state.ocr_setup.install_tesseract()
     return _status(request)
+
+
+@router.post("/api/ocr/cancel")
+def cancel(request: Request) -> dict:
+    request.app.state.ocr_setup.cancel()
+    return _status(request)

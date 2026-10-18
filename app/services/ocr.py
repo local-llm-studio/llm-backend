@@ -152,7 +152,11 @@ def wants_ocr(page_texts: list[str]) -> bool:
 # --- setup: language files and the installer ----------------------------------------------
 
 
-def _download(url: str, target: Path, sha256: str, size: int) -> None:
+class Cancelled(Exception):
+    """The user pressed Cancel: the download stops and its part file is deleted."""
+
+
+def _download(url: str, target: Path, sha256: str, size: int, stop: threading.Event | None = None) -> None:
     """Stream a pinned file to `target`, checking host, size and SHA-256 (else nothing is kept)."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(target.suffix + ".part")
@@ -164,11 +168,16 @@ def _download(url: str, target: Path, sha256: str, size: int) -> None:
         r.raise_for_status()
         with tmp.open("wb") as f:
             for chunk in r.iter_bytes(1 << 16):
+                if stop is not None and stop.is_set():
+                    break
                 got += len(chunk)
                 if got > size:
                     break
                 digest.update(chunk)
                 f.write(chunk)
+    if stop is not None and stop.is_set():
+        tmp.unlink(missing_ok=True)
+        raise Cancelled
     if got != size or digest.hexdigest() != sha256:
         tmp.unlink(missing_ok=True)
         raise AppError("OCR_DOWNLOAD_FAILED", reason="checksum")
@@ -186,13 +195,14 @@ def _sha256(path: Path) -> str:
 class OcrSetup:
     """One download at a time in a background thread: the language files or the installer."""
 
-    def __init__(self, data_dir: Path, downloader: Callable[[str, Path, str, int], None] = _download,
+    def __init__(self, data_dir: Path, downloader: Callable[[str, Path, str, int], None] | None = None,
                  opener: Callable[[Path], None] | None = None):  # fmt: skip
         self.data_dir = data_dir
         self.state = "idle"  # idle | languages | installer | error
         self.error: str | None = None
         self._lock = threading.Lock()
-        self._download = downloader
+        self._stop = threading.Event()
+        self._download = downloader or (lambda url, target, sha, size: _download(url, target, sha, size, self._stop))
         self._open = opener or (lambda p: os.startfile(str(p)))  # noqa: S606 - the pinned installer
 
     def as_dict(self) -> dict:
@@ -203,10 +213,13 @@ class OcrSetup:
             if self.state in ("languages", "installer"):
                 raise AppError("OCR_BUSY", 409)
             self.state, self.error = state, None
+            self._stop.clear()
 
         def run() -> None:
             try:
                 work()
+                self.state = "idle"
+            except Cancelled:
                 self.state = "idle"
             except AppError as e:
                 self.state, self.error = "error", e.code
@@ -216,6 +229,11 @@ class OcrSetup:
 
         threading.Thread(target=run, daemon=True).start()
 
+    def cancel(self) -> None:
+        """Stop the running download (its part file is deleted; finished files are kept)."""
+        if self.state in ("languages", "installer"):
+            self._stop.set()
+
     def download_languages(self) -> None:
         def work() -> None:
             folder = tessdata_dir(self.data_dir)
@@ -224,6 +242,8 @@ class OcrSetup:
                 if target.is_file() and target.stat().st_size == size:
                     continue
                 url = f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_COMMIT}/{name}.traineddata"
+                if self._stop.is_set():
+                    raise Cancelled
                 self._download(url, target, sha, size)
 
         self._start("languages", work)
@@ -233,6 +253,8 @@ class OcrSetup:
             target = self.data_dir / "downloads" / Path(INSTALLER["url"]).name
             if not (target.is_file() and _sha256(target) == INSTALLER["sha256"]):
                 self._download(INSTALLER["url"], target, INSTALLER["sha256"], INSTALLER["bytes"])
+            if self._stop.is_set():
+                raise Cancelled
             self._open(target)  # the installer's own window; Windows asks for permission
 
         self._start("installer", work)

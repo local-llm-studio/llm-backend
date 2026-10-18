@@ -52,6 +52,12 @@ def setup(request: Request) -> dict:
     return request.app.state.video_setup.status()
 
 
+@router.post("/api/video/setup/cancel")
+def cancel_setup(request: Request) -> dict:
+    request.app.state.video_setup.cancel()
+    return request.app.state.video_setup.status()
+
+
 @router.delete("/api/video/setup")
 def remove_setup(request: Request) -> dict:
     request.app.state.video_setup.remove()

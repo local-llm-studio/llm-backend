@@ -137,15 +137,19 @@ class ImageSetup:
         dest.parent.mkdir(parents=True, exist_ok=True)
         digest = hashlib.sha256()
         self.progress.update(file=label, bytes=0, total=0)
-        async with client.stream("GET", url) as r:
-            if r.status_code != 200:
-                raise AppError("IMAGE_SETUP_FAILED", reason="download_http", http=r.status_code)
-            self.progress["total"] = int(r.headers.get("content-length") or 0)
-            with part.open("wb") as f:
-                async for chunk in r.aiter_bytes():
-                    digest.update(chunk)
-                    f.write(chunk)
-                    self.progress["bytes"] += len(chunk)
+        try:
+            async with client.stream("GET", url) as r:
+                if r.status_code != 200:
+                    raise AppError("IMAGE_SETUP_FAILED", reason="download_http", http=r.status_code)
+                self.progress["total"] = int(r.headers.get("content-length") or 0)
+                with part.open("wb") as f:
+                    async for chunk in r.aiter_bytes():
+                        digest.update(chunk)
+                        f.write(chunk)
+                        self.progress["bytes"] += len(chunk)
+        except asyncio.CancelledError:
+            part.unlink(missing_ok=True)  # Cancel: nothing half-downloaded is kept
+            raise
         if digest.hexdigest() != sha256:
             part.unlink(missing_ok=True)
             raise AppError("IMAGE_SETUP_FAILED", reason="checksum", file=label)
@@ -167,12 +171,20 @@ class ImageSetup:
                 m = MODELS[key]
                 await self._fetch(client, m["url"], m["sha256"], model_path(self.data_dir, key), m["name"])
             self.progress["state"] = "done"
+        except asyncio.CancelledError:
+            shutil.rmtree(engine_dir(self.data_dir).with_suffix(".tmp"), ignore_errors=True)
+            self.progress = {"state": "idle", "file": "", "bytes": 0, "total": 0, "error": None}
         except AppError as e:
             self.progress.update(state="failed", error=e.body()["error"])
         except (httpx.HTTPError, OSError, zipfile.BadZipFile) as e:
             log.warning("Image setup failed", exc_info=True)
             err = {"code": "IMAGE_SETUP_FAILED", "params": {"reason": "download_network", "detail": str(e)[:200]}}
             self.progress.update(state="failed", error=err)
+
+    def cancel(self) -> None:
+        """Stop the download; the file being downloaded is deleted, finished ones are kept."""
+        if self._task and not self._task.done():
+            self._task.cancel()
 
     def remove(self) -> None:
         if self._task and not self._task.done():

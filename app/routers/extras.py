@@ -28,3 +28,10 @@ def install(name: str, request: Request) -> dict:
     """Runs pip for the fixed package list of this extra (downloads from PyPI)."""
     request.app.state.installer.start(name)
     return _status(request)
+
+
+@router.post("/api/extras/cancel")
+def cancel(request: Request) -> dict:
+    """Stops the running pip install."""
+    request.app.state.installer.cancel()
+    return _status(request)

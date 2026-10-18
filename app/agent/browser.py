@@ -19,6 +19,7 @@ import ipaddress
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -63,11 +64,13 @@ def playwright_installed() -> bool:
 
 
 def chromium_installed() -> bool:
+    """Playwright writes INSTALLATION_COMPLETE when a browser finished; a cancelled one has none."""
     if _data_dir is None:
         return False
     folder = browsers_dir(_data_dir)
     return folder.is_dir() and any(
-        p.name.startswith(("chromium-", "chromium_headless_shell-")) for p in folder.iterdir()
+        p.name.startswith(("chromium-", "chromium_headless_shell-")) and (p / "INSTALLATION_COMPLETE").is_file()
+        for p in folder.iterdir()
     )
 
 
@@ -431,13 +434,15 @@ register(
 
 class ChromiumSetup:
     """`python -m playwright install chromium --only-shell` (the headless browser, about 280 MB) into
-    DATA_DIR/agent/browser-bin, in a thread."""
+    DATA_DIR/agent/browser-bin, in a thread. Cancel stops it and deletes the half-made browser."""
 
     def __init__(self, data_dir: Path, runner=None):
         self.data_dir = data_dir
         self.state = "idle"  # idle | installing | error
         self.error: str | None = None
         self._runner = runner or self._run_playwright
+        self._proc: subprocess.Popen | None = None
+        self._cancelled = False
 
     def as_dict(self) -> dict:
         return {
@@ -449,30 +454,58 @@ class ChromiumSetup:
 
     def _run_playwright(self) -> int:
         env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browsers_dir(self.data_dir))}
-        done = subprocess.run(
+        proc = subprocess.Popen(
             [sys.executable, "-m", "playwright", "install", "chromium", "--only-shell"],
             env=env,
-            capture_output=True,
-            timeout=1800,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if done.returncode != 0:
-            log.warning("Chromium install failed: %s", done.stderr.decode("utf-8", "replace")[-500:])
-        return done.returncode
+        self._proc = proc
+        try:
+            _, err = proc.communicate(timeout=1800)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            return -1
+        if proc.returncode != 0 and not self._cancelled:
+            log.warning("Chromium install failed: %s", (err or b"").decode("utf-8", "replace")[-500:])
+        return proc.returncode
 
     def start(self) -> None:
         if not playwright_installed():
             raise AppError("BROWSER_EXTRA_MISSING", 409)
         if self.state == "installing":
             raise AppError("BROWSER_BUSY", 409)
-        self.state, self.error = "installing", None
+        self.state, self.error, self._cancelled = "installing", None, False
 
         def work() -> None:
             try:
                 code = self._runner()
-                self.state, self.error = ("idle", None) if code == 0 else ("error", "BROWSER_INSTALL_FAILED")
+                if self._cancelled:
+                    self._remove_partial()
+                    self.state, self.error = "idle", None
+                else:
+                    self.state, self.error = ("idle", None) if code == 0 else ("error", "BROWSER_INSTALL_FAILED")
             except Exception as e:  # noqa: BLE001
                 log.warning("Chromium install failed: %s", e)
                 self.state, self.error = "error", "BROWSER_INSTALL_FAILED"
+            finally:
+                self._proc = None
 
         threading.Thread(target=work, daemon=True).start()
+
+    def cancel(self) -> None:
+        if self.state != "installing":
+            return
+        self._cancelled = True
+        if self._proc is not None:
+            self._proc.kill()
+
+    def _remove_partial(self) -> None:
+        """Browser folders without INSTALLATION_COMPLETE are what the cancelled download left."""
+        folder = browsers_dir(self.data_dir)
+        if not folder.is_dir():
+            return
+        for p in folder.iterdir():
+            if p.is_dir() and not (p / "INSTALLATION_COMPLETE").is_file():
+                shutil.rmtree(p, ignore_errors=True)

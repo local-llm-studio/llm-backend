@@ -89,6 +89,13 @@ async def python_download(
     return request.app.state.pyodide.start()
 
 
+@router.post("/api/sandbox/python/cancel")
+async def python_cancel(request: Request) -> dict:
+    """Stops the download (async: the task belongs to the event loop)."""
+    request.app.state.pyodide.cancel()
+    return request.app.state.pyodide.status()
+
+
 @router.delete("/api/sandbox/python")
 def python_remove(request: Request) -> dict:
     request.app.state.pyodide.remove()

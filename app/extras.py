@@ -56,7 +56,7 @@ def installed(name: str) -> bool:
 @dataclass
 class InstallJob:
     name: str
-    state: str = "running"  # running | done | error
+    state: str = "running"  # running | done | error | cancelled
     log: list[str] = field(default_factory=list)
     returncode: int | None = None
 
@@ -71,6 +71,7 @@ class Installer:
         self.job: InstallJob | None = None
         self._lock = threading.Lock()
         self._runner = runner or self._pip
+        self._proc: subprocess.Popen | None = None
 
     def start(self, name: str) -> InstallJob:
         if name not in EXTRAS:
@@ -78,6 +79,8 @@ class Installer:
         with self._lock:
             if self.job and self.job.state == "running":
                 raise AppError("INSTALL_BUSY", 409, name=self.job.name)
+            if self._proc is not None and self._proc.poll() is None:
+                raise AppError("INSTALL_BUSY", 409, name=self.job.name if self.job else name)  # still stopping
             self.job = InstallJob(name)
         threading.Thread(target=self._run, args=(self.job,), daemon=True).start()
         return self.job
@@ -85,15 +88,24 @@ class Installer:
     def _run(self, job: InstallJob) -> None:
         try:
             job.returncode = self._runner(EXTRAS[job.name]["packages"], job.log)
-            job.state = "done" if job.returncode == 0 else "error"
+            if job.state != "cancelled":
+                job.state = "done" if job.returncode == 0 else "error"
         except Exception as e:
             log.exception("Installing %s failed", job.name)
             job.log.append(str(e)[:300])
             job.state = "error"
         importlib.invalidate_caches()
 
-    @staticmethod
-    def _pip(packages: list[str], out: list[str]) -> int:
+    def cancel(self) -> InstallJob | None:
+        """Stop pip (packages it already finished stay installed, as pip leaves them)."""
+        job = self.job
+        if job and job.state == "running":
+            job.state = "cancelled"
+            if self._proc is not None:
+                self._proc.kill()
+        return job
+
+    def _pip(self, packages: list[str], out: list[str]) -> int:
         cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", *packages]
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with subprocess.Popen(
@@ -104,6 +116,7 @@ class Installer:
             text=True,
             creationflags=flags,
         ) as p:
+            self._proc = p
             for line in p.stdout or []:
                 line = line.rstrip()
                 if line:

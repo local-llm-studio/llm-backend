@@ -99,17 +99,21 @@ class PyodideSetup:
         part = dest.with_suffix(dest.suffix + ".part")
         digest = hashlib.sha256()
         size = 0
-        async with client.stream("GET", BASE_URL + name) as r:
-            if r.status_code != 200:
-                raise AppError("PYTHON_DOWNLOAD_FAILED", reason="download_http", http=r.status_code)
-            with part.open("wb") as f:
-                async for chunk in r.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_FILE_BYTES:
-                        raise AppError("PYTHON_DOWNLOAD_FAILED", reason="too_large")
-                    digest.update(chunk)
-                    f.write(chunk)
-                    self.progress["bytes"] += len(chunk)
+        try:
+            async with client.stream("GET", BASE_URL + name) as r:
+                if r.status_code != 200:
+                    raise AppError("PYTHON_DOWNLOAD_FAILED", reason="download_http", http=r.status_code)
+                with part.open("wb") as f:
+                    async for chunk in r.aiter_bytes():
+                        size += len(chunk)
+                        if size > MAX_FILE_BYTES:
+                            raise AppError("PYTHON_DOWNLOAD_FAILED", reason="too_large")
+                        digest.update(chunk)
+                        f.write(chunk)
+                        self.progress["bytes"] += len(chunk)
+        except asyncio.CancelledError:
+            part.unlink(missing_ok=True)  # Cancel: nothing half-downloaded is kept
+            raise
         if digest.hexdigest() != sha256:
             part.unlink(missing_ok=True)
             raise AppError("PYTHON_DOWNLOAD_FAILED", reason="checksum", file=name)
@@ -129,12 +133,19 @@ class PyodideSetup:
                     await self._fetch(client, name, sha, d / name)
                     self.progress["done"] += 1
             self.progress["state"] = "done"
+        except asyncio.CancelledError:
+            self.progress = {"state": "idle", "done": 0, "total": 0, "bytes": 0, "error": None}
         except AppError as e:
             self.progress.update(state="failed", error=e.body()["error"])
         except (httpx.HTTPError, OSError) as e:
             log.warning("Python download failed", exc_info=True)
             error = {"code": "PYTHON_DOWNLOAD_FAILED", "params": {"reason": "download_network", "detail": str(e)[:200]}}
             self.progress.update(state="failed", error=error)
+
+    def cancel(self) -> None:
+        """Stop the download; finished files are kept for the next try."""
+        if self._task and not self._task.done():
+            self._task.cancel()
 
     def remove(self) -> None:
         if self._task and not self._task.done():

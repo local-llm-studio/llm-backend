@@ -115,6 +115,13 @@ async def image_download(body: DownloadBody, request: Request) -> dict:
     return request.app.state.images.start(body.model)
 
 
+@router.post("/api/images/cancel")
+async def image_cancel(request: Request) -> dict:
+    """Stops the download (async: the task belongs to the event loop)."""
+    request.app.state.images.cancel()
+    return request.app.state.images.status()
+
+
 @router.delete("/api/images")
 def image_remove(request: Request) -> dict:
     request.app.state.images.remove()

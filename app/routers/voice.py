@@ -60,6 +60,15 @@ def start_download(body: DownloadBody, request: Request, session: SessionDep) ->
     return request.app.state.downloads.status(body.kind, size if body.kind == "whisper" else None)
 
 
+@router.post("/api/voice/download/cancel")
+def cancel_download(body: DownloadBody, request: Request, session: SessionDep) -> dict:
+    """Stops a model download; what it had written is deleted."""
+    size = body.size or (_whisper_size(session) if body.kind == "whisper" else None)
+    size = size if body.kind == "whisper" else None
+    request.app.state.downloads.cancel(body.kind, size)
+    return request.app.state.downloads.status(body.kind, size)
+
+
 @router.post("/api/voice/transcribe")
 async def transcribe(request: Request, lang: str = "auto") -> dict:
     audio = await request.body()

@@ -93,7 +93,7 @@ def expected_hash(sums_text: str, name: str = INSTALLER) -> str | None:
 @dataclass
 class Download:
     version: str
-    state: str = "running"  # running | verified | error
+    state: str = "running"  # running | verified | error | cancelled
     done_bytes: int = 0
     total_bytes: int | None = None
     path: str | None = None
@@ -156,10 +156,15 @@ class Updater:
                     raise AppError("UPDATE_DOWNLOAD_FAILED", detail=f"HTTP {r.status_code}")
                 with open(part, "wb") as out:
                     for chunk in r.iter_bytes(1024 * 256):
+                        if job.state == "cancelled":
+                            break
                         out.write(chunk)
                         h.update(chunk)
                         job.done_bytes += len(chunk)
                 r.close()
+            if job.state == "cancelled":
+                part.unlink(missing_ok=True)  # Cancel: the half download is deleted
+                return
             if h.hexdigest() != want:
                 part.unlink(missing_ok=True)
                 raise AppError("UPDATE_CHECKSUM_MISMATCH")
@@ -173,6 +178,11 @@ class Updater:
         except Exception:
             part.unlink(missing_ok=True)
             job.state, job.error_code = "error", "UPDATE_DOWNLOAD_FAILED"
+
+    def cancel(self) -> Download | None:
+        if self.download and self.download.state == "running":
+            self.download.state = "cancelled"
+        return self.download
 
     def _prune(self) -> None:
         versions = sorted(
