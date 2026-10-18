@@ -81,6 +81,8 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.ruff.lint.per-file-ignores]
 # inlined CSS for the shared HTML page
 "app/services/share.py" = ["E501"]
+# the forgetting check's starter questions (one per line, as data)
+"app/services/forgetting.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

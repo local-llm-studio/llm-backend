@@ -232,6 +232,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .services import video as video_service
 
     app.state.video_setup = video_service.VideoSetup(cfg.data_dir)  # Phase 14 item 118
+    from .services.teacher_data import TeacherData
+
+    app.state.teacher_data = TeacherData()  # Phase 15: drafts written by a bigger model
     app.state.videos = video_service.VideoJobs(cfg.data_dir, get_engine)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None

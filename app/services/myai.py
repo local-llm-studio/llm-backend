@@ -293,13 +293,21 @@ def remove_source(profile: AIProfile, file: str) -> None:
 
 def write_eval_exclude(session: Session, profile: AIProfile) -> Path | None:
     """The AI's evaluation set as eval/eval-set.jsonl, given to prepare as --exclude so its
-    questions are never trained on."""
-    if not profile.eval_set_id:
+    questions are never trained on. Phase 15: the general set of the forgetting check too."""
+    from .forgetting import general_prompts
+
+    items = (
+        list(session.exec(select(EvalItem).where(EvalItem.set_id == profile.eval_set_id)))
+        if profile.eval_set_id
+        else []
+    )
+    general = general_prompts(session)
+    if not items and not general:
         return None
-    items = session.exec(select(EvalItem).where(EvalItem.set_id == profile.eval_set_id)).all()
     path = file_in(profile, "eval/eval-set.jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = (json.dumps({"prompt": i.prompt, "reference": i.reference}, ensure_ascii=False) + NL for i in items)
+    lines = [json.dumps({"prompt": i.prompt, "reference": i.reference}, ensure_ascii=False) + NL for i in items]
+    lines += [json.dumps({"prompt": p}, ensure_ascii=False) + NL for p in general]
     path.write_text("".join(lines), encoding="utf-8", newline=NL)
     return path
 

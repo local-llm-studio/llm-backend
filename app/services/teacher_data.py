@@ -1,0 +1,245 @@
+"""Training data written by a bigger model (Phase 15; the "distillation" the big platforms offer).
+
+The user picks a chat model (the teacher: a bigger one than the AI being trained), a topic, how
+many conversations and the language. The teacher writes question-and-answer pairs in batches;
+they become drafts in <AI folder>/datasets/drafts/generated.jsonl, never training data by
+themselves. The user reads each one, edits it if needed and accepts it (it then goes into
+datasets/source/generated.jsonl, marked with the teacher model so its license can be checked)
+or rejects it. Questions already in the AI's data or in its evaluation set are dropped, so the
+test never sees a training question. Everything runs on this PC with the user's own models.
+"""
+
+import asyncio
+import json
+import logging
+import re
+import unicodedata
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..errors import AppError
+from ..models import new_id, now
+
+log = logging.getLogger(__name__)
+
+DRAFTS = "datasets/drafts/generated.jsonl"
+BATCH = 5
+MAX_COUNT = 100
+MAX_TOPIC = 500
+LANGUAGES = {"lo": "Lao", "th": "Thai", "en": "English"}
+TEACHER_TOKENS = 3000
+
+PROMPT = """You write training data for a small assistant model.
+Write {n} different question-and-answer pairs about: {topic}
+Language: {language}. Both the question and the answer must be in {language}{script_note}.
+The questions are what real users would ask, varied in length and kind (how, why, what, compare,
+step by step). The answers are correct, helpful and complete, written the way a careful expert
+would answer. Do not number them and do not repeat questions{avoid}.
+Reply with JSON only: a list of objects {{"question": "...", "answer": "..."}}."""
+
+
+def norm(text: str) -> str:
+    """For finding the same question again: case, spacing and punctuation do not count."""
+    text = unicodedata.normalize("NFKC", text).lower()
+    return re.sub(r"[\W_]+", "", text)
+
+
+def parse_pairs(reply: str) -> list[dict[str, str]]:
+    """Question-answer pairs from the teacher's reply (JSON list, possibly inside ``` fences or
+    with text around it). Pairs with an empty side are dropped."""
+    text = reply.strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1)
+    start, end = text.find("["), text.rfind("]")
+    if start < 0 or end <= start:
+        return []
+    try:
+        data = json.loads(text[start : end + 1])
+    except ValueError:
+        return []
+    out = []
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        q, a = str(item.get("question", "")).strip(), str(item.get("answer", "")).strip()
+        if q and a and len(q) <= 4000 and len(a) <= 20000:
+            out.append({"question": q, "answer": a})
+    return out
+
+
+def known_questions(folder: Path, exclude: Path | None) -> set[str]:
+    """Questions already in the AI's source data, its drafts and its evaluation set."""
+    files = [*sorted((folder / "datasets" / "source").glob("*.jsonl")), folder / DRAFTS]
+    return questions_in([*files, *([exclude] if exclude else [])])
+
+
+def questions_in(files: list[Path]) -> set[str]:
+    """The (normalized) user questions in JSONL files of any accepted record shape."""
+    seen: set[str] = set()
+    for path in files:
+        if not path.is_file():
+            continue
+        with path.open(encoding="utf-8-sig") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                q = record.get("question") or record.get("prompt")
+                if not q and isinstance(record.get("messages"), list):
+                    q = next((m.get("content") for m in record["messages"] if m.get("role") == "user"), None)
+                if q:
+                    seen.add(norm(str(q)))
+    return seen
+
+
+def read_drafts(folder: Path) -> list[dict[str, Any]]:
+    path = folder / DRAFTS
+    if not path.is_file():
+        return []
+    out = []
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+    return out
+
+
+def write_drafts(folder: Path, drafts: list[dict[str, Any]]) -> None:
+    path = folder / DRAFTS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(d, ensure_ascii=False) + "\n" for d in drafts), encoding="utf-8")
+    tmp.replace(path)
+
+
+@dataclass
+class GenerateJob:
+    ai_id: str
+    topic: str
+    count: int
+    language: str
+    teacher: str
+    state: str = "running"  # running | done | failed | cancelled
+    made: int = 0
+    dropped: int = 0  # duplicates of known questions
+    error: str | None = None
+    started_at: str = field(default_factory=lambda: now().isoformat())
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class TeacherData:
+    """One generation at a time (it uses the chat model the user is probably also using)."""
+
+    def __init__(self) -> None:
+        self.job: GenerateJob | None = None
+        self._task: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+
+    def busy(self) -> bool:
+        return self.job is not None and self.job.state == "running"
+
+    def start(self, ai_id: str, folder: Path, exclude: Path | None, provider, model: str, topic: str,
+              count: int, language: str) -> GenerateJob:  # fmt: skip
+        if self.busy():
+            raise AppError("GENERATE_BUSY", 409)
+        topic = " ".join(topic.split())
+        if not topic or len(topic) > MAX_TOPIC:
+            raise AppError("GENERATE_INVALID", field="topic")
+        if not 1 <= count <= MAX_COUNT:
+            raise AppError("GENERATE_INVALID", field="count")
+        if language not in LANGUAGES:
+            raise AppError("GENERATE_INVALID", field="language")
+        self.job = GenerateJob(ai_id, topic, count, language, f"{provider.name}:{model}")
+        self._task = asyncio.create_task(self._run(self.job, folder, exclude, provider, model))
+        return self.job
+
+    def cancel(self) -> None:
+        if self.busy() and self._task:
+            self._task.cancel()
+
+    async def _run(self, job: GenerateJob, folder: Path, exclude: Path | None, provider, model: str) -> None:
+        try:
+            seen = known_questions(folder, exclude)
+            recent: list[str] = []
+            failures = 0
+            while job.made < job.count:
+                n = min(BATCH, job.count - job.made)
+                avoid = "" if not recent else " (not these, already written: " + " | ".join(recent[-10:]) + ")"
+                script = {"lo": " (Lao script)", "th": " (Thai script)"}.get(job.language, "")
+                prompt = PROMPT.format(n=n, topic=job.topic, language=LANGUAGES[job.language],
+                                       script_note=script, avoid=avoid)  # fmt: skip
+                reply = await provider.complete(model, [{"role": "user", "content": prompt}], max_tokens=TEACHER_TOKENS)
+                pairs = parse_pairs(reply)
+                if not pairs:
+                    failures += 1
+                    if failures >= 3:
+                        raise AppError("GENERATE_NO_PAIRS", 502, model=model)
+                    continue
+                drafts = read_drafts(folder)
+                for pair in pairs:  # every new pair counts, also past n when some were repeats
+                    if job.made >= job.count:
+                        break
+                    key = norm(pair["question"])
+                    if not key or key in seen:
+                        job.dropped += 1
+                        continue
+                    seen.add(key)
+                    recent.append(pair["question"][:80])
+                    drafts.append({
+                        "id": new_id(),
+                        **pair,
+                        "meta": {"source_kind": "teacher", "source_model": job.teacher, "topic": job.topic,
+                                 "language": job.language, "created_at": now().isoformat()},
+                    })  # fmt: skip
+                    job.made += 1
+                write_drafts(folder, drafts)
+                if job.dropped > job.count * 3:
+                    break  # the teacher keeps repeating itself: stop with what is there
+            job.state = "done"
+        except asyncio.CancelledError:
+            job.state = "cancelled"
+        except AppError as e:
+            job.state, job.error = "failed", e.code
+        except Exception as e:  # noqa: BLE001 - the model or the network: say so
+            log.warning("Generating training data failed: %s", e)
+            job.state, job.error = "failed", "GENERATE_FAILED"
+
+
+def accept(folder: Path, draft_id: str, question: str | None, answer: str | None) -> dict[str, Any]:
+    """Move one draft (as edited) into the AI's training sources."""
+    drafts = read_drafts(folder)
+    draft = next((d for d in drafts if d.get("id") == draft_id), None)
+    if draft is None:
+        raise AppError("NOT_FOUND", 404)
+    q = (question if question is not None else draft["question"]).strip()
+    a = (answer if answer is not None else draft["answer"]).strip()
+    if not q or not a:
+        raise AppError("GENERATE_INVALID", field="answer")
+    meta = {
+        **draft.get("meta", {}),
+        "accepted_at": now().isoformat(),
+        "edited": (q, a) != (draft["question"], draft["answer"]),
+    }
+    record = {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}], "meta": meta}
+    path = folder / "datasets" / "source" / "generated.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    write_drafts(folder, [d for d in drafts if d.get("id") != draft_id])
+    return record
+
+
+def reject(folder: Path, draft_id: str) -> None:
+    drafts = read_drafts(folder)
+    if not any(d.get("id") == draft_id for d in drafts):
+        raise AppError("NOT_FOUND", 404)
+    write_drafts(folder, [d for d in drafts if d.get("id") != draft_id])

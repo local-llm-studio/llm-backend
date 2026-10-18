@@ -132,9 +132,44 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "adapter": adapter,
                 "from_run": config.get("from_run"),
                 "error": (job or {}).get("error"),
+                # Phase 15 experiment log (T5): what to compare between runs, and the user's note
+                "best": (result or {}).get("best"),
+                "method": config.get("method", "sft"),
+                "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
+                "data": _data_counts((result or {}).get("dataset_card")),
+                "note": _read_note(run_dir),
+                "finished_at": (job or {}).get("finished_at"),
             }
         )
     return out
+
+
+# the settings shown side by side when two runs are compared (experiment log)
+COMPARE_KEYS = ("base_model", "method", "epochs", "max_steps", "max_seq_length", "lora_r", "learning_rate",
+                "from_run", "beta", "seed")  # fmt: skip
+NOTE_MAX = 4000
+
+
+def _data_counts(card: Any) -> dict[str, Any] | None:
+    if not isinstance(card, dict):
+        return None
+    counts = card.get("counts") if isinstance(card.get("counts"), dict) else card
+    return {k: counts.get(k) for k in ("train", "val", "test") if isinstance(counts.get(k), int)} or None
+
+
+def _read_note(run_dir: Path) -> str:
+    data = _read_json(run_dir / "note.json") or {}
+    return str(data.get("note", ""))[:NOTE_MAX]
+
+
+def write_note(folder: Path, run: str, note: str) -> None:
+    """The user's own words about a run: what changed, what was expected, what happened."""
+    if not RUN.fullmatch(run) or not (folder / "training" / run).is_dir():
+        raise AppError("TRAINING_INVALID", field="run")
+    if len(note) > NOTE_MAX:
+        raise AppError("TRAINING_INVALID", field="note")
+    path = folder / "training" / run / "note.json"
+    path.write_text(json.dumps({"note": note, "updated_at": now().isoformat()}, ensure_ascii=False), encoding="utf-8")
 
 
 def _size(path: Path) -> int:
@@ -214,10 +249,15 @@ class TrainParams:
     from_run: str | None = None
     # learn only the answers: chat markers of the model family (training_catalog), or None
     responses_only: dict[str, str] | None = None
+    # Phase 15: "sft" (questions and answers) or "dpo" (which of two answers is better)
+    method: str = "sft"
+    beta: float = 0.1
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
             raise AppError("TRAINING_INVALID", field="base_model")
+        if self.method not in ("sft", "dpo") or not 0 < self.beta <= 1:
+            raise AppError("TRAINING_INVALID", field="method")
         if self.resume_run is not None and not RUN.fullmatch(self.resume_run):
             raise AppError("TRAINING_INVALID", field="resume_run")
         if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
@@ -309,8 +349,10 @@ class TrainingManager:
             run = params.resume_run
             earlier = (_read_json(folder / "training" / run / "job.json") or {}).get("history")
         else:
-            if not inputs:
+            if not inputs and params.method == "sft":
                 raise AppError("DATASET_EMPTY", 409)
+            if params.method == "dpo" and not (folder / "datasets" / "dpo.jsonl").is_file():
+                raise AppError("DPO_NO_PAIRS", 409)
             if params.from_run:
                 from_run_adapter(folder, params.from_run, params.base_model)
             run = next_run(folder)
@@ -361,6 +403,9 @@ class TrainingManager:
         register,
     ) -> None:  # noqa: ANN001
         run_dir = folder / "training" / job.run
+        from .training_machine import keep_awake
+
+        keep_awake(True)  # Phase 15 (T7): no sleep in the middle of a run
         try:
             job.stage = "doctor"
             report = await self._script(job, python, ["training.doctor", "--out", str(folder)], want="doctor")
@@ -368,13 +413,14 @@ class TrainingManager:
                 fails = [i for i in (report or {}).get("issues", []) if i.get("level") == "fail"]
                 raise JobFailed("TRAINING_PREFLIGHT_FAILED", issues=fails)
             if not p.resume_run:
-                job.stage = "prepare"
-                args = ["training.prepare", "--ai", str(folder)]
-                for path in inputs:
-                    args += ["--input", str(path)]
-                if exclude:
-                    args += ["--exclude", str(exclude)]
-                await self._script(job, python, args, want="prepared")
+                if p.method == "sft":  # DPO pairs were written by the app before the job
+                    job.stage = "prepare"
+                    args = ["training.prepare", "--ai", str(folder)]
+                    for path in inputs:
+                        args += ["--input", str(path)]
+                    if exclude:
+                        args += ["--exclude", str(exclude)]
+                    await self._script(job, python, args, want="prepared")
                 run_dir.mkdir(parents=True, exist_ok=True)
                 config = {
                     "ai_folder": str(folder),
@@ -395,6 +441,8 @@ class TrainingManager:
                     "seed": 3407,
                     "responses_only": p.responses_only,
                 }
+                if p.method == "dpo":
+                    config.update(method="dpo", beta=p.beta)
                 if p.from_run:
                     # train further from that run's adapter (same base model, same LoRA rank)
                     config.update(from_run_adapter(folder, p.from_run, p.base_model))
@@ -405,7 +453,12 @@ class TrainingManager:
                 await unload()  # training needs the VRAM the chat models hold
             job.stage = "train"
             self._stop_file = run_dir / "STOP"
-            args = ["training.train_sft", "--config", str(run_dir / "config.json")]
+            script = (
+                "training.train_dpo"
+                if (_read_json(run_dir / "config.json") or {}).get("method") == "dpo"
+                else "training.train_sft"
+            )
+            args = [script, "--config", str(run_dir / "config.json")]
             if p.resume_run:
                 args.append("--resume")
             done = await self._script(job, python, args, want="done")
@@ -444,6 +497,7 @@ class TrainingManager:
             job.status = "failed"
             job.error = {"code": "TRAINING_FAILED", "params": {"detail": str(e)[:300]}}
         finally:
+            keep_awake(False)
             job.finished_at = now().isoformat()
             self._proc = None
             if run_dir.is_dir():

@@ -80,6 +80,8 @@ DEFAULTS: dict[str, Any] = {
     # seeing each conversation more often than this is high risk (more than 3 is a warning)
     "training.min_records": 50,
     "training.max_passes": 10,
+    # Phase 15 forgetting check: a category that drops by more than this many points is flagged
+    "training.forget_warn_points": 10,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",
@@ -153,6 +155,7 @@ CHOICES = {
     "backup.keep": {3, 7, 14, 30},
     "training.min_records": {10, 20, 50, 100, 200},
     "training.max_passes": {3, 5, 10, 20},
+    "training.forget_warn_points": {5, 10, 15, 20},
 }
 
 

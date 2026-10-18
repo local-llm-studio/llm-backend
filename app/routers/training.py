@@ -14,12 +14,13 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from .. import system
 from ..db import get_engine
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat
 from ..providers import get_provider
+from ..services import dpo_data, setup_tasks, teacher_data, training_catalog, training_machine, training_risks
 from ..services import myai as myai_service
-from ..services import setup_tasks, training_catalog, training_risks
 from ..services import training as service
 from . import settings as settings_router
 from .deps import SessionDep
@@ -39,6 +40,9 @@ class TrainBody(BaseModel):
     from_run: str | None = None  # start from this finished run's adapter (train it further)
     # the risks shown before training were read and accepted ("start anyway")
     confirm_risks: bool = False
+    # Phase 15: "dpo" learns from the Review page's corrected answers (which answer is better)
+    method: str = Field(default="sft", pattern="^(sft|dpo)$")
+    beta: float = Field(default=0.1, gt=0, le=1)
 
 
 def _manager(request: Request) -> service.TrainingManager:
@@ -103,16 +107,21 @@ async def doctor(session: SessionDep) -> dict:
 
 def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, Any]:
     """The run's risks, from the AI's data and the form (a resumed run continues: none)."""
-    if body.resume_run:
-        return {"risks": []}
-    values = settings_router.read_all(session)
     folder = Path(profile.folder)
+    machine = training_machine.machine_risks(folder)  # Phase 15 (T7): disk, power, GPU users
+    if body.resume_run:
+        return {"risks": machine}
+    values = settings_router.read_all(session)
     from_loss = None
     if body.from_run:
         run = next((r for r in service.runs(folder) if r["run"] == body.from_run), None)
         from_loss = (run or {}).get("metrics", {}).get("train_loss")
-    return training_risks.assess(
-        myai_service.dataset_summary(profile)["records"],
+    records = myai_service.dataset_summary(profile)["records"]
+    if body.method == "dpo":
+        exclude = myai_service.write_eval_exclude(session, profile)
+        records = len(dpo_data.pairs(session, exclude))
+    out = training_risks.assess(
+        records,
         max_steps=body.max_steps,
         epochs=body.epochs,
         base_model=body.base_model,
@@ -120,6 +129,13 @@ def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, A
         max_passes=float(values["training.max_passes"]),
         from_run_loss=from_loss,
     )
+    out["risks"] = [*out["risks"], *machine]
+    # Phase 15: settings that usually suit this data on this card (the form can take them)
+    gpu = system.gpu_info()
+    vram = gpu["vram_total_bytes"] / 1024**3 if gpu.get("status") == "ok" else None
+    chars = training_machine.conversation_chars(folder / myai_service.SOURCE_DIR)
+    out["suggested"] = training_machine.suggest(records, chars, vram)
+    return out
 
 
 @router.post("/api/myai/{ai_id}/train/check")
@@ -132,12 +148,20 @@ def check(ai_id: str, body: TrainBody, session: SessionDep) -> dict:
 async def start(ai_id: str, body: TrainBody, request: Request, session: SessionDep) -> dict:
     profile = _profile(session, ai_id)
     risks = _risks(session, profile, body)["risks"]
+    low = next((r for r in risks if r["code"] == "LOW_DISK" and r["level"] == "high"), None)
+    if low:
+        raise AppError("TRAINING_DISK_LOW", 409, **low["params"])  # never "start anyway"
     if risks and not body.confirm_risks:
         raise AppError("TRAINING_RISKS_UNCONFIRMED", 409, codes=[r["code"] for r in risks])
     values = settings_router.read_all(session)
     folder = Path(profile.folder)
     inputs = sorted((folder / myai_service.SOURCE_DIR).glob("*.jsonl")) if folder.is_dir() else []
     exclude = myai_service.write_eval_exclude(session, profile)
+    if body.method == "dpo" and not body.resume_run:
+        rows = dpo_data.pairs(session, exclude)
+        if not rows:
+            raise AppError("DPO_NO_PAIRS", 409)
+        dpo_data.write(folder, rows)
     providers = [get_provider(name, session) for name in ("lmstudio", "ollama")]
 
     async def unload() -> None:
@@ -162,6 +186,53 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
     )
     job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
     return job.to_dict()
+
+
+class ForgetBody(BaseModel):
+    provider: str = Field(max_length=20)
+    model: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/api/myai/{ai_id}/runs/{run}/forgetting")
+async def forgetting_check(ai_id: str, run: str, body: ForgetBody, request: Request, session: SessionDep) -> dict:
+    """Phase 15 (T4): the general set on what this run made and on what it is compared with."""
+    from ..models import EvalRun
+    from ..providers import PROVIDERS
+    from ..services import forgetting
+
+    _profile(session, ai_id)
+    trained = None
+    for v in session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id)):
+        cfg = json.loads(v.config_json or "{}")
+        if cfg.get("run") == run and cfg.get("deploy_model"):
+            trained = {"provider": cfg.get("deploy_provider") or "lmstudio", "model": cfg["deploy_model"]}
+    if trained is None:
+        raise AppError("FORGET_NOT_DEPLOYED", 409, run=run)
+    if body.provider not in PROVIDERS:
+        raise AppError("UNKNOWN_PROVIDER", provider=body.provider)
+    general = forgetting.ensure_set(session)
+    eval_run = EvalRun(set_id=general.id, models_json=json.dumps([body.model_dump(), trained]))
+    session.add(eval_run)
+    session.commit()
+    session.refresh(eval_run)
+    request.app.state.evals.start(eval_run.id)
+    return {"eval_run_id": eval_run.id, "set_id": general.id, "targets": [body.model_dump(), trained]}
+
+
+@router.get("/api/evals/runs/{run_id}/forgetting")
+def forgetting_report(run_id: str, session: SessionDep) -> dict:
+    from ..services import forgetting
+
+    warn = float(settings_router.read_all(session)["training.forget_warn_points"])
+    return forgetting.report(session, run_id, warn)
+
+
+@router.get("/api/myai/{ai_id}/dpo")
+def dpo_status(ai_id: str, session: SessionDep) -> dict:
+    """How many preference pairs the Review page gives this AI (corrections with both answers)."""
+    profile = _profile(session, ai_id)
+    exclude = myai_service.write_eval_exclude(session, profile)
+    return {"pairs": len(dpo_data.pairs(session, exclude)), "min_for_validation": dpo_data.MIN_FOR_VALIDATION}
 
 
 @router.post("/api/training/stop")
@@ -280,6 +351,18 @@ def stop_setup(request: Request) -> dict:
     return {"task": task.to_dict() if task else None}
 
 
+class NoteBody(BaseModel):
+    note: str = Field(default="", max_length=service.NOTE_MAX)
+
+
+@router.put("/api/myai/{ai_id}/runs/{run}/note")
+def put_note(ai_id: str, run: str, body: NoteBody, session: SessionDep) -> dict:
+    """Experiment log (Phase 15, T5): the user's note on a run (what changed, expected, happened)."""
+    profile = _profile(session, ai_id)
+    service.write_note(Path(profile.folder), run, body.note)
+    return {"run": run, "note": body.note}
+
+
 @router.get("/api/myai/{ai_id}/runs")
 def list_runs(ai_id: str, session: SessionDep) -> list[dict]:
     """Each run, with: memorized (its final training loss is near zero: it most likely learned
@@ -291,7 +374,7 @@ def list_runs(ai_id: str, session: SessionDep) -> list[dict]:
     tested: set[str] = set()
     if profile.eval_set_id:
         for e in session.exec(select(EvalRun).where(EvalRun.set_id == profile.eval_set_id)):
-            if e.status == "finished":
+            if e.status == "done":  # an evaluation run that finished (its status is "done")
                 tested |= {m.get("model") for m in json.loads(e.models_json or "[]") if isinstance(m, dict)}
     deployed = {}
     for v in session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id)):
@@ -373,3 +456,65 @@ async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep
     await refresh_deploys(session, profile)  # the files left may now have other names in LM Studio
     myai_service.write_manifest(session, profile)
     return {"deleted": run, "bytes": freed, "chats_moved": moved}
+
+
+# --- Phase 15: training data written by a bigger model (drafts the user accepts one by one) ---
+
+
+class GenerateBody(BaseModel):
+    provider: str = Field(max_length=20)
+    model: str = Field(min_length=1, max_length=300)
+    topic: str = Field(min_length=1, max_length=teacher_data.MAX_TOPIC)
+    count: int = Field(default=20, ge=1, le=teacher_data.MAX_COUNT)
+    language: str = "lo"
+
+
+class AcceptBody(BaseModel):
+    question: str | None = Field(default=None, max_length=4000)
+    answer: str | None = Field(default=None, max_length=20000)
+
+
+def _teacher(request: Request) -> teacher_data.TeacherData:
+    return request.app.state.teacher_data
+
+
+@router.get("/api/myai/{ai_id}/drafts")
+def list_drafts(ai_id: str, request: Request, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    job = _teacher(request).job
+    return {
+        "drafts": teacher_data.read_drafts(Path(profile.folder)),
+        "job": job.to_dict() if job and job.ai_id == ai_id else None,
+    }
+
+
+@router.post("/api/myai/{ai_id}/drafts/generate")
+async def generate_drafts(ai_id: str, body: GenerateBody, request: Request, session: SessionDep) -> dict:
+    """The teacher (one of the user's own chat models) writes question-answer drafts."""
+    profile = _profile(session, ai_id)
+    provider = get_provider(body.provider, session)
+    exclude = myai_service.write_eval_exclude(session, profile)
+    job = _teacher(request).start(
+        ai_id, Path(profile.folder), exclude, provider, body.model, body.topic, body.count, body.language
+    )
+    return {"drafts": teacher_data.read_drafts(Path(profile.folder)), "job": job.to_dict()}
+
+
+@router.post("/api/myai/{ai_id}/drafts/cancel")
+async def cancel_drafts(ai_id: str, request: Request, session: SessionDep) -> dict:
+    _teacher(request).cancel()
+    return list_drafts(ai_id, request, session)
+
+
+@router.post("/api/myai/{ai_id}/drafts/{draft_id}/accept")
+def accept_draft(ai_id: str, draft_id: str, body: AcceptBody, request: Request, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    teacher_data.accept(Path(profile.folder), draft_id, body.question, body.answer)
+    return list_drafts(ai_id, request, session)
+
+
+@router.delete("/api/myai/{ai_id}/drafts/{draft_id}")
+def reject_draft(ai_id: str, draft_id: str, request: Request, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    teacher_data.reject(Path(profile.folder), draft_id)
+    return list_drafts(ai_id, request, session)

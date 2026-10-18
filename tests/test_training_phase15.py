@@ -1,0 +1,343 @@
+"""Phase 15 training: machine checks, suggested settings, best checkpoint, experiment log, data
+written by a bigger model, DPO from the Review page, and the forgetting check."""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import respx
+
+from app.agent import admin
+from app.models import Correction, EvalItem, EvalResult, EvalRun
+from app.services import dpo_data, forgetting, teacher_data, training_machine
+from app.services import training as service
+from tests.test_training_jobs import BODY, FAKE, _ai_with_data, _lmstudio, _wait
+
+FAKE_DPO = """
+import json, sys, pathlib
+cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
+cfg = json.loads(cfg_path.read_text())
+run_dir = cfg_path.parent
+ai = pathlib.Path(cfg["ai_folder"])
+pairs = [json.loads(l) for l in (ai / "datasets" / "dpo.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+print(json.dumps({"type": "log", "step": 1, "max_steps": 1, "loss": 0.6}), flush=True)
+(run_dir / "adapter").mkdir(exist_ok=True)
+adapter = {"r": cfg["lora_r"], "lora_alpha": cfg["lora_alpha"]}
+(run_dir / "adapter" / "adapter_config.json").write_text(json.dumps(adapter))
+(run_dir / "result.json").write_text(json.dumps({"status": "finished", "method": "dpo", "config": cfg,
+    "dataset_card": {"counts": {"train": len(pairs), "val": 0, "test": 0}}, "best": {"step": 1, "eval_loss": 0.5}}))
+print(json.dumps({"type": "done", "status": "finished"}))
+"""
+
+
+@pytest.fixture
+def fake_env(tmp_path, monkeypatch):
+    root = tmp_path / "backend"
+    (root / "training").mkdir(parents=True)
+    (root / "training" / "__init__.py").write_text("", encoding="utf-8")
+    for name, code in {**FAKE, "train_dpo.py": FAKE_DPO}.items():
+        (root / "training" / name).write_text(code, encoding="utf-8")
+    monkeypatch.setattr(service, "BACKEND_ROOT", root)
+    monkeypatch.setattr(service, "train_python", lambda values: Path(sys.executable))
+    monkeypatch.setattr(admin, "is_elevated", lambda: False)
+    monkeypatch.setattr(training_machine, "machine_risks", lambda folder: [])
+    return root
+
+
+# --- A. machine checks and keeping awake -----------------------------------------------------
+
+
+def test_machine_risks_disk_power_and_gpu_users(monkeypatch, tmp_path):
+    monkeypatch.setattr(training_machine, "free_gb", lambda folder: 5.0)
+    monkeypatch.setattr(training_machine, "on_battery", lambda: True)
+    monkeypatch.setattr(training_machine, "gpu_users", lambda skip=None: [{"name": "LM Studio.exe", "mb": 3500}])
+    codes = {r["code"]: r for r in training_machine.machine_risks(tmp_path)}
+    assert codes["LOW_DISK"]["level"] == "high" and codes["ON_BATTERY"]["level"] == "warn"
+    assert "LM Studio.exe (3500 MB)" in codes["GPU_IN_USE"]["params"]["programs"]
+    monkeypatch.setattr(training_machine, "free_gb", lambda folder: 20.0)
+    assert {r["code"]: r["level"] for r in training_machine.machine_risks(tmp_path)}["LOW_DISK"] == "warn"
+
+
+def test_too_little_disk_refuses_the_run_even_with_start_anyway(client, fake_env, monkeypatch):
+    ai = _ai_with_data(client)
+    low = [{"code": "LOW_DISK", "level": "high", "params": {"free_gb": 4.0, "need_gb": 30}}]
+    monkeypatch.setattr(training_machine, "machine_risks", lambda folder: low)
+    r = client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()
+    assert r["error"]["code"] == "TRAINING_DISK_LOW"
+
+
+@respx.mock
+def test_the_pc_is_kept_awake_during_a_job_and_released_after(client, fake_env, monkeypatch):
+    calls: list[bool] = []
+    monkeypatch.setattr(training_machine, "keep_awake", lambda on: calls.append(on) or True)
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    assert calls == [True, False]
+
+
+# --- C. suggested settings, D. best checkpoint -------------------------------------------------
+
+
+def test_suggested_settings_follow_the_data_and_the_card(client, fake_env):
+    s = training_machine.suggest(50, [300] * 50, 4.0)
+    assert s["epochs"] == 3.0 and s["max_seq_length"] == 256 and s["lora_r"] == 16
+    s = training_machine.suggest(5000, [3000] * 100, 16.0)
+    assert s["epochs"] == 1.0 and s["max_seq_length"] == 2048 and s["lora_r"] == 32
+    assert training_machine.suggest(5000, [50_000], 4.0)["max_seq_length"] == 1024  # capped by a small card
+    ai = _ai_with_data(client)
+    check = client.post(f"/api/myai/{ai['id']}/train/check", json=BODY).json()
+    assert check["suggested"]["epochs"] == 3.0 and check["suggested"]["basis"]["records"] == 1
+
+
+def test_best_checkpoint_is_read_from_the_trainer():
+    from training.train_sft import best_checkpoint
+
+    assert best_checkpoint("x/checkpoints/checkpoint-75", 0.81234) == {"step": 75, "eval_loss": 0.8123}
+    assert best_checkpoint(None, None) is None and best_checkpoint("x/checkpoint-final", 1.0) is None
+
+
+# --- B. experiment log -----------------------------------------------------------------------
+
+
+@respx.mock
+def test_runs_carry_a_note_settings_and_data_for_comparing(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    note = "Changed: 3 steps. Expected: lower loss. Happened: 0.5."
+    assert client.put(f"/api/myai/{ai['id']}/runs/run-001/note", json={"note": note}).json()["note"] == note
+    run = client.get(f"/api/myai/{ai['id']}/runs").json()[0]
+    assert run["note"] == note and run["method"] == "sft"
+    assert run["config"]["base_model"] == BODY["base_model"] and run["config"]["max_steps"] == 3
+    assert client.put(f"/api/myai/{ai['id']}/runs/run-999/note", json={"note": "x"}).status_code == 400
+
+
+# --- E. data written by a bigger model ----------------------------------------------------------
+
+
+def test_pairs_are_read_from_the_teachers_reply():
+    reply = 'Sure!\n```json\n[{"question": "ເຂົ້າໜຽວແມ່ນຫຍັງ?", "answer": "ເຂົ້າທີ່ໜຽວ"}, {"question": "", "answer": "x"}]\n```'
+    assert teacher_data.parse_pairs(reply) == [{"question": "ເຂົ້າໜຽວແມ່ນຫຍັງ?", "answer": "ເຂົ້າທີ່ໜຽວ"}]
+    assert teacher_data.parse_pairs("no json here") == []
+    assert teacher_data.norm("What is Rice?") == teacher_data.norm("what is rice")
+
+
+class Teacher:
+    name = "lmstudio"
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    async def complete(self, model, messages, max_tokens=None):
+        self.prompts.append(messages[-1]["content"])
+        return self.replies.pop(0) if self.replies else "[]"
+
+
+def _pairs(*qs):
+    return json.dumps([{"question": q, "answer": f"answer to {q}"} for q in qs])
+
+
+async def _drain(t: teacher_data.TeacherData):
+    for _ in range(200):
+        if not t.busy():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_drafts_skip_known_and_test_questions_and_wait_for_review(tmp_path):
+    (tmp_path / "datasets" / "source").mkdir(parents=True)
+    (tmp_path / "datasets" / "source" / "collected.jsonl").write_text(
+        json.dumps({"messages": [{"role": "user", "content": "Already here?"}, {"role": "assistant", "content": "y"}]})
+        + "\n",
+        encoding="utf-8",
+    )
+    exclude = tmp_path / "eval.jsonl"
+    exclude.write_text(json.dumps({"prompt": "A test question?"}) + "\n", encoding="utf-8")
+    teacher = Teacher([_pairs("already here", "A test question?", "New one 1", "New one 2"), _pairs("New one 3")])
+    t = teacher_data.TeacherData()
+    job = t.start("ai1", tmp_path, exclude, teacher, "big-model", "Lao rice farming", 3, "lo")
+    await _drain(t)
+    assert job.state == "done" and job.made == 3 and job.dropped == 2
+    assert "Lao" in teacher.prompts[0] and "Lao rice farming" in teacher.prompts[0]
+    drafts = teacher_data.read_drafts(tmp_path)
+    assert [d["question"] for d in drafts] == ["New one 1", "New one 2", "New one 3"]
+    assert drafts[0]["meta"]["source_model"] == "lmstudio:big-model"
+    # nothing is training data until accepted
+    assert not (tmp_path / "datasets" / "source" / "generated.jsonl").exists()
+    teacher_data.accept(tmp_path, drafts[0]["id"], None, "An answer I fixed")
+    teacher_data.reject(tmp_path, drafts[1]["id"])
+    kept = [
+        json.loads(line)
+        for line in (tmp_path / "datasets/source/generated.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert kept[0]["messages"][1]["content"] == "An answer I fixed" and kept[0]["meta"]["edited"] is True
+    assert [d["question"] for d in teacher_data.read_drafts(tmp_path)] == ["New one 3"]
+
+
+async def test_a_teacher_that_writes_nothing_usable_fails_clearly(tmp_path):
+    t = teacher_data.TeacherData()
+    job = t.start("ai1", tmp_path, None, Teacher(["sorry", "no", "still no"]), "m", "topic", 5, "en")
+    await _drain(t)
+    assert job.state == "failed" and job.error == "GENERATE_NO_PAIRS"
+
+
+def test_draft_routes(client, monkeypatch):
+    from app.routers import training as training_router
+
+    ai = _ai_with_data(client)
+    teacher = Teacher([_pairs("How do I plant rice?")])
+    monkeypatch.setattr(training_router, "get_provider", lambda name, session: teacher)
+    r = client.post(
+        f"/api/myai/{ai['id']}/drafts/generate",
+        json={"provider": "lmstudio", "model": "qwen3-14b", "topic": "rice", "count": 1, "language": "en"},
+    ).json()
+    assert r["job"]["state"] == "running"
+    for _ in range(100):
+        data = client.get(f"/api/myai/{ai['id']}/drafts").json()
+        if data["job"]["state"] != "running":
+            break
+        import time
+
+        time.sleep(0.05)
+    assert data["job"]["state"] == "done", data
+    draft = data["drafts"][0]
+    after = client.post(f"/api/myai/{ai['id']}/drafts/{draft['id']}/accept", json={}).json()
+    assert after["drafts"] == []
+    files = {f["name"]: f["records"] for f in client.get(f"/api/myai/{ai['id']}/dataset").json()["files"]}
+    assert files["generated.jsonl"] == 1
+    assert client.post(f"/api/myai/{ai['id']}/drafts/generate", json={"provider": "lmstudio", "model": "m",
+                       "topic": "x", "count": 500}).status_code == 422  # fmt: skip
+
+
+# --- F. DPO from the Review page ---------------------------------------------------------------
+
+
+def _correction(session, q, original, corrected, enabled=True):
+    session.add(Correction(question=q, original_answer=original, corrected_answer=corrected, enabled=enabled))
+
+
+def test_preference_pairs_from_corrections(client, tmp_path):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+
+    with Session(get_engine()) as s:
+        _correction(s, "Capital of Laos?", "Bangkok", "Vientiane")
+        _correction(s, "Same?", "yes", "Yes.")  # the same answer: no preference
+        _correction(s, "No original?", "", "Something")
+        _correction(s, "Disabled?", "a", "b", enabled=False)
+        _correction(s, "A test question?", "x", "y")
+        s.commit()
+        exclude = tmp_path / "eval.jsonl"
+        exclude.write_text(json.dumps({"prompt": "A test question?"}) + "\n", encoding="utf-8")
+        rows = dpo_data.pairs(s, exclude)
+    assert len(rows) == 1
+    assert rows[0] == {
+        "prompt": [{"role": "user", "content": "Capital of Laos?"}],
+        "chosen": [{"role": "assistant", "content": "Vientiane"}],
+        "rejected": [{"role": "assistant", "content": "Bangkok"}],
+    }
+    counts = dpo_data.write(tmp_path, rows * 25)
+    assert counts == {"train": 23, "val": 2}
+    assert len((tmp_path / "datasets" / "dpo_val.jsonl").read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_dpo_config_and_pair_file_are_checked(tmp_path):
+    from training.train_dpo import DPOConfigFile, check_pairs
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps({"ai_folder": str(tmp_path), "run": "run-002", "base_model": "unsloth/x", "method": "dpo"})
+    )
+    loaded = DPOConfigFile.load(cfg)
+    assert loaded.beta == 0.1 and loaded.learning_rate == 5e-6
+    good = tmp_path / "dpo.jsonl"
+    pair = {
+        "prompt": [{"role": "user", "content": "q"}],
+        "chosen": [{"role": "assistant", "content": "a"}],
+        "rejected": [{"role": "assistant", "content": "b"}],
+    }
+    good.write_text(json.dumps(pair) + "\n", encoding="utf-8")
+    assert check_pairs(good) == 1
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text(json.dumps({"prompt": "q", "chosen": "a"}) + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        check_pairs(bad)
+
+
+@respx.mock
+def test_a_dpo_run_trains_on_the_review_pairs(client, fake_env):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+
+    ai = _ai_with_data(client)
+    assert client.get(f"/api/myai/{ai['id']}/dpo").json()["pairs"] == 0
+    r = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "method": "dpo"}).json()
+    assert r["error"]["code"] == "DPO_NO_PAIRS"
+    with Session(get_engine()) as s:
+        _correction(s, "Capital of Laos?", "Bangkok", "Vientiane")
+        s.commit()
+    assert client.get(f"/api/myai/{ai['id']}/dpo").json()["pairs"] == 1
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    job = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "method": "dpo", "beta": 0.2}).json()
+    done = _wait(client)
+    assert done["status"] == "finished", done
+    cfg = json.loads((Path(ai["folder"]) / f"training/{job['run']}/config.json").read_text())
+    assert cfg["method"] == "dpo" and cfg["beta"] == 0.2
+    run = client.get(f"/api/myai/{ai['id']}/runs").json()[0]
+    assert run["method"] == "dpo" and run["best"] == {"step": 1, "eval_loss": 0.5}
+
+
+# --- G. forgetting check ------------------------------------------------------------------------
+
+
+def test_the_general_set_is_made_once_and_never_trained_on(client):
+    from sqlmodel import Session, select
+
+    from app.db import get_engine
+
+    with Session(get_engine()) as s:
+        first = forgetting.ensure_set(s)
+        again = forgetting.ensure_set(s)
+        items = s.exec(select(EvalItem).where(EvalItem.set_id == first.id)).all()
+    assert first.id == again.id and len(items) == len(forgetting.STARTER)
+    assert {json.loads(i.tags)[0] for i in items} >= {"math", "instructions", "knowledge", "lao", "thai", "english"}
+    ai = _ai_with_data(client)
+    with Session(get_engine()) as s:
+        from app.models import AIProfile
+        from app.services import myai as myai_service
+
+        path = myai_service.write_eval_exclude(s, s.get(AIProfile, ai["id"]))
+    excluded = [json.loads(line)["prompt"] for line in path.read_text(encoding="utf-8").splitlines()]
+    assert "What is the capital of Laos?" in excluded
+
+
+def test_the_report_flags_a_category_that_dropped(client):
+    from sqlmodel import Session, select
+
+    from app.db import get_engine
+
+    with Session(get_engine()) as s:
+        general = forgetting.ensure_set(s)
+        items = {json.loads(i.tags)[0]: i for i in s.exec(select(EvalItem).where(EvalItem.set_id == general.id))}
+        targets = [{"provider": "lmstudio", "model": "v1"}, {"provider": "lmstudio", "model": "v2"}]
+        run = EvalRun(set_id=general.id, status="done", models_json=json.dumps(targets))
+        s.add(run)
+        s.flush()
+        for model, lao, math in (("v1", 1.0, 1.0), ("v2", 0.0, 1.0)):
+            s.add(EvalResult(run_id=run.id, item_id=items["lao"].id, model=model, provider="lmstudio", auto_score=lao,
+                             output="", ordinal=0))  # fmt: skip
+            s.add(EvalResult(run_id=run.id, item_id=items["math"].id, model=model, provider="lmstudio", auto_score=math,
+                             output="", ordinal=0))  # fmt: skip
+        s.commit()
+        run_id = run.id
+    rep = client.get(f"/api/evals/runs/{run_id}/forgetting").json()
+    assert rep["table"]["lao"] == {"v1": 100.0, "v2": 0.0} and rep["table"]["math"] == {"v1": 100.0, "v2": 100.0}
+    assert rep["drops"] == [{"tag": "lao", "before": 100.0, "after": 0.0}] and rep["warn_points"] == 10

@@ -16,6 +16,11 @@ config.json (written by hand or by the app later; see docs/TRAINING_EXPERIMENT.m
 With init_adapter the run starts from that finished run's LoRA adapter (same base model) and
 trains it further, instead of new adapters on the base model. The optimizer starts fresh.
 
+Best checkpoint (Phase 15): with a validation split, the trainer keeps the checkpoint with the
+lowest eval_loss and loads it at the end, so the saved adapter is the best one, not simply the
+last (later steps can be worse when the model starts to learn its data by heart). result.json
+records which step that was.
+
 Run it only with chat models unloaded: training needs the GPU memory they hold.
 """
 
@@ -133,6 +138,16 @@ def log_fields(state: Any, logs: dict[str, Any] | None, vram_peak: int, elapsed:
     return fields
 
 
+def best_checkpoint(path: str | None, metric: float | None) -> dict[str, Any] | None:
+    """{"step", "eval_loss"} of the trainer's best checkpoint ("…/checkpoint-75" → 75), or None."""
+    if not path:
+        return None
+    tail = Path(path).name.rsplit("-", 1)[-1]
+    if not tail.isdigit():
+        return None
+    return {"step": int(tail), "eval_loss": round(float(metric), 4) if metric is not None else None}
+
+
 def last_checkpoint(folder: Path) -> Path | None:
     found = sorted(
         folder.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1
@@ -224,6 +239,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         files["validation"] = str(paths["val"])
     data = load_dataset("json", data_files=files).map(to_text, batched=True)
     has_val = "validation" in data
+    best_on = has_val and cfg.save_steps == cfg.eval_steps
 
     class Progress(TrainerCallback):
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
@@ -266,6 +282,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             save_total_limit=cfg.save_total_limit,
             seed=cfg.seed,
             report_to="none",
+            # keep and load the checkpoint with the lowest validation loss (needs eval = save steps)
+            load_best_model_at_end=best_on,
+            metric_for_best_model="eval_loss" if best_on else None,
+            greater_is_better=False if best_on else None,
         ),
         callbacks=[Progress()],
     )
@@ -298,6 +318,9 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     if has_val and not stopped:
         metrics.update(trainer.evaluate())
     elapsed = time.time() - started
+    best = best_checkpoint(trainer.state.best_model_checkpoint, trainer.state.best_metric) if best_on else None
+    if best:
+        emit("best", **best)
     result = {
         "ai_id": ai["id"],
         "run": cfg.run,
@@ -317,6 +340,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         "metrics": metrics,
         "versions": versions(),
         "adapter": str(paths["adapter"].relative_to(paths["folder"])),
+        "best": best,  # {"step", "eval_loss"}: the checkpoint the adapter came from
     }
     write_json(paths["result"], result)
     emit("done", **{k: result[k] for k in ("run", "status", "measured", "metrics")})
