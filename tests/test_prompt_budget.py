@@ -91,11 +91,14 @@ def test_ollama_gets_keep_alive_and_reports_the_load_time(client):
     assert client.patch("/api/settings", json={"providers.ollama.keep_alive": "forever"}).status_code == 400
 
 
-def test_new_chats_answer_at_once_without_memories_and_search_the_web(client):
+def test_new_chats_think_when_needed_without_memories_and_search_the_web(client):
     # the app's defaults (the test client starts with the old ones)
-    client.patch("/api/settings", json={"chat.web_search": True, "chat.think_first": False, "chat.use_memory": False})
+    client.patch("/api/settings", json={"chat.web_search": True, "chat.think_mode": "auto", "chat.use_memory": False})
     chat = client.post("/api/chats").json()
-    assert chat["params"] == {"think": "off"} and chat["use_memory"] is False and chat["use_web"] is True
-    client.patch("/api/settings", json={"chat.think_first": True, "chat.use_memory": True})
+    assert chat["params"] == {"think": "auto"} and chat["use_memory"] is False and chat["use_web"] is True
+    client.patch("/api/settings", json={"chat.think_mode": "on", "chat.use_memory": True})
     chat = client.post("/api/chats").json()
     assert chat["params"] == {} and chat["use_memory"] is True
+    client.patch("/api/settings", json={"chat.think_mode": "off"})
+    assert client.post("/api/chats").json()["params"] == {"think": "off"}
+    assert client.patch("/api/settings", json={"chat.think_mode": "maybe"}).status_code == 400

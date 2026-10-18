@@ -44,7 +44,8 @@ DEFAULTS: dict[str, Any] = {
     "chat.web_search": True,
     # Phase 13 (user's choice 2026-10-17): new chats answer at once and use no memories; only
     # web search is on. Each chat can still switch these in the message box.
-    "chat.think_first": False,
+    # Phase 14: new chats think "auto" (only when the question needs it), "on" or "off"
+    "chat.think_mode": "auto",
     "chat.use_memory": False,
     # how answers are laid out: "rich" (tables, lists, headings when they help) or "plain"
     "chat.answer_style": "rich",
@@ -147,6 +148,7 @@ CHOICES = {
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
     "chat.answer_style": {"rich", "plain"},
+    "chat.think_mode": {"off", "auto", "on"},
     "backup.schedule": {"off", "daily", "weekly"},
     "backup.keep": {3, 7, 14, 30},
     "training.min_records": {10, 20, 50, 100, 200},
@@ -156,9 +158,17 @@ CHOICES = {
 
 def read_all(session: Session) -> dict[str, Any]:
     values = dict(DEFAULTS)
+    old_think = None
+    stored: set[str] = set()
     for row in session.exec(select(SettingRow)):
+        stored.add(row.key)
         if row.key in DEFAULTS:
             values[row.key] = json.loads(row.value_json)
+        elif row.key == "chat.think_first":
+            old_think = json.loads(row.value_json)  # Phase 13's switch, before "auto" existed
+    if old_think is not None and "chat.think_mode" not in stored:
+        # "always think" stays on; "answer at once" becomes auto, which still answers small talk at once
+        values["chat.think_mode"] = "on" if old_think else "auto"
     return values
 
 

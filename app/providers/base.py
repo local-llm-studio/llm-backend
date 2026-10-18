@@ -58,7 +58,8 @@ class ChatParams:
     temperature: float | None = None
     max_tokens: int | None = None
     num_ctx: int | None = None
-    think: str | None = None  # Phase 12: "off" asks the model not to think first; None: its own way
+    think: str | None = None  # "off" asks the model not to think first; None: its own way ("auto" is
+    # resolved per question before the provider sees it, app/services/think.py)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ChatParams":

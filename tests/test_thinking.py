@@ -49,5 +49,7 @@ def test_the_chat_param_is_checked(client):
     chat = client.post("/api/chats").json()
     url = f"/api/chats/{chat['id']}"
     assert client.patch(url, json={"params": {"think": "off"}}).json()["params"] == {"think": "off"}
-    assert client.patch(url, json={"params": {"think": "auto"}}).json()["params"] == {}
+    # Phase 14: "auto" is its own mode (the app decides per question); "on" is stored as no param
+    assert client.patch(url, json={"params": {"think": "auto"}}).json()["params"] == {"think": "auto"}
+    assert client.patch(url, json={"params": {"think": "on"}}).json()["params"] == {}
     assert client.patch(url, json={"params": {"think": "deep"}}).status_code == 400

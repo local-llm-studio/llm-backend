@@ -30,6 +30,7 @@ from ..services import memory as memory_service
 from ..services import search as search_service
 from ..services import skills as skills_service
 from ..services import streaming as streaming_service
+from ..services import think as think_service
 from ..services import web as web_service
 from ..services.streaming import request_stop, sse, stream_reply
 from ..translate import service as translate_service
@@ -88,10 +89,10 @@ def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     rules = {"temperature": (float, 0.0, 2.0), "max_tokens": (int, 1, 1_000_000), "num_ctx": (int, 256, 10_000_000)}
     for key, value in params.items():
-        if key == "think":  # Phase 12: "off" or none (the model's own way)
-            if value not in (None, "auto", "off"):
+        if key == "think":  # "off", "auto" (Phase 14: the app decides per question), or none / "on"
+            if value not in (None, "on", "auto", "off"):
                 raise AppError("INVALID_PARAM", key=key)
-            if value == "off":
+            if value in ("auto", "off"):
                 out[key] = value
             continue
         if key not in rules:
@@ -200,7 +201,7 @@ def create_chat(session: SessionDep, body: NewChat | None = None) -> dict:
         model=s["chat.last_model"] or None,
         use_web=bool(s["chat.web_search"]),
         use_memory=bool(s["chat.use_memory"]),
-        params_json="{}" if s["chat.think_first"] else json.dumps({"think": "off"}),
+        params_json="{}" if s["chat.think_mode"] == "on" else json.dumps({"think": s["chat.think_mode"]}),
     )
     session.add(chat)
     session.commit()
@@ -637,6 +638,8 @@ def _start_reply(
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
+    # Phase 14: Think "auto" decides for this question (no extra model call)
+    params.think = think_service.resolve(params.think, parent.content, voice)
     chat_id, reply_id, question, parent_id = chat.id, reply.id, parent.content, parent.id
     engine = get_engine()
 
