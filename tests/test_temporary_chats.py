@@ -51,3 +51,14 @@ def test_temporary_chats_are_gone_after_a_restart(cfg):
         chat = c.post("/api/chats", json={"temporary": True}).json()
     with TestClient(create_app(cfg, PORT), base_url=f"http://127.0.0.1:{PORT}") as c:
         assert c.get(f"/api/chats/{chat['id']}").status_code == 404
+
+
+def test_a_temporary_chat_can_be_kept_but_a_normal_one_never_becomes_temporary(client):
+    """Phase 14 (Look): "Keep in chats" turns the temporary Look chat into a normal one."""
+    chat = client.post("/api/chats", json={"temporary": True}).json()
+    assert all(c["id"] != chat["id"] for c in client.get("/api/chats").json())
+    kept = client.patch(f"/api/chats/{chat['id']}", json={"keep": True, "title": "Look"}).json()
+    assert kept["temporary"] is False and kept["title"] == "Look"
+    assert any(c["id"] == chat["id"] for c in client.get("/api/chats").json())
+    again = client.patch(f"/api/chats/{chat['id']}", json={"keep": False}).json()
+    assert again["temporary"] is False

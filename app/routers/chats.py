@@ -72,6 +72,7 @@ class ChatPatch(BaseModel):
     active_leaf_id: str | None = None
     ai_id: str | None = None  # My AI: use this AI (its latest version); null = back to a plain chat
     folder_id: str | None = None  # chat list folder; null = not in a folder
+    keep: bool | None = None  # Phase 14 (Look): a temporary chat becomes a normal one (never back)
 
 
 class NewMessage(BaseModel):
@@ -250,6 +251,8 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
         get_folder(session, changes["folder_id"])  # FOLDER_NOT_FOUND
     if "title" in changes:
         chat.title_auto = False  # a name the user gave is never replaced
+    if changes.pop("keep", None):
+        chat.temporary = False
     if changes.get("agent_mode"):
         blocked = agent_policy.gate(agent_config.read(session), True, agent_admin.is_elevated())
         if blocked:
