@@ -6,6 +6,9 @@
 - One request at a time (a lock), voice activity detection on.
 - An explicit language (lo/th/en) is always passed when the user picked one: auto-detect
   confuses Lao and Thai.
+- Phase 17: "lao-buzzasr" (BuzzASR/lao, Lao only) is in the Transformers format and runs through
+  transformers the way its model card does: fp16 on the GPU when PyTorch sees one, else float32
+  on the CPU (slow). Audio over 30 seconds is read in 30-second parts.
 """
 
 import logging
@@ -17,7 +20,7 @@ from typing import Any
 
 from ..errors import AppError
 from . import deps
-from .models import is_downloaded, model_dir
+from .models import HF_WHISPER, is_downloaded, model_dir
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +33,65 @@ NO_SPEECH_DROP = 0.8
 SCRIPT_PROMPTS = {"lo": "ສະບາຍດີ. ນີ້ແມ່ນການສົນທະນາເປັນພາສາລາວ."}
 # Rough VRAM needed with int8_float16, in MB, with a safety margin. These are estimates, not
 # measurements; the measured value is reported after loading.
-VRAM_NEEDED_MB = {"tiny": 600, "base": 800, "small": 1500, "medium": 2800, "large-v3": 4500}
+VRAM_NEEDED_MB = {"tiny": 600, "base": 800, "small": 1500, "medium": 2800, "large-v3": 4500, "lao-buzzasr": 4000}
+CHUNK_S = 30  # Whisper reads 30 seconds at a time
+RATE = 16_000
+
+
+class _Segment:
+    def __init__(self, text: str):
+        self.text, self.no_speech_prob = text, 0.0
+
+
+class _Info:
+    def __init__(self, language: str | None):
+        self.language = language
+
+
+class HFWhisper:
+    """A Transformers Whisper model with faster-whisper's transcribe() shape (BuzzASR/lao)."""
+
+    def __init__(self, path: str, device: str):
+        import torch
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        self.torch, self.device = torch, device
+        self.dtype = torch.float16 if device == "cuda" else torch.float32
+        # the downloaded folder only: loading never contacts the network
+        self.processor = WhisperProcessor.from_pretrained(path, local_files_only=True)
+        model = WhisperForConditionalGeneration.from_pretrained(path, torch_dtype=self.dtype, local_files_only=True)
+        self.model = model.to(device).eval()
+
+    def transcribe(self, audio_path: str, **_: Any) -> tuple[list[_Segment], _Info]:
+        from faster_whisper.audio import decode_audio  # 16 kHz mono float32, any format PyAV reads
+
+        audio = decode_audio(audio_path, sampling_rate=RATE)
+        texts = []
+        for start in range(0, len(audio), CHUNK_S * RATE):
+            part = audio[start : start + CHUNK_S * RATE]
+            if len(part) < RATE // 10:  # under 0.1 s: nothing to read
+                continue
+            feats = self.processor(part, sampling_rate=RATE, return_tensors="pt").input_features
+            with self.torch.inference_mode():
+                # the model card's settings; its language and task are in its generation config
+                ids = self.model.generate(
+                    feats.to(self.device, self.dtype), num_beams=1, no_repeat_ngram_size=3, repetition_penalty=1.2
+                )
+            texts.append(self.processor.batch_decode(ids, skip_special_tokens=True)[0].strip())
+        return [_Segment(" ".join(t for t in texts if t))], _Info("lo")
+
+
+def _default_hf_loader(path: str, device: str) -> Any:
+    return HFWhisper(path, device)
+
+
+def _torch_cuda() -> bool:
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:  # noqa: BLE001 - not installed or broken: no GPU for transformers
+        return False
 
 
 def _default_loader(path: str, device: str, compute_type: str) -> Any:
@@ -46,11 +107,15 @@ class WhisperService:
         size: Callable[[], str],
         free_vram_bytes: Callable[[], int | None],
         loader: Callable[[str, str, str], Any] | None = None,
+        hf_loader: Callable[[str, str], Any] | None = None,
+        torch_cuda: Callable[[], bool] | None = None,
     ):
         self.models_root = models_root
         self._size = size
         self._free_vram = free_vram_bytes
         self._loader = loader or _default_loader
+        self._hf_loader = hf_loader or _default_hf_loader
+        self._torch_cuda = torch_cuda or _torch_cuda
         self._lock = threading.Lock()
         self.model: Any = None
         self.loaded_size: str | None = None
@@ -66,13 +131,23 @@ class WhisperService:
         path = model_dir(self.models_root, "whisper", size)
         if not is_downloaded(path):
             raise AppError("VOICE_MODEL_MISSING", 409, kind="whisper", size=size)
-        if self._loader is _default_loader:
+        hf = size in HF_WHISPER
+        if hf and self._hf_loader is _default_hf_loader:
+            deps.require(*deps.STT_MODULES, *deps.TTS_MODULES)  # transformers + torch, PyAV for the audio
+        elif not hf and self._loader is _default_loader:
             deps.require(*deps.STT_MODULES)
+
+        def load(device: str) -> Any:
+            if hf:
+                return self._hf_loader(str(path), device)
+            return self._loader(str(path), device, "int8_float16" if device == "cuda" else "int8")
 
         self.fallback_reason = None
         self.vram_used_mb = None
         if self._cuda_broken:
             self.fallback_reason = "CUDA_FAILED"
+        elif hf and not self._torch_cuda():
+            self.fallback_reason = "TORCH_CPU_ONLY"  # e.g. the voice extra's CPU build of PyTorch
         else:
             free = self._free_vram()
             need = VRAM_NEEDED_MB.get(size, 4500) * 1024**2
@@ -82,7 +157,7 @@ class WhisperService:
                 self.fallback_reason = "VRAM_LOW"
             else:
                 try:
-                    self.model = self._loader(str(path), "cuda", "int8_float16")
+                    self.model = load("cuda")
                     self.device, self.loaded_size = "cuda", size
                     after = self._free_vram()
                     if after is not None:
@@ -93,7 +168,7 @@ class WhisperService:
                     log.warning("Whisper %s could not load on GPU, using CPU: %s", size, e)
                     self._cuda_broken = True
                     self.fallback_reason = "CUDA_FAILED"
-        self.model = self._loader(str(path), "cpu", "int8")
+        self.model = load("cpu")
         self.device, self.loaded_size = "cpu", size
         log.info("Whisper %s loaded on CPU (%s)", size, self.fallback_reason)
 

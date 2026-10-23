@@ -1,5 +1,6 @@
 """Speech recognition service, model downloads and the voice routes (with fakes, no torch needed)."""
 
+import sys
 import threading
 import time
 import types
@@ -270,3 +271,83 @@ def test_segments_rated_as_no_speech_are_dropped(tmp_path):
 
     svc = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: None, loader=lambda *a: NoisyModel())
     assert svc.transcribe("a.webm", "lo")["text"] == "ສະບາຍດີ"
+
+
+# --- Phase 17 item 136: the Lao model (BuzzASR/lao) through transformers -----------------------
+
+
+def test_the_lao_model_is_pinned_and_downloaded_from_its_own_repo():
+    assert models.repo_for("whisper", "lao-buzzasr") == "BuzzASR/lao"
+    assert models.REVISIONS["BuzzASR/lao"] == models.LAO_ASR_REVISION
+    assert models.repo_for("whisper", "small") == "Systran/faster-whisper-small"
+
+
+def test_the_lao_model_uses_the_transformers_loader_on_gpu_or_cpu(tmp_path):
+    downloaded(tmp_path, "lao-buzzasr")
+    hf_loads: list[str] = []
+
+    def hf_loader(path, device):
+        hf_loads.append(device)
+        return FakeModel(device)
+
+    def never(*_):
+        raise AssertionError("faster-whisper must not load the Lao model")
+
+    s = WhisperService(tmp_path, size=lambda: "lao-buzzasr", free_vram_bytes=lambda: 8 * GB, loader=never,
+                       hf_loader=hf_loader, torch_cuda=lambda: True)  # fmt: skip
+    assert s.transcribe("a.wav", "lo")["device"] == "cuda" and hf_loads == ["cuda"]
+    # the voice extra's PyTorch is a CPU build: the CPU is used, and the page says why
+    cpu = WhisperService(tmp_path, size=lambda: "lao-buzzasr", free_vram_bytes=lambda: 8 * GB, loader=never,
+                         hf_loader=hf_loader, torch_cuda=lambda: False)  # fmt: skip
+    assert cpu.transcribe("a.wav", "lo")["device"] == "cpu"
+    assert cpu.status()["fallback_reason"] == "TORCH_CPU_ONLY"
+
+
+def test_hf_whisper_reads_long_audio_in_30_second_parts(monkeypatch):
+    import faster_whisper.audio
+    import numpy as np
+    import torch
+
+    from app.voice import stt
+
+    generated: list[dict] = []
+
+    class Processor:
+        @classmethod
+        def from_pretrained(cls, path, local_files_only):
+            assert local_files_only  # never the network
+            return cls()
+
+        def __call__(self, part, sampling_rate, return_tensors):
+            return types.SimpleNamespace(input_features=torch.zeros(1, 80, 10) + len(part))
+
+        def batch_decode(self, ids, skip_special_tokens):
+            return [f"ສ່ວນ{len(generated)}"]
+
+    class Model:
+        @classmethod
+        def from_pretrained(cls, path, torch_dtype, local_files_only):
+            assert local_files_only
+            m = cls()
+            m.dtype = torch_dtype
+            return m
+
+        def to(self, device):
+            return self
+
+        def eval(self):
+            return self
+
+        def generate(self, feats, **kw):
+            generated.append(kw)
+            return torch.zeros(1, 3, dtype=torch.long)
+
+    fake = types.SimpleNamespace(WhisperProcessor=Processor, WhisperForConditionalGeneration=Model)
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    monkeypatch.setattr(faster_whisper.audio, "decode_audio", lambda path, sampling_rate: np.zeros(int(65 * 16000)))
+    m = stt.HFWhisper("x", "cpu")
+    assert m.dtype == torch.float32
+    segments, info = m.transcribe("a.wav", language="lo")
+    assert len(generated) == 3 and info.language == "lo"  # 30 + 30 + 5 seconds
+    assert segments[0].text == "ສ່ວນ1 ສ່ວນ2 ສ່ວນ3"
+    assert generated[0] == {"num_beams": 1, "no_repeat_ngram_size": 3, "repetition_penalty": 1.2}
