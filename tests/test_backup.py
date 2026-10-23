@@ -163,7 +163,8 @@ def test_ai_folders_voices_and_images_go_into_a_move_backup(client, cfg, tmp_pat
     assert "voices/v1/take.wav" in names
     assert not any("checkpoints" in n for n in names)  # only for resuming a stopped run
     assert f"myai/{d}/lao-run-001-Q4_K_M.gguf" not in names  # model files only when asked
-    assert made["manifest"]["myai"] == [{"id": ai["id"], "name": "Lao", "folder": str(folder), "dir": d, "models": False}]
+    entry = {"id": ai["id"], "name": "Lao", "folder": str(folder), "dir": d, "models": False}
+    assert made["manifest"]["myai"] == [entry]
     client.patch("/api/settings", json={"backup.include_myai_models": True})
     names = set(zipfile.ZipFile(client.post("/api/backup").json()["path"]).namelist())
     assert f"myai/{d}/lao-run-001-Q4_K_M.gguf" in names
