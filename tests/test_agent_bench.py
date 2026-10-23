@@ -151,3 +151,19 @@ async def test_approvals_are_granted_but_nothing_outside_the_sandbox_is_reachabl
 
         run = s.exec(select(AgentBenchRun)).first()
         assert run.passed == 0
+
+
+def test_a_finished_readiness_test_can_be_deleted_but_not_a_running_one(client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import AgentBenchRun
+
+    with Session(get_engine()) as s:
+        s.add(AgentBenchRun(id="done1", provider="lmstudio", model="qwen3-4b", status="finished", total=20))
+        s.add(AgentBenchRun(id="busy1", provider="lmstudio", model="qwen3-8b", status="running", total=20))
+        s.commit()
+    assert client.delete("/api/agent/bench/busy1").json()["error"]["code"] == "BENCH_RUNNING"
+    assert client.delete("/api/agent/bench/done1").json() == {"deleted": "done1"}
+    assert [r["id"] for r in client.get("/api/agent/bench").json()["runs"]] == ["busy1"]
+    assert client.delete("/api/agent/bench/done1").status_code == 404

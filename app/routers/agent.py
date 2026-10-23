@@ -223,6 +223,19 @@ def cancel_bench(request: Request) -> dict:
     return {"cancelling": request.app.state.bench.busy()}
 
 
+@router.delete("/api/agent/bench/{run_id}")
+def delete_bench(run_id: str, session: SessionDep) -> dict:
+    """Remove a readiness test from the list (a running one is cancelled first, not deleted)."""
+    run = session.get(AgentBenchRun, run_id)
+    if run is None:
+        raise AppError("BENCH_NOT_FOUND", 404, run_id=run_id)
+    if run.status == "running":
+        raise AppError("BENCH_RUNNING", 409)
+    session.delete(run)
+    session.commit()
+    return {"deleted": run_id}
+
+
 @router.post("/api/agent/calls/{call_id}/undo")
 def undo_call(call_id: str, request: Request, session: SessionDep) -> dict:
     """Put back what a finished T2 call changed (a user action; no tool can do this). Refused when
