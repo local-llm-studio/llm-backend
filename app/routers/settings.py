@@ -91,6 +91,11 @@ DEFAULTS: dict[str, Any] = {
     "backup.include_chat_logs": True,
     "backup.include_knowledge": False,
     "backup.include_attachments": True,
+    # Phase 17 (to move to another PC): Voice Studio, generated images, My AI folders (+ GGUF files)
+    "backup.include_voices": True,
+    "backup.include_images": False,
+    "backup.include_myai": False,
+    "backup.include_myai_models": False,
     "backup.last_scheduled": "",
     "voice.whisper_model": config.settings.whisper_model,
     "voice.idle_unload_minutes": 15,

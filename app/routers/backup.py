@@ -35,6 +35,15 @@ def _include(values: dict) -> list[str]:
     return [name for name in service.FOLDERS if values.get(f"backup.include_{name}")]
 
 
+def _ais(session, values: dict) -> list[dict]:
+    """The My AI folders to include (Phase 17: to move to another PC)."""
+    if not values.get("backup.include_myai"):
+        return []
+    from ..models import AIProfile
+
+    return [{"id": p.id, "name": p.name, "folder": p.folder} for p in session.exec(select(AIProfile)) if p.folder]
+
+
 @router.get("/api/backup")
 def list_backups(request: Request, session: SessionDep) -> dict:
     values = settings_router.read_all(session)
@@ -46,7 +55,10 @@ def list_backups(request: Request, session: SessionDep) -> dict:
 async def create_backup(request: Request, session: SessionDep) -> dict:
     values = settings_router.read_all(session)
     cfg = request.app.state.cfg
-    return await asyncio.to_thread(service.create, cfg.data_dir, backup_folder(request, values), _include(values))
+    ais, models = _ais(session, values), bool(values.get("backup.include_myai_models"))
+    return await asyncio.to_thread(
+        service.create, cfg.data_dir, backup_folder(request, values), _include(values), "manual", ais, models
+    )
 
 
 @router.get("/api/backup/file/{name}")
@@ -125,10 +137,28 @@ async def restore_backup(body: RestoreBody, request: Request, session: SessionDe
     finally:
         engine = init_engine(cfg.db_path)
     recover_interrupted(engine)
+    # Phase 17: the AI folders, at their old path when that drive exists here, else in this PC's
+    # My AI folder; each AI's folder in the database follows
+    from ..models import AIProfile
+    from ..services import myai as myai_service
+
+    with Session(engine) as s:
+        values = settings_router.read_all(s)
+        fallback = myai_service.root(values, cfg.data_dir)
+        if not (fallback.anchor and Path(fallback.anchor).exists()):
+            fallback = myai_service.default_root(cfg.data_dir)
+        ais = await asyncio.to_thread(service.restore_ais, cfg.data_dir, manifest, fallback)
+        for moved in ais:
+            profile = s.get(AIProfile, moved["id"])
+            if profile and profile.folder != moved["to"]:
+                profile.folder = moved["to"]
+                s.add(profile)
+        s.commit()
+        missing = service.missing_paths(values)
     if body.name == INCOMING:
         path.unlink(missing_ok=True)
     log.info("Restored %s (before: %s, folders: %s)", path, before["name"], replaced)
-    return {"restored": manifest, "before": before, "replaced": replaced}
+    return {"restored": manifest, "before": before, "replaced": replaced, "ais": ais, "missing_paths": missing}
 
 
 async def scheduled_backups(app, every: float = 3600.0) -> None:

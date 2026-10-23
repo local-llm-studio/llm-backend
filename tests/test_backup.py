@@ -131,3 +131,71 @@ def test_settings_and_schedule(client, cfg, tmp_path):
     assert len(list(folder.glob("*-scheduled.zip"))) == 3  # keeps the newest 3
     client.patch("/api/settings", json={"backup.schedule": "off"})
     assert backup_router.run_schedule_once(app, start + timedelta(days=30)) is None
+
+
+# --- Phase 17 item 133: moving to another PC ---------------------------------------------------
+
+
+def _ai(client, cfg, tmp_path):
+    from tests.test_training_jobs import _ai_with_data
+
+    ai = _ai_with_data(client)
+    folder = __import__("pathlib").Path(ai["folder"])
+    (folder / "training" / "run-001" / "checkpoints" / "checkpoint-25").mkdir(parents=True)
+    (folder / "training" / "run-001" / "checkpoints" / "checkpoint-25" / "w.bin").write_bytes(b"big")
+    (folder / "training" / "run-001" / "adapter").mkdir()
+    (folder / "training" / "run-001" / "adapter" / "adapter_model.safetensors").write_bytes(b"lora")
+    cfg_json = {"ai_folder": str(folder), "run": "run-001"}
+    (folder / "training" / "run-001" / "config.json").write_text(json.dumps(cfg_json), encoding="utf-8")
+    (folder / "lao-run-001-Q4_K_M.gguf").write_bytes(b"gguf")
+    return ai, folder
+
+
+def test_ai_folders_voices_and_images_go_into_a_move_backup(client, cfg, tmp_path):
+    ai, folder = _ai(client, cfg, tmp_path)
+    (cfg.data_dir / "voices" / "v1").mkdir(parents=True)
+    (cfg.data_dir / "voices" / "v1" / "take.wav").write_bytes(b"RIFF")
+    client.patch("/api/settings", json={"backup.include_myai": True})
+    made = client.post("/api/backup").json()
+    names = set(zipfile.ZipFile(made["path"]).namelist())
+    d = folder.name
+    assert f"myai/{d}/training/run-001/adapter/adapter_model.safetensors" in names
+    assert "voices/v1/take.wav" in names
+    assert not any("checkpoints" in n for n in names)  # only for resuming a stopped run
+    assert f"myai/{d}/lao-run-001-Q4_K_M.gguf" not in names  # model files only when asked
+    assert made["manifest"]["myai"] == [{"id": ai["id"], "name": "Lao", "folder": str(folder), "dir": d, "models": False}]
+    client.patch("/api/settings", json={"backup.include_myai_models": True})
+    names = set(zipfile.ZipFile(client.post("/api/backup").json()["path"]).namelist())
+    assert f"myai/{d}/lao-run-001-Q4_K_M.gguf" in names
+
+
+def test_restoring_on_another_pc_puts_the_ai_folder_where_it_can_go(client, cfg, tmp_path, monkeypatch):
+    from app.services import backup as service
+
+    ai, folder = _ai(client, cfg, tmp_path)
+    client.patch("/api/settings", json={"backup.include_myai": True})
+    made = client.post("/api/backup").json()
+    # the other PC has no drive like the old path: the folder goes under this PC's My AI folder
+    here = tmp_path / "new-pc-ais"
+    monkeypatch.setattr(service, "ai_target", lambda original, dir_name, fallback: here / dir_name)
+    (here / folder.name).mkdir(parents=True)
+    (here / folder.name / "old.txt").write_text("mine", encoding="utf-8")  # already there: kept aside
+    r = client.post("/api/backup/restore", json={"name": made["name"]}).json()
+    moved = r["ais"][0]
+    assert moved["to"] == str(here / folder.name) and moved["moved_aside"]
+    assert (here / folder.name / "training" / "run-001" / "adapter" / "adapter_model.safetensors").is_file()
+    assert (__import__("pathlib").Path(moved["moved_aside"]) / "old.txt").read_text(encoding="utf-8") == "mine"
+    cfg_json = json.loads((here / folder.name / "training" / "run-001" / "config.json").read_text(encoding="utf-8"))
+    assert cfg_json["ai_folder"] == str(here / folder.name)
+    assert client.get(f"/api/myai/{ai['id']}").json()["folder"] == str(here / folder.name)
+    assert isinstance(r["missing_paths"], list)
+
+
+def test_ai_target_keeps_the_old_path_when_its_drive_exists(tmp_path):
+    from app.services import backup as service
+
+    assert service.ai_target(str(tmp_path / "x" / "lao-1"), "lao-1", tmp_path / "fb") == tmp_path / "x" / "lao-1"
+    assert service.ai_target("Q:\\nowhere\\lao-1", "lao-1", tmp_path / "fb") == tmp_path / "fb" / "lao-1"
+    assert service.missing_paths({"backup.folder": str(tmp_path / "gone"), "myai.folder": ""}) == [
+        {"key": "backup.folder", "path": str(tmp_path / "gone")}
+    ]

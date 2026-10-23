@@ -5,12 +5,18 @@ A backup is one zip:
 - app.db: a consistent snapshot made with SQLite's backup API, so it can be taken while the app
   runs. Every table is in it: chats, settings (Agent allowlists and policies too), corrections,
   and the later tables (memories, evaluations, attachments metadata).
-- Optional folders: chat_logs/, knowledge/ (documents and vectors), attachments/.
+- Optional folders: chat_logs/, knowledge/ (documents and vectors), attachments/, and (Phase 17,
+  to move to another PC) voices/ (Voice Studio: takes, consent files, voice models), images/.
+- Optional myai/<folder>/: each My AI's own folder (it lives outside DATA_DIR): data, runs,
+  adapters, notes, version records. Checkpoints are left out (they only resume a stopped run);
+  the GGUF model files only when asked (they are large).
 Models (DATA_DIR/models) are never included. No password protection (the user's choice).
 
 Restore always: checks the zip, checks the database (PRAGMA integrity_check), refuses a backup
 from a newer app (unknown Alembic revision), backs up the current data first, then swaps the
-files and migrates an older backup up to the current schema.
+files and migrates an older backup up to the current schema. An AI folder goes back to the same
+path when that drive exists on this PC, else under this PC's My AI folder; a folder already there
+is moved aside (never overwritten), and the runs' config files get the new path.
 """
 
 import json
@@ -28,7 +34,8 @@ from ..errors import AppError
 
 FORMAT = "local-llm-studio-backup"
 FORMAT_VERSION = 1
-FOLDERS = ("chat_logs", "knowledge", "attachments")  # optional parts, as DATA_DIR sub-folders
+FOLDERS = ("chat_logs", "knowledge", "attachments", "voices", "images")  # optional DATA_DIR sub-folders
+MYAI = "myai"  # the AI folders, each as myai/<its folder name>/
 COUNTED = ("chats", "messages", "corrections", "documents", "tool_calls")
 MAX_UNCOMPRESSED = 50 * 1024**3
 MAX_RATIO = 200  # a member that expands more than this is treated as a zip bomb
@@ -72,10 +79,39 @@ def snapshot(db_path: Path, dest: Path) -> None:
         src.close()
 
 
-def create(data_dir: Path, folder: Path, include: list[str], reason: str = "manual") -> dict:
-    """Write a backup zip into `folder` and return its summary."""
+def _ai_files(base: Path, models: bool):
+    """The files of an AI folder that are backed up: no checkpoints, no GGUF unless `models`."""
+    for f in sorted(base.rglob("*")):
+        if not f.is_file() or f.is_symlink():
+            continue
+        rel = f.relative_to(base)
+        if "checkpoints" in rel.parts[:3] or f.name == "STOP" or f.suffix == ".partial":
+            continue
+        if f.suffix.lower() == ".gguf" and not models:
+            continue
+        yield f, rel.as_posix()
+
+
+def create(
+    data_dir: Path,
+    folder: Path,
+    include: list[str],
+    reason: str = "manual",
+    ais: list[dict] | None = None,
+    models: bool = False,
+) -> dict:
+    """Write a backup zip into `folder` and return its summary. `ais`: [{id, name, folder}] of the
+    My AI folders to include."""
     folder.mkdir(parents=True, exist_ok=True)
     include = [f for f in include if f in FOLDERS and (data_dir / f).is_dir()]
+    entries, used = [], set()
+    for ai in ais or []:
+        base = Path(ai["folder"])
+        if not base.is_dir():
+            continue
+        name = base.name if base.name not in used else f"{base.name}-{ai['id'][:8]}"
+        used.add(name)
+        entries.append({"id": ai["id"], "name": ai["name"], "folder": str(base), "dir": name, "models": models})
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "app.db"
         snapshot(data_dir / "app.db", db)
@@ -88,6 +124,7 @@ def create(data_dir: Path, folder: Path, include: list[str], reason: str = "manu
             "reason": reason,
             "counts": _counts(db),
             "includes": include,
+            "myai": [{k: e[k] for k in ("id", "name", "folder", "dir", "models")} for e in entries],
         }
         target = _free_name(folder, reason)
         partial = target.with_suffix(".zip.partial")
@@ -99,6 +136,9 @@ def create(data_dir: Path, folder: Path, include: list[str], reason: str = "manu
                 for f in sorted(base.rglob("*")):
                     if f.is_file() and not f.is_symlink():
                         z.write(f, f"{name}/{f.relative_to(base).as_posix()}")
+            for e in entries:
+                for f, rel in _ai_files(Path(e["folder"]), models):
+                    z.write(f, f"{MYAI}/{e['dir']}/{rel}")
         partial.replace(target)
     return summary(target, manifest)
 
@@ -153,7 +193,7 @@ def _safe_members(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             or "\\" in name
             or ":" in name
             or any(part in ("..", "") for part in p.parts)
-            or (p.parts[0] not in ("manifest.json", "app.db", *FOLDERS))
+            or (p.parts[0] not in ("manifest.json", "app.db", MYAI, *FOLDERS))
         ):
             raise AppError("BACKUP_INVALID", reason="unsafe_name", name=name[:200])
         total += info.file_size
@@ -199,11 +239,40 @@ def inspect(zip_path: Path, migrations: ScriptDirectory) -> dict:
         return {**manifest, "revision": revision, "counts": _counts(db), "current_app_version": __version__}
 
 
-def restore(zip_path: Path, data_dir: Path) -> list[str]:
+def ai_target(original: str, dir_name: str, fallback_root: Path) -> Path:
+    """Where a backed-up AI folder goes: its old path when that drive exists here, else under
+    this PC's My AI folder."""
+    old = Path(original)
+    return old if old.anchor and Path(old.anchor).exists() else fallback_root / dir_name
+
+
+def _put_ai(source: Path, target: Path) -> str | None:
+    """Move the extracted folder to `target`; an existing folder is moved aside first. Returns
+    where the old one went, if anywhere."""
+    aside = None
+    if target.exists() and any(target.iterdir()):
+        aside = target.with_name(f"{target.name}.before-restore-{_now()}")
+        target.rename(aside)
+    elif target.exists():
+        target.rmdir()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    for cfg in target.glob("training/*/config.json"):  # a resumed run reads its AI folder from here
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and "ai_folder" in data:
+            data["ai_folder"] = str(target)
+            cfg.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return str(aside) if aside else None
+
+
+def restore(zip_path: Path, data_dir: Path, myai_root: Path | None = None) -> list[str]:
     """Replace app.db (and the folders the backup includes) with the backup's copy.
 
     The caller has already inspected the zip, backed up the current data and closed the engine.
-    Returns the folders that were replaced.
+    Returns the folders that were replaced. The AI folders are put back by restore_ais().
     """
     with zipfile.ZipFile(zip_path) as z, tempfile.TemporaryDirectory(dir=data_dir) as tmp:
         members = _safe_members(z)
@@ -223,4 +292,35 @@ def restore(zip_path: Path, data_dir: Path) -> list[str]:
                 shutil.rmtree(data_dir / name, ignore_errors=True)
                 shutil.move(str(staging / name), str(data_dir / name))
                 replaced.append(name)
+        if (staging / MYAI).is_dir():  # kept for restore_ais(), outside the temporary folder
+            pending = data_dir / "tmp" / "restore-myai"
+            shutil.rmtree(pending, ignore_errors=True)
+            pending.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(staging / MYAI), str(pending))
     return replaced
+
+
+def restore_ais(data_dir: Path, manifest: dict, fallback_root: Path) -> list[dict]:
+    """Put the backed-up AI folders in place. Returns [{id, name, from, to, moved_aside}]; the
+    caller writes each AI's new folder into the database."""
+    pending = data_dir / "tmp" / "restore-myai"
+    out = []
+    for e in manifest.get("myai") or []:
+        dir_name = str(e.get("dir") or "")
+        source = pending / dir_name
+        if not dir_name or "/" in dir_name or "\\" in dir_name or dir_name in (".", "..") or not source.is_dir():
+            continue
+        target = ai_target(str(e.get("folder") or ""), dir_name, fallback_root)
+        aside = _put_ai(source, target)
+        out.append({"id": e.get("id"), "name": e.get("name"), "from": e.get("folder"), "to": str(target),
+                    "moved_aside": aside})  # fmt: skip
+    shutil.rmtree(pending, ignore_errors=True)
+    return out
+
+
+PATH_SETTINGS = ("myai.folder", "training.python", "backup.folder", "ocr.tesseract_path")
+
+
+def missing_paths(values: dict) -> list[dict]:
+    """Paths in Settings (from the other PC) that do not exist here."""
+    return [{"key": k, "path": values[k]} for k in PATH_SETTINGS if values.get(k) and not Path(values[k]).exists()]
