@@ -171,8 +171,8 @@ def test_voice_model_download_cancel(tmp_path, monkeypatch):
 
     dl = models.Downloads(tmp_path, fetch=fetch)
     monkeypatch.setattr(dl, "repo_size", lambda repo: 10)
-    job = dl.start("whisper", "tiny")
+    job = dl.start("whisper", "small")
     assert _until(lambda: (job.path / "model.bin").exists())
-    dl.cancel("whisper", "tiny")
+    dl.cancel("whisper", "small")
     assert _until(lambda: not job.path.exists())
-    assert dl.status("whisper", "tiny")["state"] == "missing"
+    assert dl.status("whisper", "small")["state"] == "missing"

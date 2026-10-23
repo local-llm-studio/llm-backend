@@ -34,6 +34,7 @@ RUN = re.compile(r"^run-(\d{3,})$")
 # A Hugging Face repository id, the only thing the user types that reaches the training script
 HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
 LOG_TAIL = 40
+REGISTER_RETRY_SECONDS = 5  # LM Studio lists a new model file after a moment: wait between tries
 HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
 STAGES = ("doctor", "prepare", "train", "export", "register")
 QUANTS = ("q4_k_m", "q5_k_m", "q8_0", "f16")  # as training/export.py offers them
@@ -529,7 +530,7 @@ class TrainingManager:
                         job.warning = e.code
                         job.warning_params = e.params
                         break
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(REGISTER_RETRY_SECONDS)
             job.status = "finished"
         except JobFailed as e:
             job.status = "stopped" if job.status == "stopping" else "failed"

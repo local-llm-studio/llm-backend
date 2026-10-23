@@ -80,6 +80,7 @@ def fake_env(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "BACKEND_ROOT", root)
     monkeypatch.setattr(service, "train_python", lambda values: Path(sys.executable))
     monkeypatch.setattr(admin, "is_elevated", lambda: False)
+    monkeypatch.setattr(service, "REGISTER_RETRY_SECONDS", 0)  # no 25 s of retries when nothing is listed
     return root
 
 
