@@ -56,6 +56,11 @@ def test_another_persons_voice_needs_a_date_and_a_note_or_file(client):
     assert client.post(url, params={"name": "consent-noy.pdf"}, content=b"y").status_code == 409  # never overwritten
     with_note = _create(client, {**OWN, "consent": {**other, "note": "Agreed in writing, kept by me."}})
     assert with_note["consent_ok"]
+    # a consent file can be deleted again; without a note the voice then has no consent
+    assert client.delete(f"{url}/other.pdf").status_code == 404
+    gone = client.delete(f"{url}/consent-noy.pdf").json()
+    assert gone["consent"]["files"] == [] and not gone["consent_ok"]
+    assert not (Path(v["folder"]) / "consent" / "consent-noy.pdf").exists()
 
 
 def test_rename_archive_and_ready_is_not_settable(client):

@@ -100,6 +100,13 @@ async def add_consent_file(voice_id: str, request: Request, session: SessionDep,
     return service.to_dict(session, _dir(request), voice)
 
 
+@router.delete("/api/voices/{voice_id}/consent-file/{name}")
+def remove_consent_file(voice_id: str, name: str, request: Request, session: SessionDep) -> dict:
+    voice = _get(session, voice_id)
+    service.remove_consent_file(session, _dir(request), voice, name)
+    return service.to_dict(session, _dir(request), voice)
+
+
 @router.get("/api/voices/{voice_id}/delete-preview")
 def delete_preview(voice_id: str, request: Request, session: SessionDep) -> dict:
     return service.folder_contents(_dir(request), _get(session, voice_id))

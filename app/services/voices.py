@@ -167,6 +167,23 @@ def add_consent_file(session: Session, data_dir: Path, voice: Voice, filename: s
     return voice
 
 
+def remove_consent_file(session: Session, data_dir: Path, voice: Voice, filename: str) -> Voice:
+    """Take a consent file off the record and delete it. Without a note or another file, the
+    voice then has no consent (it cannot be recorded or used until one is added)."""
+    consent = json.loads(voice.consent_json or "{}")
+    files = consent.get("files") or []
+    if not CONSENT_FILE.fullmatch(filename) or filename not in files:
+        raise AppError("VOICE_FILE_INVALID", 404, file=filename)
+    file_in(data_dir, voice, f"consent/{filename}").unlink(missing_ok=True)
+    consent["files"] = [f for f in files if f != filename]
+    voice.consent_json = json.dumps(consent, ensure_ascii=False)
+    voice.updated_at = now()
+    session.add(voice)
+    session.commit()
+    write_files(session, data_dir, voice)
+    return voice
+
+
 def folder_contents(data_dir: Path, voice: Voice) -> dict[str, Any]:
     """Every file in the folder with its size, for the delete confirmation."""
     folder = folder_of(data_dir, voice)
