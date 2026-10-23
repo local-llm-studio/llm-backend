@@ -32,6 +32,7 @@ from .routers import (
     blind,
     canvas,
     catalog,
+    cer,
     chats,
     compare,
     evals,
@@ -220,6 +221,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         models_root, size=lambda: _setting("voice.whisper_model"), free_vram_bytes=free_vram_bytes
     )
     app.state.tts = LaoTTS(models_root)
+    from .services.cer import CerRunner
+
+    app.state.cer = CerRunner(get_engine, app.state.whisper)  # Phase 17: CER on Voice Studio's takes
     app.state.translator = Translator(models_root)
     app.state.voice_engines = Engines(cfg.data_dir)  # Voice Studio: engines in their own environments
     app.state.installer = Installer()
@@ -277,6 +281,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(attachments.router)
     app.include_router(evals.router)
     app.include_router(blind.router)  # Phase 16 item 132
+    app.include_router(cer.router)  # Phase 17 item 137
     app.include_router(translate.router)
     app.include_router(extras.router)
     app.include_router(ocr_router.router)

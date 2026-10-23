@@ -492,6 +492,24 @@ class EvalResult(SQLModel, table=True):
     notes: str = ""
 
 
+class CerRun(SQLModel, table=True):
+    """Phase 17 item 137: one CER test of a speech model on a voice's accepted takes."""
+
+    __tablename__ = "cer_runs"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    voice_id: str = Field(foreign_key="voices.id", ondelete="CASCADE", index=True)
+    model: str  # voice.whisper_model value, e.g. "large-v3" or "lao-buzzasr"
+    language: str = ""  # only takes in this language; "" = all
+    status: str = "running"  # running | done | failed | cancelled
+    takes: int = 0
+    cer: float | None = None  # edits / characters over all takes
+    seconds: float | None = None
+    device: str | None = None
+    error: str | None = None
+    results_json: str = "[]"  # [{take_id, text, heard, cer, seconds}]
+    created_at: datetime = Field(default_factory=now)
+
+
 class BlindSession(SQLModel, table=True):
     """Phase 16 item 132: one person's blind A/B rating of an evaluation run. The seed fixes the
     pairs' order and sides; model names are shown only after `finished_at` is set."""

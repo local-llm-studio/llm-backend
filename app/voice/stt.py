@@ -185,16 +185,17 @@ class WhisperService:
 
     # -- use ---------------------------------------------------------------------------------
 
-    def transcribe(self, audio_path: str, language: str) -> dict:
+    def transcribe(self, audio_path: str, language: str, size: str | None = None) -> dict:
+        """`size`: this model instead of the one in Settings (the CER test compares models)."""
         if language not in LANGUAGES:
             raise AppError("INVALID_SETTING", key="voice.language")
         lang = None if language == "auto" else language
         with self._lock:
             for attempt in (1, 2):
-                size = self._size()
-                if self.model is None or self.loaded_size != size:
+                want = size or self._size()
+                if self.model is None or self.loaded_size != want:
                     self._unload_locked()
-                    self._load(size)
+                    self._load(want)
                 try:
                     segments, info = self.model.transcribe(
                         audio_path,
