@@ -10,6 +10,7 @@ import pytest
 import respx
 
 from app.agent import admin
+from app.errors import AppError
 from app.models import Correction, EvalItem, EvalResult, EvalRun
 from app.services import dpo_data, forgetting, teacher_data, training_machine
 from app.services import training as service
@@ -463,3 +464,96 @@ def test_a_chat_of_my_ai_gets_similar_reviewed_examples_but_never_test_questions
     assert client.put(f"/api/myai/{ai['id']}", json={**body, "example_bank": False}).json()["example_bank"] is False
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "ປູກເຂົ້າໜຽວແນວໃດ"})
     assert "examples of good answers" not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+
+
+# --- Phase 16 item 131: general data mix ("replay") ---------------------------------------------
+
+
+def _conv(q, a="answer"):
+    return {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}]}
+
+
+def test_general_rows_go_to_train_only_as_the_chosen_share(tmp_path):
+    from training import prepare
+
+    data = tmp_path / "data.jsonl"
+    data.write_text("".join(json.dumps(_conv(f"own question {i}")) + "\n" for i in range(36)), encoding="utf-8")
+    mix = tmp_path / "general.jsonl"
+    rows = [_conv(f"general question {i}") for i in range(20)] + [_conv("own question 3", "general answer")]
+    mix.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    exclude = tmp_path / "eval.jsonl"
+    exclude.write_text(json.dumps({"prompt": "general question 0"}) + "\n", encoding="utf-8")
+    out = prepare.prepare([data], [exclude], 0.1, 0.1, 3407, 8000, mix, 0.1)
+    parts = out["parts"]
+    general = [r for r in parts["train"] if r["source"] == "general-mix"]
+    own = len(parts["train"]) - len(general)
+    # 10% of the train split; never in val or test; never a question of the data or of an eval set
+    assert out["general_mix"]["rows"] == len(general) == round(0.1 * own / 0.9)
+    assert not any(r["source"] == "general-mix" for r in parts["val"] + parts["test"])
+    questions = {r["messages"][0]["content"] for r in general}
+    assert "general question 0" not in questions and "own question 3" not in questions
+    assert prepare.mix_rows(0.2, 8, 100) == 2 and prepare.mix_rows(0.2, 80, 5) == 5
+    assert prepare.mix_rows(0.1, 0, 100) == 0
+    assert "general_mix" not in prepare.prepare([data], [], 0.1, 0.1, 3407, 8000)
+
+
+class Base:
+    name = "lmstudio"
+
+    def __init__(self, answer="An answer."):
+        self.answer = answer
+        self.calls = 0
+
+    async def complete(self, model, messages, max_tokens=None):
+        self.calls += 1
+        return self.answer
+
+
+async def _drain_mix(m):
+    for _ in range(500):
+        if not m.busy():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def test_the_base_model_answers_the_general_prompts_once(tmp_path):
+    from app.services import general_mix
+
+    m = general_mix.GeneralMix()
+    base = Base()
+    job = m.start("ai1", tmp_path, base, "qwen3-4b")
+    with pytest.raises(AppError):
+        m.start("ai1", tmp_path, base, "qwen3-4b")  # one job at a time
+    await _drain_mix(m)
+    assert job.state == "done" and base.calls == len(general_mix.PROMPTS) == job.done
+    rows = general_mix.read_mix(tmp_path)
+    assert len(rows) == len(general_mix.PROMPTS) and rows[0]["meta"]["source_kind"] == "replay"
+    assert general_mix.status(tmp_path) == {"rows": len(rows), "prompts": len(rows), "model": "lmstudio:qwen3-4b"}
+    # nothing usable: it fails and keeps what was there
+    job = m.start("ai1", tmp_path, Base(""), "broken")
+    await _drain_mix(m)
+    assert job.state == "failed" and job.error == "GENERAL_MIX_EMPTY"
+    assert len(general_mix.read_mix(tmp_path)) == len(rows)
+
+
+@respx.mock
+def test_a_run_with_a_general_mix_gives_it_to_prepare(client, fake_env):
+    from app.services import general_mix
+
+    ai = _ai_with_data(client)
+    folder = Path(ai["folder"])
+    assert client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "general_mix": 0.5}).status_code == 422
+    r = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "general_mix": 0.1}).json()
+    assert r["error"]["code"] == "GENERAL_MIX_MISSING"
+    general_mix.mix_path(folder).parent.mkdir(parents=True, exist_ok=True)
+    general_mix.mix_path(folder).write_text(json.dumps(_conv("general")) + "\n", encoding="utf-8")
+    assert client.get(f"/api/myai/{ai['id']}/general-mix").json()["rows"] == 1
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    job = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "general_mix": 0.1}).json()
+    assert _wait(client)["status"] == "finished"
+    args = json.loads((folder / "datasets" / "prepare-args.json").read_text())
+    assert args[args.index("--mix") + 1] == str(general_mix.mix_path(folder))
+    assert args[args.index("--mix-share") + 1] == "0.1"
+    cfg = json.loads((folder / f"training/{job['run']}/config.json").read_text())
+    assert cfg["general_mix"] == 0.1
+    assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["config"]["general_mix"] == 0.1

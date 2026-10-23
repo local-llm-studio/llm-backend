@@ -45,6 +45,8 @@ class TrainBody(BaseModel):
     beta: float = Field(default=0.1, gt=0, le=1)
     # Phase 16: the GGUF quantization of the exported model
     quant: str = Field(default="q4_k_m", pattern="^(q4_k_m|q5_k_m|q8_0|f16)$")
+    # Phase 16: share of general "replay" rows in the train split (0, 10% or 20%; SFT only)
+    general_mix: float = Field(default=0.0, ge=0, le=0.2)
 
 
 def _manager(request: Request) -> service.TrainingManager:
@@ -520,3 +522,40 @@ def reject_draft(ai_id: str, draft_id: str, request: Request, session: SessionDe
     profile = _profile(session, ai_id)
     teacher_data.reject(Path(profile.folder), draft_id)
     return list_drafts(ai_id, request, session)
+
+
+# --- Phase 16 item 131: general data mix ("replay") ---------------------------------------------
+
+
+def _mix(request: Request):
+    return request.app.state.general_mix
+
+
+def _mix_status(request: Request, profile: AIProfile) -> dict:
+    from ..services import general_mix
+
+    job = _mix(request).job
+    return {
+        **general_mix.status(Path(profile.folder)),
+        "job": job.to_dict() if job and job.ai_id == profile.id else None,
+    }
+
+
+@router.get("/api/myai/{ai_id}/general-mix")
+def general_mix_status(ai_id: str, request: Request, session: SessionDep) -> dict:
+    return _mix_status(request, _profile(session, ai_id))
+
+
+@router.post("/api/myai/{ai_id}/general-mix")
+async def general_mix_build(ai_id: str, body: ForgetBody, request: Request, session: SessionDep) -> dict:
+    """The chosen chat model (normally the base model as installed) answers the general prompts."""
+    profile = _profile(session, ai_id)
+    provider = get_provider(body.provider, session)
+    _mix(request).start(ai_id, Path(profile.folder), provider, body.model)
+    return _mix_status(request, profile)
+
+
+@router.post("/api/myai/{ai_id}/general-mix/cancel")
+async def general_mix_cancel(ai_id: str, request: Request, session: SessionDep) -> dict:
+    _mix(request).cancel()
+    return _mix_status(request, _profile(session, ai_id))

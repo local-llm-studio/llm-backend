@@ -235,6 +235,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .services.teacher_data import TeacherData
 
     app.state.teacher_data = TeacherData()  # Phase 15: drafts written by a bigger model
+    from .services.general_mix import GeneralMix
+
+    app.state.general_mix = GeneralMix()  # Phase 16: general "replay" rows against forgetting
     app.state.videos = video_service.VideoJobs(cfg.data_dir, get_engine)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None

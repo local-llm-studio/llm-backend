@@ -274,6 +274,8 @@ class TrainParams:
     beta: float = 0.1
     # Phase 16: the GGUF the run is exported to (training/export.py QUANTS)
     quant: str = "q4_k_m"
+    # Phase 16: share of general "replay" rows added to the train split (SFT only; services/general_mix)
+    general_mix: float = 0.0
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
@@ -282,6 +284,8 @@ class TrainParams:
             raise AppError("TRAINING_INVALID", field="method")
         if self.quant not in QUANTS:
             raise AppError("TRAINING_INVALID", field="quant")
+        if self.general_mix not in (0.0, 0.1, 0.2):
+            raise AppError("TRAINING_INVALID", field="general_mix")
         if self.resume_run is not None and not RUN.fullmatch(self.resume_run):
             raise AppError("TRAINING_INVALID", field="resume_run")
         if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
@@ -379,6 +383,11 @@ class TrainingManager:
                 raise AppError("DPO_NO_PAIRS", 409)
             if params.from_run:
                 from_run_adapter(folder, params.from_run, params.base_model)
+            if params.general_mix and params.method == "sft":
+                from .general_mix import mix_path
+
+                if not mix_path(folder).is_file():
+                    raise AppError("GENERAL_MIX_MISSING", 409)
             run = next_run(folder)
             earlier = None
         self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
@@ -444,6 +453,10 @@ class TrainingManager:
                         args += ["--input", str(path)]
                     if exclude:
                         args += ["--exclude", str(exclude)]
+                    if p.general_mix:
+                        from .general_mix import mix_path
+
+                        args += ["--mix", str(mix_path(folder)), "--mix-share", str(p.general_mix)]
                     await self._script(job, python, args, want="prepared")
                 run_dir.mkdir(parents=True, exist_ok=True)
                 config = {
@@ -468,6 +481,7 @@ class TrainingManager:
                 if p.method == "dpo":
                     config.update(method="dpo", beta=p.beta)
                 config["quant"] = p.quant
+                config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
                 # Phase 16 (T2): exactly which data this run trains on (files, rows, SHA-256)
                 config["data_snapshot"] = data_snapshot(folder, p.method)
                 if p.from_run:

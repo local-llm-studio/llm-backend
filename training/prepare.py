@@ -13,6 +13,11 @@ sources, seed, problems found, languages by script).
 
   python -m training.prepare --ai <AI folder> --input data.jsonl [--input more.jsonl]
          [--exclude eval.jsonl] [--val 0.1] [--test 0.1] [--seed 3407] [--max-chars 8000]
+         [--mix general.jsonl --mix-share 0.1]
+
+--mix (Phase 16): general conversations the base model answered itself ("replay"). They are added
+to the train split only, as --mix-share of it, so the model keeps what it could already do; val
+and test stay the AI's own data.
 """
 
 import argparse
@@ -149,8 +154,43 @@ def near_duplicates(train: list[dict[str, Any]], test: list[dict[str, Any]]) -> 
     return {"checked": True, "count": len(found), "examples": found[:5]}
 
 
+def mix_rows(share: float, records: int, available: int) -> int:
+    """How many general rows make `share` of the train split: n / (records + n) = share."""
+    if share <= 0 or records <= 0:
+        return 0
+    return min(available, round(share * records / (1 - share)))
+
+
+def add_mix(
+    parts: dict[str, list[dict[str, Any]]], mix: Path, share: float, seed: int, max_chars: int, banned: set[str]
+) -> dict[str, Any]:
+    """Add the general rows to train (none whose question is in the data, val, test or eval sets)."""
+    taken = {r["question_hash"] for rows in parts.values() for r in rows} | banned
+    pool = []
+    for _, rec in read_jsonl(mix):
+        msgs = to_messages(rec)
+        if msgs is None or problem(msgs, max_chars):
+            continue
+        msgs = normalise(msgs)
+        q = question_hash(msgs)
+        if q not in taken:
+            taken.add(q)
+            pool.append({"messages": msgs, "hash": content_hash(msgs), "question_hash": q, "source": "general-mix"})
+    n = mix_rows(share, len(parts["train"]), len(pool))
+    picked = random.Random(seed).sample(pool, n) if n else []
+    parts["train"] = parts["train"] + picked
+    return {"share": share, "rows": n, "available": len(pool)}
+
+
 def prepare(
-    inputs: list[Path], exclude: list[Path], val: float, test: float, seed: int, max_chars: int
+    inputs: list[Path],
+    exclude: list[Path],
+    val: float,
+    test: float,
+    seed: int,
+    max_chars: int,
+    mix: Path | None = None,
+    mix_share: float = 0.0,
 ) -> dict[str, Any]:
     problems: Counter[str] = Counter()
     excluded = set()
@@ -186,6 +226,7 @@ def prepare(
             seen.add(h)
             records.append({"messages": msgs, "hash": h, "question_hash": q, "source": path.name})
     parts = split(records, val, test, seed)
+    general = add_mix(parts, mix, mix_share, seed, max_chars, excluded) if mix and mix_share > 0 else None
     langs: Counter[str] = Counter()
     for r in records:
         for name in scripts(" ".join(m["content"] for m in r["messages"])):
@@ -193,7 +234,10 @@ def prepare(
     train_q = {r["question_hash"] for r in parts["train"]}
     assert not train_q & {r["question_hash"] for r in parts["test"]}, "test overlaps train"
     near = near_duplicates(parts["train"], parts["test"])
-    return {"parts": parts, "problems": dict(problems), "languages": dict(langs), "near_duplicates": near}
+    out = {"parts": parts, "problems": dict(problems), "languages": dict(langs), "near_duplicates": near}
+    if general:
+        out["general_mix"] = general
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -205,14 +249,18 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--test", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=3407)
     ap.add_argument("--max-chars", type=int, default=8000)
+    ap.add_argument("--mix", type=Path, default=None, help="general replay conversations (train split only)")
+    ap.add_argument("--mix-share", type=float, default=0.0)
     args = ap.parse_args(argv)
     ai = load_ai(args.ai)
     if not (0 <= args.val < 1 and 0 <= args.test < 1 and args.val + args.test < 1):
         fail("BAD_SPLIT", val=args.val, test=args.test)
-    for path in [*args.input, *args.exclude]:
+    if not 0 <= args.mix_share < 0.5:
+        fail("BAD_MIX", share=args.mix_share)
+    for path in [*args.input, *args.exclude, *([args.mix] if args.mix else [])]:
         if not path.is_file():
             fail("FILE_NOT_FOUND", path=str(path))
-    result = prepare(args.input, args.exclude, args.val, args.test, args.seed, args.max_chars)
+    result = prepare(args.input, args.exclude, args.val, args.test, args.seed, args.max_chars, args.mix, args.mix_share)
     out = inside(args.ai, "datasets")
     out.mkdir(exist_ok=True)
     counts = {}
@@ -232,6 +280,7 @@ def main(argv: list[str] | None = None) -> None:
         "problems": result["problems"],
         "languages_by_script": result["languages"],
         "near_duplicates": result["near_duplicates"],
+        **({"general_mix": result["general_mix"]} if "general_mix" in result else {}),
         "note": "Lao quality must be checked by a person who reads Lao before training.",
     }
     write_json(inside(out, "card.json"), card)
