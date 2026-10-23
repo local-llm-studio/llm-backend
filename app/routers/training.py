@@ -133,10 +133,13 @@ def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, A
         max_passes=float(values["training.max_passes"]),
         from_run_loss=from_loss,
     )
-    out["risks"] = [*out["risks"], *machine]
     # Phase 15: settings that usually suit this data on this card (the form can take them)
     gpu = system.gpu_info()
     vram = gpu["vram_total_bytes"] / 1024**3 if gpu.get("status") == "ok" else None
+    base = training_catalog.find(body.base_model)
+    size = base["params_b"] if base else training_machine.params_from_name(body.base_model)
+    too_big = training_machine.model_too_big(size, vram)
+    out["risks"] = [*out["risks"], *machine, *([too_big] if too_big else [])]
     chars = training_machine.conversation_chars(folder / myai_service.SOURCE_DIR)
     out["suggested"] = training_machine.suggest(records, chars, vram)
     return out

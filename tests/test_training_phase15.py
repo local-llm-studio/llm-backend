@@ -575,3 +575,21 @@ def test_the_real_training_scripts_accept_every_key_the_app_writes(client, fake_
     cfg.update(method="dpo", beta=0.1)
     path.write_text(json.dumps(cfg))
     train_dpo.DPOConfigFile.load(path)
+
+
+def test_a_base_model_bigger_than_the_card_is_a_high_risk(client, monkeypatch):
+    from app import system
+
+    assert training_machine.params_from_name("unsloth/gemma-3-4b-it") == 4.0
+    assert training_machine.params_from_name("unsloth/Qwen2.5-0.5B-Instruct") == 0.5
+    assert training_machine.params_from_name("unsloth/Phi-4-mini-instruct") is None
+    assert training_machine.model_too_big(0.5, 4.0) is None and training_machine.model_too_big(4.0, 16.0) is None
+    ai = _ai_with_data(client)
+    monkeypatch.setattr(training_machine, "machine_risks", lambda folder: [])
+    monkeypatch.setattr(system, "gpu_info", lambda: {"status": "ok", "vram_total_bytes": 4 * 1024**3})
+    body = {**BODY, "base_model": "unsloth/gemma-3-4b-it"}
+    risks = {r["code"]: r for r in client.post(f"/api/myai/{ai['id']}/train/check", json=body).json()["risks"]}
+    assert risks["TOO_BIG_FOR_GPU"]["level"] == "high"
+    assert risks["TOO_BIG_FOR_GPU"]["params"] == {"need_gb": 4.3, "vram_gb": 4.0}
+    small = client.post(f"/api/myai/{ai['id']}/train/check", json=BODY).json()["risks"]
+    assert "TOO_BIG_FOR_GPU" not in {r["code"] for r in small}

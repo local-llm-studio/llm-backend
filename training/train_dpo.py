@@ -158,12 +158,19 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     started = time.time()
     emit("start", run=cfg.run, ai_id=ai["id"], base_model=cfg.base_model, method="dpo", pairs=n_pairs,
          gpu=torch.cuda.get_device_name(0), from_run=cfg.from_run)  # fmt: skip
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=str(init_adapter) if init_adapter else cfg.base_model,
-        max_seq_length=cfg.max_seq_length,
-        load_in_4bit=cfg.load_in_4bit,
-        dtype=None,
-    )
+    try:
+        model, tokenizer = FastLanguageModel.from_pretrained(
+            model_name=str(init_adapter) if init_adapter else cfg.base_model,
+            max_seq_length=cfg.max_seq_length,
+            load_in_4bit=cfg.load_in_4bit,
+            dtype=None,
+        )
+    except ValueError as e:
+        # the 4-bit model does not fit the card: transformers would put parts on the CPU
+        if "cpu_offload" in str(e) or "dispatched on the CPU" in str(e):
+            vram = torch.cuda.get_device_properties(0).total_memory
+            fail("MODEL_TOO_BIG_FOR_GPU", base_model=cfg.base_model, vram_bytes=vram)
+        raise
     fp16, bf16, precision = mixed_precision(str(getattr(model, "dtype", "")), bf16)
     if init_adapter is None:
         model = FastLanguageModel.get_peft_model(

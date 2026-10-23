@@ -79,6 +79,31 @@ def gpu_users(skip: set[int] | None = None) -> list[dict[str, Any]]:
     return sorted(out.values(), key=lambda u: -u["mb"])
 
 
+def vram_need_gb(params_b: float) -> float:
+    """Rough graphics memory a 4-bit QLoRA run of this size needs (weights ~0.7 GB per billion
+    parameters with the vision/embedding parts, plus ~1.5 GB for activations and the optimizer at
+    short lengths). Only the 0.5B model was measured on 4 GB; the rest is a rule of thumb."""
+    return round(0.7 * params_b + 1.5, 1)
+
+
+def params_from_name(repo: str) -> float | None:
+    """The size in a repository name ("gemma-3-4b-it" -> 4.0, "Qwen2.5-0.5B" -> 0.5), if any."""
+    import re
+
+    sizes = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)[bB](?![a-zA-Z])", repo.split("/")[-1])
+    return float(sizes[-1]) if sizes else None
+
+
+def model_too_big(params_b: float | None, vram_gb: float | None) -> dict[str, Any] | None:
+    """A model that does not fit the card is split onto the CPU, which 4-bit training refuses."""
+    if params_b is None or vram_gb is None:
+        return None
+    need = vram_need_gb(params_b)
+    if need <= vram_gb:
+        return None
+    return {"code": "TOO_BIG_FOR_GPU", "level": "high", "params": {"need_gb": need, "vram_gb": round(vram_gb, 1)}}
+
+
 def machine_risks(folder: Path) -> list[dict[str, Any]]:
     risks: list[dict[str, Any]] = []
     free = free_gb(folder)

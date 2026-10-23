@@ -207,12 +207,19 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
 
     # Unsloth loads the base model and the saved LoRA adapter when given the adapter's folder
     # (its "continue training from LoRA weights" path)
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=str(init_adapter) if init_adapter else cfg.base_model,
-        max_seq_length=cfg.max_seq_length,
-        load_in_4bit=cfg.load_in_4bit,
-        dtype=None,
-    )
+    try:
+        model, tokenizer = FastLanguageModel.from_pretrained(
+            model_name=str(init_adapter) if init_adapter else cfg.base_model,
+            max_seq_length=cfg.max_seq_length,
+            load_in_4bit=cfg.load_in_4bit,
+            dtype=None,
+        )
+    except ValueError as e:
+        # the 4-bit model does not fit the card: transformers would put parts on the CPU
+        if "cpu_offload" in str(e) or "dispatched on the CPU" in str(e):
+            vram = torch.cuda.get_device_properties(0).total_memory
+            fail("MODEL_TOO_BIG_FOR_GPU", base_model=cfg.base_model, vram_bytes=vram)
+        raise
     # as the model was loaded (e.g. Gemma 3 in float32 on Turing): the trainer must agree
     fp16, bf16, precision = mixed_precision(str(getattr(model, "dtype", "")), bf16)
     emit("precision", model_dtype=str(getattr(model, "dtype", "")), precision=precision)
