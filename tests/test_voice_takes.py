@@ -136,23 +136,6 @@ def test_deleting_a_take_keeps_its_session(client, tmp_path):
     assert client.get(f"/api/voices/{other['id']}/takes/{take['id']}/audio").status_code == 404
 
 
-def test_an_accepted_take_goes_to_the_lab_once(client, cfg, tmp_path):
-    v = _create(client)
-    s = _session(client, v["id"])
-    take = _take(client, v["id"], s["id"], _wav(tmp=tmp_path)).json()
-    url = f"/api/voices/{v['id']}/takes/{take['id']}/to-lab"
-    assert client.post(url, json={"name": "ref_short"}).json()["error"]["code"] == "VOICE_TAKE_NOT_ACCEPTED"
-    client.patch(f"/api/voices/{v['id']}/takes/{take['id']}", json={"review_status": "accepted"})
-    out = client.post(url, json={"name": "ref_short"}).json()
-    refs = cfg.data_dir / "voice-lab" / "refs"
-    assert (
-        Path(out["wav"]) == refs / "ref_short.wav"
-        and (refs / "ref_short.txt").read_text(encoding="utf-8") == "ສະບາຍດີ\n"
-    )
-    assert client.post(url, json={"name": "ref_short"}).status_code == 409
-    assert client.post(url, json={"name": "../x"}).status_code == 422
-
-
 def test_speech_recognition_is_a_hint_that_never_changes_the_take(client, tmp_path):
     class FakeWhisper:
         def __init__(self):

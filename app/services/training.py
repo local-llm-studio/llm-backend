@@ -60,14 +60,11 @@ def venv_dir() -> Path:
 
 
 def train_python(values: dict[str, Any]) -> Path:
-    """The setting training.python, else DATA_DIR/.venv-train; an older install next to the code
-    (llm-backend/.venv-train, before 2026-10-09) is still used until it is moved."""
+    """The setting training.python, else DATA_DIR/.venv-train."""
     custom = values.get("training.python") or ""
     if custom:
         return Path(custom)
-    shared = _python_in(venv_dir())
-    legacy = _python_in(BACKEND_ROOT / ".venv-train")
-    return legacy if not shared.is_file() and legacy.is_file() else shared
+    return _python_in(venv_dir())
 
 
 def llama_cpp_folder() -> Path:
@@ -83,17 +80,9 @@ def _llama_cpp_ok(folder: Path) -> bool:
 
 
 def llama_cpp_dir() -> Path | None:
-    """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up: in DATA_DIR, or
-    an older one next to the code."""
-    for folder in (llama_cpp_folder(), BACKEND_ROOT / ".llama.cpp"):
-        if _llama_cpp_ok(folder):
-            return folder
-    return None
-
-
-def legacy_tools() -> list[Path]:
-    """Tools still next to the code (set up before they moved to DATA_DIR): offered to move."""
-    return [p for p in (BACKEND_ROOT / ".venv-train", BACKEND_ROOT / ".llama.cpp") if p.is_dir()]
+    """A local llama.cpp (source + llama-quantize) for the GGUF step, if set up in DATA_DIR."""
+    folder = llama_cpp_folder()
+    return folder if _llama_cpp_ok(folder) else None
 
 
 def next_run(folder: Path) -> str:

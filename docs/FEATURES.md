@@ -169,8 +169,7 @@ how. In short:
   and distance notes, and warn when a session differs from earlier ones or the microphone changes.
   Takes are saved as uncompressed WAV (16-bit PCM, mono, the device's rate) and never overwritten;
   each is checked (clipping, too quiet, noise floor, edge silence, sudden noise, length; heuristics,
-  flagged not refused), then accepted or rejected by you. Trimming is stored as points. An accepted
-  take can be copied to `voice-lab/refs/` for the engine experiment (`VOICE_EXPERIMENT.md`).
+  flagged not refused), then accepted or rejected by you. Trimming is stored as points.
   *Sentence lists* (`scripts/`, one sentence per line): sentences, reading time at a set speed
   (heuristic), distinct characters and tone marks (not phonetic coverage); a Lao list is read only
   when written by you or checked by a Lao reader; per sentence how often it was recorded/accepted.

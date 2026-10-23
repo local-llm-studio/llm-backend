@@ -18,11 +18,11 @@ from pathlib import Path
 
 from ..errors import AppError
 from ..models import now
-from .training import BACKEND_ROOT, llama_cpp_folder, tools_root, venv_dir
+from .training import BACKEND_ROOT, llama_cpp_folder, venv_dir
 
 log = logging.getLogger(__name__)
 
-TASKS = ("train_env", "llama_cpp", "move_tools")
+TASKS = ("train_env", "llama_cpp")
 CUDA = re.compile(r"^cu1\d{2}$")
 OUTPUT_LINES = 300
 VSWHERE = (
@@ -85,8 +85,6 @@ def command(task: str, cuda: str) -> list[str]:
             "-Venv",
             str(venv_dir()),
         ]
-    if task == "move_tools":
-        return [sys.executable, "-m", "training.move_tools", "--to", str(tools_root())]
     if task == "llama_cpp":
         return [sys.executable, "-m", "training.setup_llama_cpp", "--folder", str(llama_cpp_folder())]
     raise AppError("TRAINING_INVALID", field="task")

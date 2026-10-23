@@ -175,15 +175,16 @@ def test_download_marks_complete(tmp_path, monkeypatch):
     monkeypatch.setattr(deps, "require", lambda *m: None)
     dl = models.Downloads(tmp_path, fetch=fake_fetch)
     monkeypatch.setattr(dl, "repo_size", lambda repo: 10)
-    job = dl.start("whisper", "tiny")
+    job = dl.start("whisper", "small")
     for _ in range(100):
         if job.state != "running":
             break
         time.sleep(0.01)
     assert job.state == "done"
-    assert models.is_downloaded(models.model_dir(tmp_path, "whisper", "tiny"))
-    assert dl.status("whisper", "tiny")["state"] == "done"
-    assert models.repo_for("whisper", "tiny") == "Systran/faster-whisper-tiny"
+    assert models.is_downloaded(models.model_dir(tmp_path, "whisper", "small"))
+    assert dl.status("whisper", "small")["state"] == "done"
+    with pytest.raises(AppError):  # tiny and base are no longer offered
+        models.repo_for("whisper", "tiny")
 
 
 # --- routes -----------------------------------------------------------------------------
@@ -351,3 +352,15 @@ def test_hf_whisper_reads_long_audio_in_30_second_parts(monkeypatch):
     assert len(generated) == 3 and info.language == "lo"  # 30 + 30 + 5 seconds
     assert segments[0].text == "ສ່ວນ1 ສ່ວນ2 ສ່ວນ3"
     assert generated[0] == {"num_beams": 1, "no_repeat_ngram_size": 3, "repetition_penalty": 1.2}
+
+
+def test_a_saved_tiny_or_base_becomes_small(client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import SettingRow
+
+    with Session(get_engine()) as s:
+        s.merge(SettingRow(key="voice.whisper_model", value_json='"base"'))
+        s.commit()
+    assert client.get("/api/settings").json()["values"]["voice.whisper_model"] == "small"

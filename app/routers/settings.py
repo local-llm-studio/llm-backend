@@ -74,7 +74,7 @@ DEFAULTS: dict[str, Any] = {
     "memory.propose": False,
     # My AI: where each AI's folder goes ("" = LM Studio's models folder/my-ai, else DATA_DIR/ais)
     "myai.folder": "",
-    # Python of the training environment ("" = llm-backend/.venv-train)
+    # Python of the training environment ("" = DATA_DIR/.venv-train)
     "training.python": "",
     # Training risks (heuristics, cautious defaults): fewer conversations than this is high risk;
     # seeing each conversation more often than this is high risk (more than 3 is a warning)
@@ -180,6 +180,8 @@ def read_all(session: Session) -> dict[str, Any]:
     if old_think is not None and "chat.think_mode" not in stored:
         # "always think" stays on; "answer at once" becomes auto, which still answers small talk at once
         values["chat.think_mode"] = "on" if old_think else "auto"
+    if values["voice.whisper_model"] in ("tiny", "base"):  # no longer offered (too weak for Lao)
+        values["voice.whisper_model"] = "small"
     return values
 
 

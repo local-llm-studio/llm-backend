@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import shutil
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -133,10 +132,6 @@ class TakeUpdate(BaseModel):
     trim_end_ms: int | None = Field(default=None, ge=0)
 
 
-class ToLabBody(BaseModel):
-    name: str = Field(pattern=r"^[A-Za-z0-9_-]{1,40}$")
-
-
 def _take(session: Session, voice: Voice, take_id: str) -> VoiceTake:
     take = session.get(VoiceTake, take_id)
     if take is None or take.voice_id != voice.id:
@@ -248,25 +243,6 @@ def delete_take(voice_id: str, take_id: str, request: Request, session: SessionD
     voice = _get(session, voice_id)
     service.delete_take(session, _dir(request), voice, _take(session, voice, take_id))
     return {"deleted": take_id}
-
-
-@router.post("/api/voices/{voice_id}/takes/{take_id}/to-lab")
-def take_to_lab(voice_id: str, take_id: str, body: ToLabBody, request: Request, session: SessionDep) -> dict:
-    """Copy an accepted take and its transcript to DATA_DIR/voice-lab/refs/ as a reference clip
-    for the engine experiment (V1). Existing files are never overwritten."""
-    voice = _get(session, voice_id)
-    service.require_consent(voice)
-    take = _take(session, voice, take_id)
-    if take.review_status != "accepted":
-        raise AppError("VOICE_TAKE_NOT_ACCEPTED", 409)
-    refs = _dir(request) / "voice-lab" / "refs"
-    refs.mkdir(parents=True, exist_ok=True)
-    wav, txt = refs / f"{body.name}.wav", refs / f"{body.name}.txt"
-    if wav.exists() or txt.exists():
-        raise AppError("VOICE_FILE_EXISTS", 409, file=wav.name)
-    shutil.copyfile(service.file_in(_dir(request), voice, take.audio_path), wav)
-    txt.write_text(take.text + "\n", encoding="utf-8")
-    return {"wav": str(wav), "text": str(txt)}
 
 
 # --- V3: script bank -----------------------------------------------------------------------

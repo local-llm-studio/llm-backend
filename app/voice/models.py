@@ -18,7 +18,8 @@ from . import deps
 
 log = logging.getLogger(__name__)
 
-WHISPER_SIZES = ("tiny", "base", "small", "medium", "large-v3", "lao-buzzasr")
+# tiny and base were dropped (2026-10-23): far too weak for Lao; small is the smallest offered
+WHISPER_SIZES = ("small", "medium", "large-v3", "lao-buzzasr")
 # Phase 17 item 136: Whisper large-v3 fine-tuned for Lao only (MIT, about 3.1 GB, Transformers
 # format, so it runs through transformers instead of faster-whisper), pinned to the checked revision
 LAO_ASR_REPO = "BuzzASR/lao"
