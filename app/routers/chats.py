@@ -319,7 +319,7 @@ async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespac
     return upto
 
 
-async def _research(provider, model, question: str, reply_id: str, sources: dict, state: dict):
+async def _research(provider, model, question: str, reply_id: str, sources: dict, state: dict, pages: int):
     """Run the deep research, yielding its progress as SSE events; the pages go into `sources`."""
     stop = asyncio.Event()
     streaming_service._stops[reply_id] = stop  # Stop works before the answer starts streaming
@@ -329,7 +329,7 @@ async def _research(provider, model, question: str, reply_id: str, sources: dict
         await queue.put(sse("researching", {"step": step, **data}))
 
     task = asyncio.ensure_future(
-        web_service.research(provider, model, question, len(sources["items"]) + 1, progress, stop.is_set)
+        web_service.research(provider, model, question, len(sources["items"]) + 1, progress, stop.is_set, pages)
     )
     sources["research"] = True
     try:
@@ -701,7 +701,10 @@ def _start_reply(
                 sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k, docs))
         if want_web and research_state["on"]:
             # Phase 11 item 84: planned searches and notes from every page read; Stop works between steps
-            async for event in _research(provider, model, question, reply_id, sources, research_state):
+            research = _research(
+                provider, model, question, reply_id, sources, research_state, settings["web.research_pages"]
+            )
+            async for event in research:
                 yield event
         elif want_web:
             # Phase 11 item 83: the model decides whether to search; only the search text leaves
@@ -714,7 +717,7 @@ def _start_reply(
                 yield sse("searching_web", {"query": query})
                 sources["web_query"] = query
                 try:
-                    pages = await web_service.search_pages(query, len(sources["items"]) + 1)
+                    pages = await web_service.search_pages(query, len(sources["items"]) + 1, settings["web.pages"])
                     sources["items"] = [*sources["items"], *pages]
                 except AppError as e:
                     sources["web_error"] = e.code

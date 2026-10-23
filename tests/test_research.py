@@ -105,7 +105,7 @@ def test_research_needs_web_search_on(client):
 
 @respx.mock
 def test_a_research_answer_gets_progress_sources_and_the_report_instruction(client, monkeypatch):
-    async def fake_research(provider, model, question, first_n, progress, stopped):
+    async def fake_research(provider, model, question, first_n, progress, stopped, pages=8):
         await progress("plan")
         await progress("search", query="cat clinic Vientiane", n=1, total=1)
         await progress("read", title="Vet", n=1, total=1)
@@ -139,7 +139,7 @@ def test_a_research_answer_gets_progress_sources_and_the_report_instruction(clie
 
 @respx.mock
 def test_stop_during_research_writes_no_answer(client, monkeypatch):
-    async def stopped_research(provider, model, question, first_n, progress, stopped):
+    async def stopped_research(provider, model, question, first_n, progress, stopped, pages=8):
         raise web.Stopped
 
     monkeypatch.setattr(web, "research", stopped_research)
@@ -150,3 +150,34 @@ def test_stop_during_research_writes_no_answer(client, monkeypatch):
     events = sse_events(client.post(f"{url}/messages", json={"content": "cats?", "research": True}).text)
     assert events[-1][0] == "done" and events[-1][1]["message"]["status"] == "stopped"
     assert not route.called
+
+
+async def test_a_report_reads_as_many_pages_as_set(searches):
+    steps = []
+
+    async def progress(step, **data):
+        steps.append(step)
+
+    await web.research(Model(), "m", "q", 1, progress, lambda: False, pages=1)
+    assert steps.count("read") == 1  # two pages were found; one was asked for
+
+
+def test_the_page_settings_reach_the_search(client, monkeypatch):
+    seen: list[int] = []
+
+    async def query(provider, model, question):
+        return "cat clinic"
+
+    async def pages(q, first_n, pages=web.PAGES):
+        seen.append(pages)
+        return []
+
+    monkeypatch.setattr(web, "make_query", query)
+    monkeypatch.setattr(web, "search_pages", pages)
+    assert client.patch("/api/settings", json={"web.pages": 7}).status_code == 400  # only 3, 5, 8, 10
+    client.patch("/api/settings", json={"web.pages": 8, "chat.web_search": True})
+    chat = client.post("/api/chats").json()
+    url = f"/api/chats/{chat['id']}"
+    client.patch(url, json={"provider": "ollama", "model": "a:1b", "use_web": True})
+    client.post(f"{url}/messages", json={"content": "cat clinic?"})
+    assert seen == [8]

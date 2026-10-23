@@ -22,7 +22,7 @@ from ..providers.base import Provider
 
 log = logging.getLogger(__name__)
 
-PAGES = 3  # pages read for one question
+PAGES = 3  # pages read for one question (default of the setting web.pages)
 PAGE_CHARS = 3_000  # of each page's text given to the model
 MAX_PAGE_BYTES = 1_000_000
 MAX_REDIRECTS = 3
@@ -230,7 +230,7 @@ def with_pages(history: list[dict], items: list[dict]) -> list[dict]:
 
 RESEARCH_QUERIES = 4
 RESEARCH_RESULTS = 4  # results kept per search
-RESEARCH_PAGES = 8  # pages read in all
+RESEARCH_PAGES = 8  # pages read in all (default of the setting web.research_pages)
 NOTE_CHARS = 800  # of the notes kept from each page
 NOTE_TOKENS = 1024
 PLAN_PROMPT = (
@@ -292,7 +292,9 @@ async def page_notes(provider: Provider, model: str, question: str, text: str) -
     return "" if notes.upper().startswith("NOTHING") else notes[:NOTE_CHARS]
 
 
-async def research(provider: Provider, model: str, question: str, first_n: int, progress, stopped) -> list[dict]:
+async def research(
+    provider: Provider, model: str, question: str, first_n: int, progress, stopped, pages: int = RESEARCH_PAGES
+) -> list[dict]:
     """Sources for a report: planned searches, then notes from each page read.
 
     `progress(step, **data)` is awaited with "plan", "search", "read" events; `stopped()` says
@@ -305,15 +307,17 @@ async def research(provider: Provider, model: str, question: str, first_n: int, 
     await progress("plan")
     queries = await plan_queries(provider, model, question)
     check()
+    # enough results per search to reach `pages` (more pages: more from each search)
+    per_query = min(builtin.MAX_RESULTS, max(RESEARCH_RESULTS, -(-pages // len(queries))))
     found: list[dict] = []
     for i, query in enumerate(queries, 1):
         await progress("search", query=query, n=i, total=len(queries))
         try:
-            results = builtin.search_results(await builtin._results_page(query))[:RESEARCH_RESULTS]
+            results = builtin.search_results(await builtin._results_page(query))[:per_query]
         except AppError:
             results = []  # one failed search does not end the research
         for r in results:
-            if len(found) < RESEARCH_PAGES and all(f["url"] != r["url"] for f in found):
+            if len(found) < pages and all(f["url"] != r["url"] for f in found):
                 found.append(r)
         check()
     if not found:

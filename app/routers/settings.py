@@ -42,6 +42,9 @@ DEFAULTS: dict[str, Any] = {
     "chat.auto_title": True,
     # Phase 11: new chats start with "Search the web" on (the model decides per question)
     "chat.web_search": True,
+    # how many web pages one answer reads, and a research report in all (Settings > General)
+    "web.pages": 3,
+    "web.research_pages": 8,
     # Phase 13 (user's choice 2026-10-17): new chats answer at once and use no memories; only
     # web search is on. Each chat can still switch these in the message box.
     # Phase 14: new chats think "auto" (only when the question needs it), "on" or "off"
@@ -157,6 +160,8 @@ CHOICES = {
     "voices.read_chars_per_s": {6, 8, 10, 12, 15},
     "rag.embed_provider": {"ollama", "lmstudio"},
     "rag.top_k": {2, 4, 6, 8},
+    "web.pages": {3, 5, 8, 10},
+    "web.research_pages": {4, 8, 12, 16},
     "chat.answer_style": {"rich", "plain"},
     "chat.think_mode": {"off", "auto", "on"},
     "backup.schedule": {"off", "daily", "weekly"},

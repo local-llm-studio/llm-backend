@@ -632,7 +632,7 @@ register(
 # --- web_results: search results the model may read and recommend (T-15) -------------------
 
 DDG_URL = "https://html.duckduckgo.com/html/"
-MAX_RESULTS = 8
+MAX_RESULTS = 10  # results read from one search page (an answer can read up to 10 pages)
 
 
 class _ResultsParser(HTMLParser):
