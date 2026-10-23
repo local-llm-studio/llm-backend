@@ -121,6 +121,8 @@ DEFAULTS: dict[str, Any] = {
     # and it stays off after a restart
     "voice.wake_word": False,
     "voice.wake_phrase": "Hey",
+    # the language the wake phrase is said in: "auto" (Lao, Thai or English) or only that one
+    "voice.wake_language": "auto",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
     # Phase 14 item 115 (T-21): phone over home Wi-Fi; switched in Settings with /api/remote/start
@@ -152,6 +154,7 @@ CHOICES = {
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.device": {"auto", "gpu", "cpu"},
+    "voice.wake_language": {"auto", "lo", "th", "en"},
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},

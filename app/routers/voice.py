@@ -14,6 +14,7 @@ from ..errors import AppError
 from ..models import Voice, VoiceModel
 from ..services import voice_speak
 from ..services import voices as voices_service
+from ..voice.models import HF_WHISPER
 from . import settings as settings_router
 from .deps import SessionDep
 
@@ -71,8 +72,9 @@ def cancel_download(body: DownloadBody, request: Request, session: SessionDep) -
 
 
 @router.post("/api/voice/transcribe")
-async def transcribe(request: Request, lang: str = "auto", purpose: str = "talk") -> dict:
-    """`purpose=wake`: listening for the wake phrase, with its own fast model (models.wake_size)."""
+async def transcribe(request: Request, session: SessionDep, lang: str = "auto", purpose: str = "talk") -> dict:
+    """`purpose=wake`: listening for the wake phrase, with its own fast model (models.wake_size),
+    in the language chosen for it (Settings > Voice), else Lao, Thai or English only."""
     audio = await request.body()
     if not audio:
         raise AppError("AUDIO_EMPTY")
@@ -84,10 +86,17 @@ async def transcribe(request: Request, lang: str = "auto", purpose: str = "talk"
         f.write(audio)
         path = Path(f.name)
     try:
-        if purpose == "wake":  # Lao, Thai or English only: not Chinese for a short "Hello"
-            return await run_in_threadpool(
-                request.app.state.wake_whisper.transcribe, str(path), lang, None, WAKE_LANGUAGES
-            )
+        if purpose == "wake":
+            values = settings_router.read_all(session)
+            only = values["voice.wake_language"]
+            if only == "auto":  # not Chinese for a short "Hello"
+                return await run_in_threadpool(
+                    request.app.state.wake_whisper.transcribe, str(path), lang, None, WAKE_LANGUAGES
+                )
+            if only == "lo" and values["voice.whisper_model"] in HF_WHISPER:
+                # only BuzzASR writes Lao letters reliably: the model you talk with listens (slower)
+                return await run_in_threadpool(request.app.state.whisper.transcribe, str(path), "lo")
+            return await run_in_threadpool(request.app.state.wake_whisper.transcribe, str(path), only)
         return await run_in_threadpool(request.app.state.whisper.transcribe, str(path), lang)
     finally:
         path.unlink(missing_ok=True)

@@ -438,3 +438,25 @@ def test_a_short_wake_sound_is_read_as_lao_thai_or_english_only(tmp_path, monkey
     svc.transcribe("a.webm", "auto", None, ("lo", "th", "en"))
     svc.transcribe("a.webm", "auto")  # no limit: Whisper guesses on its own, as before
     assert seen == ["en", None]
+
+
+def test_the_wake_phrase_language_can_be_fixed(client):
+    calls: list = []
+
+    class Fake:
+        def __init__(self, name):
+            self.name = name
+
+        def transcribe(self, path, lang, size=None, allowed=None):
+            calls.append((self.name, lang, allowed))
+            return {"text": "x", "language": lang, "device": "cpu"}
+
+    client.app.state.whisper, client.app.state.wake_whisper = Fake("talk"), Fake("wake")
+    url = "/api/voice/transcribe?lang=auto&purpose=wake"
+    client.post(url, content=b"x")  # automatic: Lao, Thai or English
+    client.patch("/api/settings", json={"voice.wake_language": "en"})
+    client.post(url, content=b"x")  # only English
+    client.patch("/api/settings", json={"voice.wake_language": "lo", "voice.whisper_model": "lao-buzzasr"})
+    client.post(url, content=b"x")  # only Lao: BuzzASR, the model you talk with, listens
+    assert calls == [("wake", "auto", ("lo", "th", "en")), ("wake", "en", None), ("talk", "lo", None)]
+    assert client.patch("/api/settings", json={"voice.wake_language": "zh"}).status_code == 400
