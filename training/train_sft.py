@@ -63,6 +63,8 @@ class Config:
     responses_only: dict[str, str] | None = None
     quant: str = "q4_k_m"  # read by the export step (Phase 16)
     general_mix: float = 0.0  # share of general "replay" data mixed in by prepare (Phase 16)
+    # the data files this run trains on (name -> sha256, rows), written by the app (Phase 16)
+    data_snapshot: dict[str, Any] | None = None
     init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
     from_run: str | None = None
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))

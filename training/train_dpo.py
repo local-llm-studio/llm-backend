@@ -59,6 +59,8 @@ class DPOConfigFile:
     responses_only: dict[str, str] | None = None
     quant: str = "q4_k_m"
     general_mix: float = 0.0
+    # the data files this run trains on (name -> sha256, rows), written by the app (Phase 16)
+    data_snapshot: dict[str, Any] | None = None
 
     @classmethod
     def load(cls, path: Path) -> "DPOConfigFile":

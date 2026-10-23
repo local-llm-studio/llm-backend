@@ -557,3 +557,21 @@ def test_a_run_with_a_general_mix_gives_it_to_prepare(client, fake_env):
     cfg = json.loads((folder / f"training/{job['run']}/config.json").read_text())
     assert cfg["general_mix"] == 0.1
     assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["config"]["general_mix"] == 0.1
+
+
+@respx.mock
+def test_the_real_training_scripts_accept_every_key_the_app_writes(client, fake_env):
+    """The fake scripts above take any config; the real ones refuse unknown keys (BAD_CONFIG)."""
+    from training import train_dpo, train_sft
+
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    job = client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()
+    assert _wait(client)["status"] == "finished"
+    path = Path(ai["folder"]) / f"training/{job['run']}/config.json"
+    assert json.loads(path.read_text())["data_snapshot"]
+    train_sft.Config.load(path)
+    cfg = json.loads(path.read_text())
+    cfg.update(method="dpo", beta=0.1)
+    path.write_text(json.dumps(cfg))
+    train_dpo.DPOConfigFile.load(path)
