@@ -69,6 +69,31 @@ def parse_pairs(reply: str) -> list[dict[str, str]]:
     return out
 
 
+LIKE_DATA = 8  # example questions given to the teacher when no topic is typed
+LIKE_DATA_TOPIC = "the same subjects, kinds and style as these questions from the assistant's own data:"
+
+
+def example_questions(folder: Path, k: int = LIKE_DATA) -> list[str]:
+    """Some of the AI's own questions (its source data), for "more like my data"."""
+    import random
+
+    found: list[str] = []
+    for path in sorted((folder / "datasets" / "source").glob("*.jsonl")):
+        with path.open(encoding="utf-8-sig") as f:
+            for line in f:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                msgs = record.get("messages") if isinstance(record, dict) else None
+                if not isinstance(msgs, list):
+                    continue
+                q = next((m.get("content") for m in msgs if isinstance(m, dict) and m.get("role") == "user"), None)
+                if isinstance(q, str) and q.strip():
+                    found.append(" ".join(q.split())[:200])
+    return random.sample(found, min(k, len(found)))
+
+
 def known_questions(folder: Path, exclude: Path | None) -> set[str]:
     """Questions already in the AI's source data, its drafts and its evaluation set."""
     files = [*sorted((folder / "datasets" / "source").glob("*.jsonl")), folder / DRAFTS]
@@ -152,8 +177,13 @@ class TeacherData:
         if self.busy():
             raise AppError("GENERATE_BUSY", 409)
         topic = " ".join(topic.split())
-        if not topic or len(topic) > MAX_TOPIC:
+        if len(topic) > MAX_TOPIC:
             raise AppError("GENERATE_INVALID", field="topic")
+        if not topic:  # no topic: the same subjects as the AI's own data
+            examples = example_questions(folder)
+            if not examples:
+                raise AppError("GENERATE_NO_TOPIC", 409)
+            topic = f"{LIKE_DATA_TOPIC} {' | '.join(examples)}"
         if not 1 <= count <= MAX_COUNT:
             raise AppError("GENERATE_INVALID", field="count")
         if language not in LANGUAGES:
@@ -236,6 +266,23 @@ def accept(folder: Path, draft_id: str, question: str | None, answer: str | None
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
     write_drafts(folder, [d for d in drafts if d.get("id") != draft_id])
     return record
+
+
+def accept_all(folder: Path) -> int:
+    """Every draft as written (the user chose not to read them one by one); marked as such."""
+    drafts = read_drafts(folder)
+    for d in drafts:
+        d.setdefault("meta", {})["accepted_unread"] = True
+    write_drafts(folder, drafts)
+    for d in drafts:
+        accept(folder, d["id"], None, None)
+    return len(drafts)
+
+
+def reject_all(folder: Path) -> int:
+    n = len(read_drafts(folder))
+    write_drafts(folder, [])
+    return n
 
 
 def reject(folder: Path, draft_id: str) -> None:

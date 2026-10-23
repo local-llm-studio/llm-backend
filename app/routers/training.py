@@ -475,7 +475,8 @@ async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep
 class GenerateBody(BaseModel):
     provider: str = Field(max_length=20)
     model: str = Field(min_length=1, max_length=300)
-    topic: str = Field(min_length=1, max_length=teacher_data.MAX_TOPIC)
+    # empty: questions like the AI's own data (some of its questions are given as examples)
+    topic: str = Field(default="", max_length=teacher_data.MAX_TOPIC)
     count: int = Field(default=20, ge=1, le=teacher_data.MAX_COUNT)
     language: str = "lo"
 
@@ -514,6 +515,24 @@ async def generate_drafts(ai_id: str, body: GenerateBody, request: Request, sess
 @router.post("/api/myai/{ai_id}/drafts/cancel")
 async def cancel_drafts(ai_id: str, request: Request, session: SessionDep) -> dict:
     _teacher(request).cancel()
+    return list_drafts(ai_id, request, session)
+
+
+@router.post("/api/myai/{ai_id}/drafts/accept-all")
+def accept_all_drafts(ai_id: str, request: Request, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    if _teacher(request).busy():
+        raise AppError("GENERATE_BUSY", 409)  # drafts are still being written
+    teacher_data.accept_all(Path(profile.folder))
+    return list_drafts(ai_id, request, session)
+
+
+@router.post("/api/myai/{ai_id}/drafts/reject-all")
+def reject_all_drafts(ai_id: str, request: Request, session: SessionDep) -> dict:
+    profile = _profile(session, ai_id)
+    if _teacher(request).busy():
+        raise AppError("GENERATE_BUSY", 409)
+    teacher_data.reject_all(Path(profile.folder))
     return list_drafts(ai_id, request, session)
 
 

@@ -622,3 +622,29 @@ def test_the_lao_spelling_setting_reaches_prepare(client, fake_env):
     client.post(f"/api/myai/{ai['id']}/train", json=BODY)
     _wait(client)
     assert "--no-lao-normalize" in json.loads(args_file.read_text())
+
+
+async def test_no_topic_writes_questions_like_the_ais_own_data(tmp_path):
+    t = teacher_data.TeacherData()
+    with pytest.raises(AppError):  # nothing to copy the subjects from
+        t.start("ai1", tmp_path, None, Teacher([]), "m", "  ", 1, "lo")
+    (tmp_path / "datasets" / "source").mkdir(parents=True)
+    rows = [_conv(f"ເຂົ້າໜຽວ {i}?", "y") for i in range(3)]
+    (tmp_path / "datasets/source/collected.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8"
+    )
+    teacher = Teacher([_pairs("ຄຳຖາມໃໝ່?")])
+    job = t.start("ai1", tmp_path, None, teacher, "m", "", 1, "lo")
+    await _drain(t)
+    assert job.state == "done" and "ເຂົ້າໜຽວ" in teacher.prompts[0] and "own data" in teacher.prompts[0]
+
+
+def test_all_drafts_accepted_or_rejected_at_once(tmp_path):
+    drafts = [{"id": f"d{i}", "question": f"q{i}", "answer": "a", "meta": {}} for i in range(3)]
+    teacher_data.write_drafts(tmp_path, drafts)
+    assert teacher_data.accept_all(tmp_path) == 3 and teacher_data.read_drafts(tmp_path) == []
+    kept = (tmp_path / "datasets/source/generated.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(kept) == 3 and json.loads(kept[0])["meta"]["accepted_unread"] is True
+    teacher_data.write_drafts(tmp_path, drafts)
+    assert teacher_data.reject_all(tmp_path) == 3 and teacher_data.read_drafts(tmp_path) == []
+    assert len((tmp_path / "datasets/source/generated.jsonl").read_text(encoding="utf-8").splitlines()) == 3
