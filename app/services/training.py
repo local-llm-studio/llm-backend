@@ -141,6 +141,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "note": _read_note(run_dir),
                 "snapshot": config.get("data_snapshot"),
                 "near_duplicates": ((result or {}).get("dataset_card") or {}).get("near_duplicates"),
+                "lao_normalized": ((result or {}).get("dataset_card") or {}).get("lao_normalized"),
                 "finished_at": (job or {}).get("finished_at"),
             }
         )
@@ -276,6 +277,8 @@ class TrainParams:
     quant: str = "q4_k_m"
     # Phase 16: share of general "replay" rows added to the train split (SFT only; services/general_mix)
     general_mix: float = 0.0
+    # Phase 17: one written form for Lao spellings when the data is prepared (a setting)
+    lao_normalize: bool = True
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
@@ -459,6 +462,8 @@ class TrainingManager:
                         args += ["--input", str(path)]
                     if exclude:
                         args += ["--exclude", str(exclude)]
+                    if not p.lao_normalize:
+                        args.append("--no-lao-normalize")
                     if p.general_mix:
                         from .general_mix import mix_path
 

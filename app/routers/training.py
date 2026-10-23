@@ -189,7 +189,9 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
             return await register_run(s, _profile(s, ai_id), run)
 
     params = service.TrainParams(
-        **body.model_dump(exclude={"confirm_risks"}), responses_only=training_catalog.responses_only(body.base_model)
+        **body.model_dump(exclude={"confirm_risks"}),
+        responses_only=training_catalog.responses_only(body.base_model),
+        lao_normalize=bool(values["training.lao_normalize"]),
     )
     job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
     return job.to_dict()

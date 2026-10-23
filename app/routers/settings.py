@@ -82,6 +82,8 @@ DEFAULTS: dict[str, Any] = {
     "training.max_passes": 10,
     # Phase 15 forgetting check: a category that drops by more than this many points is flagged
     "training.forget_warn_points": 10,
+    # Phase 17: one written form for Lao spellings in the training data (training/lao_text.py)
+    "training.lao_normalize": True,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
     "backup.schedule": "off",

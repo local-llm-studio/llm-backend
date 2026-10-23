@@ -13,11 +13,14 @@ sources, seed, problems found, languages by script).
 
   python -m training.prepare --ai <AI folder> --input data.jsonl [--input more.jsonl]
          [--exclude eval.jsonl] [--val 0.1] [--test 0.1] [--seed 3407] [--max-chars 8000]
-         [--mix general.jsonl --mix-share 0.1]
+         [--mix general.jsonl --mix-share 0.1] [--no-lao-normalize]
 
 --mix (Phase 16): general conversations the base model answered itself ("replay"). They are added
 to the train split only, as --mix-share of it, so the model keeps what it could already do; val
 and test stay the AI's own data.
+
+Lao text gets one written form (training/lao_text.py: ຫລ -> ຫຼ, ຫນ -> ໜ, ຫມ -> ໝ, ໍ + າ -> ຳ, no
+zero-width spaces) unless --no-lao-normalize; the card counts the spots changed (Phase 17).
 """
 
 import argparse
@@ -30,6 +33,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from . import lao_text
 from .common import emit, fail, inside, load_ai, write_json
 
 ROLES = {"system", "user", "assistant"}
@@ -74,9 +78,15 @@ def problem(messages: list[dict[str, Any]], max_chars: int) -> str | None:
     return None
 
 
+LAO_NORMALIZE = True  # main() turns it off with --no-lao-normalize
+
+
 def normalise(messages: list[dict[str, str]]) -> list[dict[str, str]]:
-    # NFC so the same Lao / Thai text typed differently counts as the same record
-    return [{"role": m["role"], "content": unicodedata.normalize("NFC", m["content"]).strip()} for m in messages]
+    # NFC (and one Lao spelling) so the same text typed differently counts as the same record
+    def clean(text: str) -> str:
+        return (lao_text.normalize(text) if LAO_NORMALIZE else unicodedata.normalize("NFC", text)).strip()
+
+    return [{"role": m["role"], "content": clean(m["content"])} for m in messages]
 
 
 def content_hash(messages: list[dict[str, str]]) -> str:
@@ -205,6 +215,7 @@ def prepare(
                 )
     seen: set[str] = set()
     records: list[dict[str, Any]] = []
+    lao_changes = 0
     for path in inputs:
         for _, rec in read_jsonl(path):
             msgs = to_messages(rec)
@@ -215,6 +226,8 @@ def prepare(
             if why:
                 problems[why] += 1
                 continue
+            if LAO_NORMALIZE:
+                lao_changes += sum(lao_text.changes(m["content"]) for m in msgs)
             msgs = normalise(msgs)
             h, q = content_hash(msgs), question_hash(msgs)
             if h in seen:
@@ -234,7 +247,8 @@ def prepare(
     train_q = {r["question_hash"] for r in parts["train"]}
     assert not train_q & {r["question_hash"] for r in parts["test"]}, "test overlaps train"
     near = near_duplicates(parts["train"], parts["test"])
-    out = {"parts": parts, "problems": dict(problems), "languages": dict(langs), "near_duplicates": near}
+    out = {"parts": parts, "problems": dict(problems), "languages": dict(langs), "near_duplicates": near,
+           "lao_normalized": {"on": LAO_NORMALIZE, "changes": lao_changes}}  # fmt: skip
     if general:
         out["general_mix"] = general
     return out
@@ -251,7 +265,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--max-chars", type=int, default=8000)
     ap.add_argument("--mix", type=Path, default=None, help="general replay conversations (train split only)")
     ap.add_argument("--mix-share", type=float, default=0.0)
+    ap.add_argument("--no-lao-normalize", action="store_true", help="keep Lao spellings as typed")
     args = ap.parse_args(argv)
+    global LAO_NORMALIZE
+    LAO_NORMALIZE = not args.no_lao_normalize
     ai = load_ai(args.ai)
     if not (0 <= args.val < 1 and 0 <= args.test < 1 and args.val + args.test < 1):
         fail("BAD_SPLIT", val=args.val, test=args.test)
@@ -281,6 +298,7 @@ def main(argv: list[str] | None = None) -> None:
         "languages_by_script": result["languages"],
         "near_duplicates": result["near_duplicates"],
         **({"general_mix": result["general_mix"]} if "general_mix" in result else {}),
+        "lao_normalized": result["lao_normalized"],
         "note": "Lao quality must be checked by a person who reads Lao before training.",
     }
     write_json(inside(out, "card.json"), card)

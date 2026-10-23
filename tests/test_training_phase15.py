@@ -608,3 +608,17 @@ def test_the_job_keeps_learning_rate_grad_norm_epoch_and_checkpoints(client, fak
     # numbers that come only with an evaluation are not mixed into a train point
     point = service.add_point([], {"step": 5, "eval_loss": 0.8, "learning_rate": 1e-4})
     assert point == [{"step": 5, "eval_loss": 0.8}]
+
+
+@respx.mock
+def test_the_lao_spelling_setting_reaches_prepare(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    args_file = Path(ai["folder"]) / "datasets" / "prepare-args.json"
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    assert "--no-lao-normalize" not in json.loads(args_file.read_text())
+    assert client.patch("/api/settings", json={"training.lao_normalize": False}).status_code == 200
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    assert "--no-lao-normalize" in json.loads(args_file.read_text())
