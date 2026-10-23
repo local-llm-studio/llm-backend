@@ -14,6 +14,13 @@ def test_wake_word_is_off_by_default_and_the_phrase_is_checked(client):
     assert client.get("/api/settings").json()["values"]["voice.wake_word"] is False
 
 
+def test_several_wake_phrases_separated_by_commas(client):
+    r = client.patch("/api/settings", json={"voice.wake_phrase": " Hello ,ສະບາຍດີ, hello, Hello "})
+    assert r.json()["values"]["voice.wake_phrase"] == "Hello, ສະບາຍດີ, hello"  # the same phrase once
+    for bad in (",", ", ,", "a, b, c, d, e, f", "ok, " + "x" * 41):
+        assert client.patch("/api/settings", json={"voice.wake_phrase": bad}).status_code == 400, bad
+
+
 def test_the_wake_chat_is_remembered_and_checked(client):
     assert client.get("/api/settings").json()["values"]["voice.wake_chat"] == ""
     chat = client.post("/api/chats").json()["id"]

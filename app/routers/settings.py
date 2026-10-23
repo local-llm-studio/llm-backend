@@ -229,10 +229,12 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
             raise AppError("INVALID_SETTING", key=key)
         return value
     if key == "voice.wake_phrase":
-        phrase = " ".join(str(value).split()) if isinstance(value, str) else ""
-        if not 1 <= len(phrase) <= 40:
+        # one or more phrases, separated by commas ("Hello, ສະບາຍດີ"): up to 5, each 1-40 characters
+        text = str(value) if isinstance(value, str) else ""
+        phrases = [" ".join(p.split()) for p in text.split(",") if p.strip()]
+        if not 1 <= len(phrases) <= 5 or any(len(p) > 40 for p in phrases):
             raise AppError("INVALID_SETTING", key=key)
-        return phrase
+        return ", ".join(dict.fromkeys(phrases))  # the same phrase once
     if key in ("backup.folder", "myai.folder") and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():
