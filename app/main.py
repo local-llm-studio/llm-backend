@@ -165,28 +165,28 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
             except AppError as e:
                 log.warning("Phone access did not start: %s", e.code)
         yield
-        await app.state.remote.stop()
-        await agent_browser.POOL.shutdown()
-        await app.state.videos.shutdown()
-        idle_task.cancel()
-        backup_task.cancel()
-        schedule_task.cancel()
-        for t in app.state.schedule_runs:
-            t.cancel()
-        app.state.approvals.cancel()
-        app.state.pulls.shutdown()
-        app.state.training.shutdown()
-        app.state.setup.shutdown()
-        app.state.indexer.shutdown()
-        app.state.evals.shutdown()
-        app.state.bench.shutdown()
-        app.state.tasks.shutdown()
-        app.state.voice_engines.shutdown()
-        engine.dispose()
-        # a worker thread that never returns would keep the process (and app.lock) alive; only the
-        # real server arms this (run()), never an app made in tests
+        # armed first: a step below that hangs or fails (e.g. a second Ctrl+C) must not keep the
+        # process (and app.lock) alive; only the real server arms it (run()), never a test app
         if getattr(app.state, "exit_watchdog", False):
             start_exit_watchdog(cfg.data_dir, app)
+        for t in (idle_task, backup_task, schedule_task, *app.state.schedule_runs):
+            t.cancel()
+        # each step on its own: one that fails does not skip the others
+        for step in (app.state.remote.stop, agent_browser.POOL.shutdown, app.state.videos.shutdown):
+            try:
+                await step()
+            except Exception:
+                log.exception("Shutdown step failed")
+        state = app.state
+        stops = (state.approvals.cancel, state.pulls.shutdown, state.training.shutdown, state.setup.shutdown,
+                 state.indexer.shutdown, state.evals.shutdown, state.bench.shutdown, state.tasks.shutdown,
+                 state.voice_engines.shutdown)  # fmt: skip
+        for stop in stops:
+            try:
+                stop()
+            except Exception:
+                log.exception("Shutdown step failed")
+        engine.dispose()
 
     app = FastAPI(title="Local LLM Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.port = port or cfg.port

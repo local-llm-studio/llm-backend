@@ -102,3 +102,25 @@ def test_a_hanging_thread_cannot_keep_the_backend_alive(tmp_path, monkeypatch):
 
 def test_apps_made_in_tests_do_not_arm_the_watchdog(client):
     assert not getattr(client.app.state, "exit_watchdog", False)
+
+
+def test_the_watchdog_is_armed_before_shutdown_steps_that_fail(cfg, monkeypatch):
+    """A step that fails (or a second Ctrl+C in one) must not keep the process alive: the watchdog
+    is armed first, and the other steps still run."""
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    armed: list[bool] = []
+    monkeypatch.setattr(main, "start_exit_watchdog", lambda data_dir, app: armed.append(True))
+    app = main.create_app(cfg, 8799)
+    with TestClient(app, base_url="http://127.0.0.1:8799"):
+        app.state.exit_watchdog = True
+
+        async def broken():
+            raise RuntimeError("phone listener failed to stop")
+
+        stopped: list[str] = []
+        monkeypatch.setattr(app.state.remote, "stop", broken)
+        monkeypatch.setattr(app.state.voice_engines, "shutdown", lambda: stopped.append("voice"))
+    assert armed == [True] and stopped == ["voice"]
