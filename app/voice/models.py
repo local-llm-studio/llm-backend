@@ -25,6 +25,18 @@ WHISPER_SIZES = ("small", "medium", "large-v3", "lao-buzzasr")
 LAO_ASR_REPO = "BuzzASR/lao"
 LAO_ASR_REVISION = "14f66e21cb0b75424281ffc22ae418b220d540bc"
 HF_WHISPER = {"lao-buzzasr": LAO_ASR_REPO}
+# models fast enough to listen for the wake phrase all the time, smallest first
+WAKE_SIZES = ("small", "medium")
+
+
+def wake_size(models_root: Path, chosen: str) -> str:
+    """The model that listens for the wake phrase: the chosen one, unless it is the Lao-only
+    BuzzASR (slow, and it writes "Hello" in Lao letters): then a downloaded multilingual one."""
+    if chosen not in HF_WHISPER:
+        return chosen
+    return next((s for s in WAKE_SIZES if is_downloaded(model_dir(models_root, "whisper", s))), chosen)
+
+
 TTS_REPO = "facebook/mms-tts-lao"
 # Lao pivot translation (Phase 7 item 37): MADLAD-400-3B-MT, Apache-2.0, int8 CTranslate2
 # conversion by Nextcloud, pinned to the revision that was checked (about 3.0 GB).

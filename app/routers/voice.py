@@ -70,7 +70,8 @@ def cancel_download(body: DownloadBody, request: Request, session: SessionDep) -
 
 
 @router.post("/api/voice/transcribe")
-async def transcribe(request: Request, lang: str = "auto") -> dict:
+async def transcribe(request: Request, lang: str = "auto", purpose: str = "talk") -> dict:
+    """`purpose=wake`: listening for the wake phrase, with its own fast model (models.wake_size)."""
     audio = await request.body()
     if not audio:
         raise AppError("AUDIO_EMPTY")
@@ -82,7 +83,8 @@ async def transcribe(request: Request, lang: str = "auto") -> dict:
         f.write(audio)
         path = Path(f.name)
     try:
-        return await run_in_threadpool(request.app.state.whisper.transcribe, str(path), lang)
+        whisper = request.app.state.wake_whisper if purpose == "wake" else request.app.state.whisper
+        return await run_in_threadpool(whisper.transcribe, str(path), lang)
     finally:
         path.unlink(missing_ok=True)
 

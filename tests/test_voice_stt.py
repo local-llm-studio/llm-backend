@@ -395,3 +395,22 @@ def test_voice_engines_start_on_the_chosen_device(tmp_path):
     choice["v"] = "cpu"
     again = e.get("omnivoice")
     assert again is not first and again.device == "cpu"
+
+
+def test_the_wake_phrase_has_a_fast_multilingual_model_of_its_own(client, cfg, tmp_path):
+    # BuzzASR is Lao only and slow: while it is chosen, a downloaded small model listens for the phrase
+    assert models.wake_size(tmp_path, "lao-buzzasr") == "lao-buzzasr"  # nothing else downloaded
+    downloaded(tmp_path, "small")
+    assert models.wake_size(tmp_path, "lao-buzzasr") == "small"
+    assert models.wake_size(tmp_path, "large-v3") == "large-v3"  # any other choice listens itself
+
+    class Fake:
+        def __init__(self, name):
+            self.name = name
+
+        def transcribe(self, path, lang):
+            return {"text": self.name, "language": "en", "device": "cpu"}
+
+    client.app.state.whisper, client.app.state.wake_whisper = Fake("talk"), Fake("wake")
+    assert client.post("/api/voice/transcribe?lang=auto", content=b"x").json()["text"] == "talk"
+    assert client.post("/api/voice/transcribe?lang=auto&purpose=wake", content=b"x").json()["text"] == "wake"

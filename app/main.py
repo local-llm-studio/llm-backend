@@ -98,7 +98,9 @@ async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
 def _unload_idle_once(app: FastAPI) -> None:
     minutes = _setting("voice.idle_unload_minutes")
     if minutes:
-        for service in (app.state.whisper, app.state.tts, app.state.translator, app.state.voice_engines):
+        services = (app.state.whisper, app.state.wake_whisper, app.state.tts, app.state.translator,
+                    app.state.voice_engines)  # fmt: skip
+        for service in services:
             if service.unload_if_idle(minutes * 60):
                 _free_cuda_memory()
 
@@ -220,6 +222,15 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.whisper = WhisperService(
         models_root,
         size=lambda: _setting("voice.whisper_model"),
+        free_vram_bytes=free_vram_bytes,
+        device=lambda: _setting("voice.device"),
+    )
+    # its own model for the wake phrase, so listening for it never unloads the one you talk with
+    from .voice.models import wake_size
+
+    app.state.wake_whisper = WhisperService(
+        models_root,
+        size=lambda: wake_size(models_root, _setting("voice.whisper_model")),
         free_vram_bytes=free_vram_bytes,
         device=lambda: _setting("voice.device"),
     )
