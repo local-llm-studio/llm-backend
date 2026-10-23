@@ -60,6 +60,20 @@ def ram_info() -> dict:
         return unavailable("READ_FAILED")
 
 
+def gpu_capability() -> tuple[int, int] | None:
+    """CUDA compute capability of the first NVIDIA GPU (e.g. (12, 0) for RTX 50), via NVML."""
+    try:
+        import pynvml
+
+        pynvml.nvmlInit()
+        if pynvml.nvmlDeviceGetCount() < 1:
+            return None
+        major, minor = pynvml.nvmlDeviceGetCudaComputeCapability(pynvml.nvmlDeviceGetHandleByIndex(0))
+        return int(major), int(minor)
+    except Exception:  # noqa: BLE001 - no NVIDIA GPU, no NVML, or an old driver
+        return None
+
+
 def gpu_info() -> dict:
     """First NVIDIA GPU through NVML (nvidia-ml-py). Non-NVIDIA GPUs are not read."""
     try:

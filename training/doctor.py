@@ -51,6 +51,10 @@ def gpu_from_torch() -> dict[str, Any] | None:
     except ImportError:
         return None
     info: dict[str, Any] = {"torch_cuda": torch.version.cuda, "cuda_available": torch.cuda.is_available()}
+    try:  # the GPU architectures this PyTorch build has kernels for, e.g. ["sm_86", "sm_90"]
+        info["arch_list"] = list(torch.cuda.get_arch_list())
+    except Exception:  # noqa: BLE001 - a CPU build or an old version: not known
+        info["arch_list"] = None
     if torch.cuda.is_available():
         free, total = torch.cuda.mem_get_info(0)
         info.update(
@@ -101,6 +105,22 @@ def gpu_from_smi() -> dict[str, Any] | None:
     }
 
 
+def arch_supported(cap: list[int], arch_list: list[str] | None) -> bool:
+    """Whether PyTorch has kernels for this card: its own sm_XY, or an older one of the same major
+    version (CUDA runs those). Unknown lists count as supported."""
+    if not arch_list:
+        return True
+    major, minor = cap[0], cap[1]
+    for arch in arch_list:
+        digits = arch.removeprefix("sm_").removeprefix("compute_").rstrip("af")
+        if not digits.isdigit() or len(digits) < 2:
+            continue
+        a_major, a_minor = int(digits[:-1]), int(digits[-1])
+        if a_major == major and a_minor <= minor:
+            return True
+    return False
+
+
 def verdict(report: dict[str, Any]) -> list[dict[str, str]]:
     """Problems as codes with a level: 'fail' blocks training, 'warn' does not."""
     issues = []
@@ -113,6 +133,9 @@ def verdict(report: dict[str, Any]) -> list[dict[str, str]]:
     cap = (tor or {}).get("capability") or (smi or {}).get("capability")
     if cap and tuple(cap) < MIN_CAPABILITY:
         issues.append({"level": "fail", "code": "GPU_TOO_OLD"})
+    elif cap and tor and tor.get("cuda_available") and not arch_supported(cap, tor.get("arch_list")):
+        # e.g. an RTX 50 card (sm_120) with a PyTorch built before CUDA 12.8: fails at the first step
+        issues.append({"level": "fail", "code": "CUDA_ARCH_UNSUPPORTED"})
     libs = report["libraries"]
     if not libs.get("torch"):
         issues.append({"level": "fail", "code": "TORCH_MISSING"})

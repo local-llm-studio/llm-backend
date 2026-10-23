@@ -56,6 +56,12 @@ def python_spec() -> str | None:
     return None
 
 
+def suggest_cuda(capability: tuple[int, int] | None) -> str:
+    """The PyTorch CUDA build for this card: RTX 50 series (compute capability 12.x) has kernels
+    only from the CUDA 12.8 builds; older cards use 12.6."""
+    return "cu128" if capability and capability[0] >= 12 else "cu126"
+
+
 def command(task: str, cuda: str) -> list[str]:
     if task == "train_env":
         if not CUDA.fullmatch(cuda):

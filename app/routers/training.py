@@ -336,6 +336,8 @@ def setup_status(request: Request, session: SessionDep) -> dict:
         "tools_folder": str(service.tools_root()),
         "legacy": [str(p) for p in service.legacy_tools()],  # set up next to the code before: move them
         "git": shutil.which("git") is not None,
+        # Phase 17: the CUDA build that suits this card (RTX 50 needs cu128)
+        "cuda_suggested": setup_tasks.suggest_cuda(system.gpu_capability()),
         "task": task.to_dict() if task else None,
     }
 
