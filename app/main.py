@@ -345,6 +345,9 @@ def start_exit_watchdog(data_dir: Path, app: FastAPI, seconds: float = EXIT_WATC
     backend running after Ctrl+C and kept app.lock. If the process is still alive `seconds` after
     shutdown began, write every thread's stack to DATA_DIR/shutdown-hang.log (to find the cause)
     and end the process; Windows releases app.lock with it."""
+    existing = getattr(app.state, "exit_timer", None)
+    if existing is not None:  # armed once (shutdown and the end of run() both ask)
+        return existing
 
     def fire() -> None:
         try:
@@ -363,6 +366,7 @@ def start_exit_watchdog(data_dir: Path, app: FastAPI, seconds: float = EXIT_WATC
     timer = threading.Timer(seconds, fire)
     timer.daemon = True
     timer.start()
+    app.state.exit_timer = timer
     return timer
 
 
@@ -432,6 +436,9 @@ def run() -> None:
         server.run()
     finally:
         lock.release()
+        # also here: a second Ctrl+C (force exit) skips the app's shutdown, where it is armed too
+        if application is not None:
+            start_exit_watchdog(settings.data_dir, application)
     if application is not None and getattr(application.state, "restart", False):
         restart_after_exit()
 

@@ -124,3 +124,16 @@ def test_the_watchdog_is_armed_before_shutdown_steps_that_fail(cfg, monkeypatch)
         monkeypatch.setattr(app.state.remote, "stop", broken)
         monkeypatch.setattr(app.state.voice_engines, "shutdown", lambda: stopped.append("voice"))
     assert armed == [True] and stopped == ["voice"]
+
+
+def test_the_watchdog_is_armed_once(tmp_path, monkeypatch):
+    """Shutdown and the end of run() both arm it (a second Ctrl+C skips the shutdown): one timer."""
+    from fastapi import FastAPI
+
+    from app import main
+
+    monkeypatch.setattr(main.os, "_exit", lambda code: None)
+    app = FastAPI()
+    first = main.start_exit_watchdog(tmp_path, app, seconds=30)
+    assert main.start_exit_watchdog(tmp_path, app, seconds=30) is first
+    first.cancel()
