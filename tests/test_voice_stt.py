@@ -408,9 +408,33 @@ def test_the_wake_phrase_has_a_fast_multilingual_model_of_its_own(client, cfg, t
         def __init__(self, name):
             self.name = name
 
-        def transcribe(self, path, lang):
+        def transcribe(self, path, lang, size=None, allowed=None):
+            assert allowed in (None, ("lo", "th", "en"))
             return {"text": self.name, "language": "en", "device": "cpu"}
 
     client.app.state.whisper, client.app.state.wake_whisper = Fake("talk"), Fake("wake")
     assert client.post("/api/voice/transcribe?lang=auto", content=b"x").json()["text"] == "talk"
     assert client.post("/api/voice/transcribe?lang=auto&purpose=wake", content=b"x").json()["text"] == "wake"
+
+
+def test_a_short_wake_sound_is_read_as_lao_thai_or_english_only(tmp_path, monkeypatch):
+    import faster_whisper.audio
+
+    downloaded(tmp_path)
+    seen: list = []
+
+    class Detecting(FakeModel):
+        def detect_language(self, audio):
+            # Whisper's own first guess for a short sound: Chinese
+            return "zh", 0.4, [("zh", 0.4), ("ja", 0.2), ("en", 0.15), ("lo", 0.1), ("th", 0.05)]
+
+        def transcribe(self, path, language=None, **kw):
+            seen.append(language)
+            return super().transcribe(path, language=language, **kw)
+
+    monkeypatch.setattr(faster_whisper.audio, "decode_audio", lambda path: b"")
+    svc = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: 8 * GB,
+                         loader=lambda path, device, ct: Detecting(device))  # fmt: skip
+    svc.transcribe("a.webm", "auto", None, ("lo", "th", "en"))
+    svc.transcribe("a.webm", "auto")  # no limit: Whisper guesses on its own, as before
+    assert seen == ["en", None]

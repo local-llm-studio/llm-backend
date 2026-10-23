@@ -17,6 +17,7 @@ from ..services import voices as voices_service
 from . import settings as settings_router
 from .deps import SessionDep
 
+WAKE_LANGUAGES = ("lo", "th", "en")  # the languages a wake phrase can be in
 router = APIRouter()
 log = logging.getLogger(__name__)
 
@@ -83,8 +84,11 @@ async def transcribe(request: Request, lang: str = "auto", purpose: str = "talk"
         f.write(audio)
         path = Path(f.name)
     try:
-        whisper = request.app.state.wake_whisper if purpose == "wake" else request.app.state.whisper
-        return await run_in_threadpool(whisper.transcribe, str(path), lang)
+        if purpose == "wake":  # Lao, Thai or English only: not Chinese for a short "Hello"
+            return await run_in_threadpool(
+                request.app.state.wake_whisper.transcribe, str(path), lang, None, WAKE_LANGUAGES
+            )
+        return await run_in_threadpool(request.app.state.whisper.transcribe, str(path), lang)
     finally:
         path.unlink(missing_ok=True)
 

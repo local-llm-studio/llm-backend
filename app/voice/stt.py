@@ -194,8 +194,26 @@ class WhisperService:
 
     # -- use ---------------------------------------------------------------------------------
 
-    def transcribe(self, audio_path: str, language: str, size: str | None = None) -> dict:
-        """`size`: this model instead of the one in Settings (the CER test compares models)."""
+    def _pick_language(self, audio_path: str, allowed: tuple[str, ...]) -> str | None:
+        """The most likely of `allowed` (e.g. lo, th, en): on a short sound Whisper's own guess is
+        often a language nobody spoke (Chinese, Japanese). None when it cannot tell."""
+        detect = getattr(self.model, "detect_language", None)
+        if detect is None:
+            return None
+        try:
+            from faster_whisper.audio import decode_audio
+
+            _, _, probs = detect(audio=decode_audio(audio_path))
+        except Exception as e:  # noqa: BLE001 - then the model guesses on its own, as before
+            log.warning("Language detection failed: %s", e)
+            return None
+        scores = {code: p for code, p in probs if code in allowed}
+        return max(scores, key=scores.get) if scores else None
+
+    def transcribe(self, audio_path: str, language: str, size: str | None = None,
+                   allowed: tuple[str, ...] | None = None) -> dict:  # fmt: skip
+        """`size`: this model instead of the one in Settings (the CER test compares models).
+        `allowed`: with "auto", only these languages may be detected (the wake phrase)."""
         if language not in LANGUAGES:
             raise AppError("INVALID_SETTING", key="voice.language")
         lang = None if language == "auto" else language
@@ -206,12 +224,13 @@ class WhisperService:
                     self._unload_locked()
                     self._load(want)
                 try:
+                    use = lang or (self._pick_language(audio_path, allowed) if allowed else None)
                     segments, info = self.model.transcribe(
                         audio_path,
-                        language=lang,
+                        language=use,
                         vad_filter=True,
                         beam_size=5,
-                        initial_prompt=SCRIPT_PROMPTS.get(language),
+                        initial_prompt=SCRIPT_PROMPTS.get(use or language),
                     )
                     # Segments are generated lazily: decoding errors surface while iterating.
                     # Whisper invents words for noise ("thank you"); drop what it rates as no speech.
