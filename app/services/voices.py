@@ -356,6 +356,78 @@ def save_take(
     return take
 
 
+# --- importing a recording made elsewhere (a phone's voice recorder) ---------------------------
+
+IMPORT_LABEL = "Imported from files"  # the recording session the imported takes belong to
+MAX_IMPORT_BYTES = 50 * 1024 * 1024
+IMPORT_RATES = (16_000, 48_000)  # kept at its own rate, within this range
+
+
+def to_wav(audio: bytes) -> tuple[bytes, int]:
+    """Any audio file PyAV reads (m4a, mp3, aac, ogg, flac, wav) to 16-bit PCM mono WAV at its
+    own rate (16-48 kHz). Done on this PC; the original is not kept."""
+    import io
+    import wave
+
+    from ..voice import deps
+
+    deps.require("av")  # comes with the voice extra (faster-whisper reads audio with it)
+    import av
+
+    try:
+        with av.open(io.BytesIO(audio)) as box:
+            stream = next(s for s in box.streams if s.type == "audio")
+            rate = min(max(stream.rate or IMPORT_RATES[1], IMPORT_RATES[0]), IMPORT_RATES[1])
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+            pcm = bytearray()
+            for frame in box.decode(stream):
+                for out in resampler.resample(frame):
+                    pcm += bytes(out.planes[0])[: out.samples * 2]
+            for out in resampler.resample(None):  # what the resampler still holds
+                pcm += bytes(out.planes[0])[: out.samples * 2]
+    except (StopIteration, av.FFmpegError, ValueError) as e:
+        raise AppError("VOICE_IMPORT_UNREADABLE", 400) from e
+    if not pcm:
+        raise AppError("VOICE_IMPORT_UNREADABLE", 400)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(pcm))
+    return buf.getvalue(), rate
+
+
+def import_session(session: Session, voice: Voice, rate: int) -> VoiceSession:
+    """The one session of a voice that holds its imported takes (made on the first import)."""
+    rec = session.exec(
+        select(VoiceSession).where(VoiceSession.voice_id == voice.id, VoiceSession.device_label == IMPORT_LABEL)
+    ).first()
+    if rec is None:
+        rec = VoiceSession(
+            voice_id=voice.id,
+            device_label=IMPORT_LABEL,
+            sample_rate=rate,
+            channels=1,
+            notes="Recorded outside the app (e.g. a phone) and imported; its audio processing is unknown.",
+        )
+        session.add(rec)
+        session.commit()
+        session.refresh(rec)
+    return rec
+
+
+def import_take(
+    session: Session, data_dir: Path, voice: Voice, language: str, text: str, audio: bytes, limits: Any
+) -> VoiceTake:
+    """A recording made elsewhere, as one take: converted to WAV, then checked like any take."""
+    require_consent(voice)
+    if not audio or len(audio) > MAX_IMPORT_BYTES:
+        raise AppError("VOICE_TAKE_REJECTED", 413, reason="size", limit=MAX_IMPORT_BYTES)
+    wav, rate = to_wav(audio)
+    return save_take(session, data_dir, voice, import_session(session, voice, rate), language, text, wav, limits)
+
+
 def delete_take(session: Session, data_dir: Path, voice: Voice, take: VoiceTake) -> None:
     """The take and its file. Its session record stays."""
     file_in(data_dir, voice, take.audio_path).unlink(missing_ok=True)

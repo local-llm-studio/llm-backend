@@ -204,6 +204,24 @@ async def add_take(
     return service.take_dict(take)
 
 
+@router.post("/api/voices/{voice_id}/takes/import")
+async def import_take(
+    voice_id: str,
+    request: Request,
+    session: SessionDep,
+    language: str,
+    text: str = Query(max_length=service.MAX_TEXT),
+) -> dict:
+    """A recording made outside the app (a phone's voice recorder: m4a, mp3, wav, ...) as the raw
+    request body: converted to WAV on this PC, then checked and stored like a recorded take."""
+    voice = _get(session, voice_id)
+    audio = await request.body()
+    values = settings_router.read_all(session)
+    limits = Limits(min_s=float(values["voices.take_min_s"]), max_s=float(values["voices.take_max_s"]))
+    take = await run_in_threadpool(service.import_take, session, _dir(request), voice, language, text, audio, limits)
+    return service.take_dict(take)
+
+
 @router.get("/api/voices/{voice_id}/takes/{take_id}/audio")
 def take_audio(voice_id: str, take_id: str, request: Request, session: SessionDep) -> FileResponse:
     voice = _get(session, voice_id)
