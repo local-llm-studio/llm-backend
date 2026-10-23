@@ -134,3 +134,17 @@ def test_download_goes_to_the_provider(client):
             break
         time.sleep(0.02)
     assert json.loads(pull.calls[-1].request.content)["model"] == "hf.co/gpustack/bge-m3-GGUF:Q8_0"
+
+
+def test_every_recommended_entry_is_well_formed():
+    from app.services import catalog
+
+    for provider, entries in catalog.RECOMMENDED.items():
+        keys = [e.get("model") or e.get("repo") for e in entries]
+        assert len(keys) == len(set(keys)), provider  # each model once
+        for e in entries:
+            assert e["kind"] in ("chat", "embedding") and e["size"] > 0 and isinstance(e["tags"], list)
+            if provider == "lmstudio":
+                catalog.check_repo(e["repo"])
+                catalog.check_quant(e.get("quant", catalog.DEFAULT_QUANT))  # Q8_0, MXFP4 when no Q4_K_M
+    assert {"code", "vision", "small", "tools"} <= {t for e in catalog.LMSTUDIO for t in e["tags"]}
