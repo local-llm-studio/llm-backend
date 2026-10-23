@@ -24,6 +24,7 @@ import json, sys, pathlib
 args = sys.argv[1:]
 ai = pathlib.Path(args[args.index("--ai") + 1])
 (ai / "datasets" / "card.json").write_text(json.dumps({"counts": {"train": 3}, "excluded": "--exclude" in args}))
+(ai / "datasets" / "train.jsonl").write_text(chr(10).join(['{"messages": []}'] * 3) + chr(10))
 print(json.dumps({"type": "prepared", "counts": {"train": 3}, "exclude": "--exclude" in args}))
 """,
     "train_sft.py": """

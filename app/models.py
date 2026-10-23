@@ -440,6 +440,10 @@ class EvalSet(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
     created_at: datetime = Field(default_factory=now)
+    # Phase 16 (T2): a locked set cannot be edited; "new version" copies it (version + 1)
+    locked: bool = False
+    version: int = 1
+    parent_id: str | None = None
 
 
 class EvalItem(SQLModel, table=True):
@@ -461,6 +465,7 @@ class EvalRun(SQLModel, table=True):
     models_json: str = "[]"  # [{"provider", "model"}]
     judge_json: str | None = None  # {"provider", "model"} or null
     pivot_lang: str = ""  # '' = direct; 'en' / 'th' = through the pivot translation
+    set_hash: str | None = None  # Phase 16: SHA-256 of the set's items when the run started
     status: str = "running"
     error_json: str | None = None
     started_at: datetime = Field(default_factory=now)

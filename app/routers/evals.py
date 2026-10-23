@@ -1,8 +1,10 @@
 """Evaluation suite routes (Phase 7 item 34). The runner is in services/evals.py."""
 
 import csv
+import hashlib
 import io
 import json
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Request
@@ -46,9 +48,18 @@ def _item_dict(i: EvalItem) -> dict:
     }
 
 
+def set_hash(session: Session, set_id: str) -> str:
+    """SHA-256 of a set's questions, references, checks, languages and tags, in order: two runs
+    with the same hash were measured on exactly the same set."""
+    rows = session.exec(select(EvalItem).where(EvalItem.set_id == set_id).order_by(col(EvalItem.ordinal)))
+    canon = [[i.prompt, i.reference, json.loads(i.checks_json), i.language, json.loads(i.tags)] for i in rows]
+    return hashlib.sha256(json.dumps(canon, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 def _set_dict(session: Session, s: EvalSet, items: bool = True) -> dict:
     rows = list(session.exec(select(EvalItem).where(EvalItem.set_id == s.id).order_by(col(EvalItem.ordinal))))
-    d = {"id": s.id, "name": s.name, "created_at": s.created_at.isoformat(), "item_count": len(rows)}
+    d = {"id": s.id, "name": s.name, "created_at": s.created_at.isoformat(), "item_count": len(rows),
+         "locked": s.locked, "version": s.version, "parent_id": s.parent_id}  # fmt: skip
     if items:
         d["items"] = [_item_dict(i) for i in rows]
     return d
@@ -112,11 +123,39 @@ def get_set(set_id: str, session: SessionDep) -> dict:
 @router.put("/api/evals/sets/{set_id}")
 def update_set(set_id: str, body: SetBody, session: SessionDep) -> dict:
     s = _get_set(session, set_id)
+    if s.locked:
+        raise AppError("EVAL_SET_LOCKED", 409, set_id=set_id)  # make a new version instead
     s.name = body.name.strip()
     session.add(s)
     _write_items(session, s.id, body.items)
     session.commit()
     return _set_dict(session, s)
+
+
+@router.post("/api/evals/sets/{set_id}/lock")
+def lock_set(set_id: str, session: SessionDep) -> dict:
+    """Phase 16 (T2): freeze the set so results stay comparable. One way: a change is a new version."""
+    s = _get_set(session, set_id)
+    s.locked = True
+    session.add(s)
+    session.commit()
+    return _set_dict(session, s)
+
+
+@router.post("/api/evals/sets/{set_id}/new-version")
+def new_version(set_id: str, session: SessionDep) -> dict:
+    """A copy of the set to edit (version + 1, not locked); the old version stays as it was."""
+    old = _get_set(session, set_id)
+    base = re.sub(r"\s+v\d+$", "", old.name)
+    copy = EvalSet(name=f"{base} v{old.version + 1}", version=old.version + 1, parent_id=old.id)
+    session.add(copy)
+    session.flush()
+    rows = session.exec(select(EvalItem).where(EvalItem.set_id == old.id).order_by(col(EvalItem.ordinal)))
+    for i in rows:
+        session.add(EvalItem(set_id=copy.id, ordinal=i.ordinal, prompt=i.prompt, reference=i.reference,
+                             checks_json=i.checks_json, language=i.language, tags=i.tags))  # fmt: skip
+    session.commit()
+    return _set_dict(session, copy)
 
 
 @router.delete("/api/evals/sets/{set_id}")
@@ -149,6 +188,7 @@ def _run_dict(run: EvalRun, progress: dict | None) -> dict:
         "models": json.loads(run.models_json),
         "judge": json.loads(run.judge_json) if run.judge_json else None,
         "pivot_lang": run.pivot_lang,
+        "set_hash": run.set_hash,
         "status": run.status,
         "error": json.loads(run.error_json) if run.error_json else None,
         "started_at": run.started_at.isoformat(),
@@ -175,6 +215,7 @@ async def start_run(body: RunBody, request: Request, session: SessionDep) -> dic
             raise AppError("TRANSLATE_MODEL_MISSING", 409)
     run = EvalRun(
         set_id=body.set_id,
+        set_hash=set_hash(session, body.set_id),
         models_json=json.dumps([t.model_dump() for t in body.targets]),
         judge_json=json.dumps(body.judge.model_dump()) if body.judge else None,
         pivot_lang=body.pivot_lang,

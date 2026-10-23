@@ -139,9 +139,28 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
                 "data": _data_counts((result or {}).get("dataset_card")),
                 "note": _read_note(run_dir),
+                "snapshot": config.get("data_snapshot"),
+                "near_duplicates": ((result or {}).get("dataset_card") or {}).get("near_duplicates"),
                 "finished_at": (job or {}).get("finished_at"),
             }
         )
+    return out
+
+
+def data_snapshot(folder: Path, method: str) -> dict[str, dict[str, Any]]:
+    """SHA-256 and row count of each data file a run trains and validates on, as they are now."""
+    import hashlib
+
+    names = ("dpo.jsonl", "dpo_val.jsonl") if method == "dpo" else ("train.jsonl", "val.jsonl", "test.jsonl")
+    out: dict[str, dict[str, Any]] = {}
+    for name in names:
+        path = folder / "datasets" / name
+        if path.is_file():
+            data = path.read_bytes()
+            out[name] = {
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "rows": sum(1 for line in data.splitlines() if line.strip()),
+            }
     return out
 
 
@@ -449,6 +468,8 @@ class TrainingManager:
                 if p.method == "dpo":
                     config.update(method="dpo", beta=p.beta)
                 config["quant"] = p.quant
+                # Phase 16 (T2): exactly which data this run trains on (files, rows, SHA-256)
+                config["data_snapshot"] = data_snapshot(folder, p.method)
                 if p.from_run:
                     # train further from that run's adapter (same base model, same LoRA rank)
                     config.update(from_run_adapter(folder, p.from_run, p.base_model))

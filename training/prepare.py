@@ -117,6 +117,38 @@ def split(records: list[dict[str, Any]], val: float, test: float, seed: int) -> 
     return {name: [r for k in ks for r in groups[k]] for name, ks in parts.items()}
 
 
+NEAR_DUPLICATE = 0.9  # character 3-gram Dice similarity of two questions (Phase 16, T2)
+NEAR_MAX_PAIRS = 200_000_000  # train x test comparisons; past this the check is skipped and said so
+
+
+def _trigrams(text: str) -> set[str]:
+    t = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).lower()).strip()
+    return {t[i : i + 3] for i in range(max(len(t) - 2, 1))} if t else set()
+
+
+def _question(record: dict[str, Any]) -> str:
+    return next((m["content"] for m in record["messages"] if m.get("role") == "user"), "")
+
+
+def near_duplicates(train: list[dict[str, Any]], test: list[dict[str, Any]]) -> dict[str, Any]:
+    """Test questions that are almost the same as a training question (exact ones never cross the
+    split): they make the test look better than it is. Reported, not removed."""
+    if len(train) * len(test) > NEAR_MAX_PAIRS:
+        return {"checked": False, "count": 0, "examples": []}
+    train_grams = [(_trigrams(_question(r)), _question(r)) for r in train]
+    found = []
+    for r in test:
+        q = _question(r)
+        grams = _trigrams(q)
+        if not grams:
+            continue
+        for tg, tq in train_grams:
+            if tg and 2 * len(grams & tg) / (len(grams) + len(tg)) >= NEAR_DUPLICATE:
+                found.append({"test": q[:120], "train": tq[:120]})
+                break
+    return {"checked": True, "count": len(found), "examples": found[:5]}
+
+
 def prepare(
     inputs: list[Path], exclude: list[Path], val: float, test: float, seed: int, max_chars: int
 ) -> dict[str, Any]:
@@ -160,7 +192,8 @@ def prepare(
             langs[name] += 1
     train_q = {r["question_hash"] for r in parts["train"]}
     assert not train_q & {r["question_hash"] for r in parts["test"]}, "test overlaps train"
-    return {"parts": parts, "problems": dict(problems), "languages": dict(langs)}
+    near = near_duplicates(parts["train"], parts["test"])
+    return {"parts": parts, "problems": dict(problems), "languages": dict(langs), "near_duplicates": near}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -198,6 +231,7 @@ def main(argv: list[str] | None = None) -> None:
         "excluded_files": sorted({p.name for p in args.exclude}),
         "problems": result["problems"],
         "languages_by_script": result["languages"],
+        "near_duplicates": result["near_duplicates"],
         "note": "Lao quality must be checked by a person who reads Lao before training.",
     }
     write_json(inside(out, "card.json"), card)

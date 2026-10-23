@@ -358,3 +358,61 @@ def test_the_chosen_quantization_goes_to_the_export(client, fake_env):
     export_args = json.loads((Path(ai["folder"]) / f"training/{job['run']}/export-args.json").read_text())
     assert export_args[export_args.index("--quant") + 1] == "q8_0"
     assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["config"]["quant"] == "q8_0"
+
+
+# --- Phase 16 item 129: locked evaluation sets, data snapshots, near duplicates ------------------
+
+
+def test_a_locked_set_cannot_change_and_a_new_version_copies_it(client):
+    body = {
+        "name": "Lao v1",
+        "items": [{"prompt": "ສະບາຍດີ", "reference": "hello", "checks": [], "language": "lo", "tags": []}],
+    }
+    s = client.post("/api/evals/sets", json=body).json()
+    assert s["locked"] is False and s["version"] == 1
+    assert client.post(f"/api/evals/sets/{s['id']}/lock").json()["locked"] is True
+    r = client.put(f"/api/evals/sets/{s['id']}", json={**body, "name": "changed"})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "EVAL_SET_LOCKED"
+    v2 = client.post(f"/api/evals/sets/{s['id']}/new-version").json()
+    assert v2["name"] == "Lao v2" and v2["version"] == 2 and v2["locked"] is False and v2["parent_id"] == s["id"]
+    assert client.get(f"/api/evals/sets/{v2['id']}").json()["items"][0]["prompt"] == "ສະບາຍດີ"
+    assert client.put(f"/api/evals/sets/{v2['id']}", json={**body, "name": "Lao v2"}).status_code == 200
+
+
+def test_an_evaluation_run_records_the_sets_hash(client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.routers.evals import set_hash
+
+    body = {"name": "S", "items": [{"prompt": "1+1?", "reference": "2", "checks": [], "language": "en", "tags": []}]}
+    s = client.post("/api/evals/sets", json=body).json()
+    with Session(get_engine()) as session:
+        before = set_hash(session, s["id"])
+    client.put(f"/api/evals/sets/{s['id']}", json={**body, "items": [{**body["items"][0], "reference": "two"}]})
+    with Session(get_engine()) as session:
+        assert set_hash(session, s["id"]) != before
+    run = client.post(
+        "/api/evals/runs", json={"set_id": s["id"], "targets": [{"provider": "ollama", "model": "m"}]}
+    ).json()
+    assert len(run["set_hash"]) == 64
+
+
+@respx.mock
+def test_a_run_records_exactly_which_data_it_trained_on(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    snap = client.get(f"/api/myai/{ai['id']}/runs").json()[0]["snapshot"]
+    assert snap["train.jsonl"]["rows"] == 3 and len(snap["train.jsonl"]["sha256"]) == 64
+
+
+def test_near_duplicate_questions_between_train_and_test_are_reported():
+    from training.prepare import near_duplicates
+
+    def rec(q):
+        return {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": "a"}]}
+
+    out = near_duplicates([rec("ປູກເຂົ້າໜຽວແນວໃດ?")], [rec("ປູກເຂົ້າໜຽວແນວໃດ ?"), rec("ມື້ນີ້ອາກາດເປັນແນວໃດ?")])
+    assert out["checked"] and out["count"] == 1 and out["examples"][0]["train"] == "ປູກເຂົ້າໜຽວແນວໃດ?"
