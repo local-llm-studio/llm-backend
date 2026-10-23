@@ -121,6 +121,8 @@ DEFAULTS: dict[str, Any] = {
     # and it stays off after a restart
     "voice.wake_word": False,
     "voice.wake_phrase": "Hey",
+    # the user's own phrases that end a voice conversation, besides the built-in ones (comma list)
+    "voice.close_phrases": "",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
     # Phase 14 item 115 (T-21): phone over home Wi-Fi; switched in Settings with /api/remote/start
@@ -235,6 +237,15 @@ def _clean(key: str, value: Any, host_allowlist: list[str]) -> Any:
         if not 1 <= len(phrases) <= 5 or any(len(p) > 40 for p in phrases):
             raise AppError("INVALID_SETTING", key=key)
         return ", ".join(dict.fromkeys(phrases))  # the same phrase once
+    if key == "voice.close_phrases":
+        # up to 10, each 1-40 characters; empty: only the built-in ones
+        text = str(value) if isinstance(value, str) else None
+        if text is None:
+            raise AppError("INVALID_SETTING", key=key)
+        phrases = [" ".join(p.split()) for p in text.split(",") if p.strip()]
+        if len(phrases) > 10 or any(len(p) > 40 for p in phrases):
+            raise AppError("INVALID_SETTING", key=key)
+        return ", ".join(dict.fromkeys(phrases))
     if key in ("backup.folder", "myai.folder") and value:
         folder = Path(str(value))
         if not folder.is_absolute() or not folder.is_dir():
