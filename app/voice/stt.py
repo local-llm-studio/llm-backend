@@ -60,7 +60,9 @@ class HFWhisper:
         # the downloaded folder only: loading never contacts the network
         self.processor = WhisperProcessor.from_pretrained(path, local_files_only=True)
         model = WhisperForConditionalGeneration.from_pretrained(path, torch_dtype=self.dtype, local_files_only=True)
-        self.model = model.to(device).eval()
+        # loaded on the CPU already: moving it there again is not needed (and fails for weights a
+        # half-finished install left on the "meta" device)
+        self.model = (model if device == "cpu" else model.to(device)).eval()
 
     def transcribe(self, audio_path: str, **_: Any) -> tuple[list[_Segment], _Info]:
         from faster_whisper.audio import decode_audio  # 16 kHz mono float32, any format PyAV reads

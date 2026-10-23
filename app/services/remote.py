@@ -145,8 +145,11 @@ def ca_fingerprint(data_dir: Path) -> str | None:
     f = ca_path(data_dir)
     if not f.is_file():
         return None
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+    except ImportError:  # the remote extra is not installed in this Python (e.g. the desktop app's)
+        return None
 
     digest = x509.load_pem_x509_certificate(f.read_bytes()).fingerprint(hashes.SHA256()).hex().upper()
     return ":".join(digest[i : i + 2] for i in range(0, len(digest), 2))

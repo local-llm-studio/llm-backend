@@ -334,7 +334,7 @@ def test_hf_whisper_reads_long_audio_in_30_second_parts(monkeypatch):
             return m
 
         def to(self, device):
-            return self
+            raise AssertionError("a CPU model is not moved again")
 
         def eval(self):
             return self

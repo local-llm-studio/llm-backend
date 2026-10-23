@@ -152,3 +152,13 @@ def test_a_real_https_listener_starts_pairs_and_stops(cfg, monkeypatch):
         assert pc.get("/api/settings").json()["values"]["remote.enabled"] is True
         assert pc.post("/api/remote/stop").json()["running"] is False
         assert pc.get("/api/settings").json()["values"]["remote.enabled"] is False
+
+
+def test_the_fingerprint_is_none_without_the_remote_extra(tmp_path, monkeypatch):
+    """The desktop app's own Python may lack cryptography: Settings must still open."""
+    import sys
+
+    remote.ca_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    remote.ca_path(tmp_path).write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "cryptography", None)  # import fails
+    assert remote.ca_fingerprint(tmp_path) is None
