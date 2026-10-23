@@ -175,6 +175,8 @@ class Indexer:
         )
         if documents is not None:
             query = query.where(col(Document.id).in_(documents))
+        else:  # all documents: those of the Documents page, not a project's own
+            query = query.where(col(Document.project_id).is_(None))
         rows = session.exec(query).all()
         by_id = {c.id: (c, d) for c, d in rows}
         out = []

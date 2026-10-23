@@ -115,8 +115,13 @@ def update_folder(folder_id: str, body: FolderPatch, request: Request, session: 
 
 
 @router.delete("/api/folders/{folder_id}")
-def delete_folder(folder_id: str, session: SessionDep) -> dict:
+def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
+    # its own documents (added through its folder) go with it; the Documents page's stay
+    from .knowledge import remove_document
+
+    for doc in session.exec(select(Document).where(Document.project_id == folder_id)).all():
+        remove_document(request, session, doc)
     # the chats stay; they are just no longer in a folder
     session.exec(update(Chat).where(col(Chat.folder_id) == folder_id).values(folder_id=None))
     session.delete(folder)

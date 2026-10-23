@@ -269,6 +269,9 @@ class Document(SQLModel, table=True):
     embed_model: str | None = None
     dims: int | None = None
     created_at: datetime = Field(default_factory=now)
+    # added through a project's folder: that project's only (not on the Documents page, not
+    # searched by other chats); deleted with the project
+    project_id: str | None = Field(default=None, foreign_key="chat_folders.id", ondelete="SET NULL")
 
 
 class Chunk(SQLModel, table=True):

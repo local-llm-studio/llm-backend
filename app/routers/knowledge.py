@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import col, select
 
 from ..errors import AppError
-from ..models import Chunk, Document, new_id
+from ..models import ChatFolder, Chunk, Document, new_id
 from ..rag import deps, parse
 from ..rag.indexer import embed_settings
 from .deps import SessionDep
@@ -54,7 +54,7 @@ def _get(session, document_id: str) -> Document:
 def status(session: SessionDep) -> dict:
     provider, model = embed_settings(session)
     missing = deps.missing()
-    docs = list(session.exec(select(Document)))
+    docs = list(session.exec(select(Document).where(col(Document.project_id).is_(None))))
     return {
         "installed": missing is None,
         "missing_module": missing,
@@ -68,17 +68,23 @@ def status(session: SessionDep) -> dict:
 
 
 @router.get("/api/knowledge/documents")
-def list_documents(request: Request, session: SessionDep) -> list[dict]:
+def list_documents(request: Request, session: SessionDep, project: str | None = None) -> list[dict]:
+    """The Documents page's documents; with `project`, that project's own documents too."""
     _, model = embed_settings(session)
     progress = request.app.state.indexer.progress
-    docs = session.exec(select(Document).order_by(col(Document.created_at).desc()))
+    mine = col(Document.project_id).is_(None)
+    q = select(Document).where(mine | (Document.project_id == project) if project else mine)
+    docs = session.exec(q.order_by(col(Document.created_at).desc()))
     return [_doc_dict(d, progress.get(d.id), model) for d in docs]
 
 
 @router.post("/api/knowledge/documents")
-async def upload(request: Request, session: SessionDep, filename: str) -> dict:
-    """The file is the raw request body; indexing starts right away."""
+async def upload(request: Request, session: SessionDep, filename: str, project: str | None = None) -> dict:
+    """The file is the raw request body; indexing starts right away. `project`: the document is
+    that project's own (added through its folder), not one of the Documents page."""
     deps.require()
+    if project is not None and session.get(ChatFolder, project) is None:
+        raise AppError("FOLDER_NOT_FOUND", 404, folder_id=project)
     name = PurePath(filename.replace("\\", "/")).name.strip()[:200]  # never a path from the client
     ext = parse.file_type(name)
     data = await request.body()
@@ -94,7 +100,9 @@ async def upload(request: Request, session: SessionDep, filename: str) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{doc_id}{ext}"  # our own name: the user's name is only stored as text
     path.write_bytes(data)
-    doc = Document(id=doc_id, name=name, path=str(path), size_bytes=len(data), mime=parse.TYPES[ext])
+    doc = Document(
+        id=doc_id, name=name, path=str(path), size_bytes=len(data), mime=parse.TYPES[ext], project_id=project
+    )
     session.add(doc)
     session.commit()
     session.refresh(doc)
@@ -104,7 +112,12 @@ async def upload(request: Request, session: SessionDep, filename: str) -> dict:
 
 @router.delete("/api/knowledge/documents/{document_id}")
 def delete_document(document_id: str, request: Request, session: SessionDep) -> dict:
-    doc = _get(session, document_id)
+    return remove_document(request, session, _get(session, document_id))
+
+
+def remove_document(request: Request, session, doc: Document) -> dict:
+    """The document, its chunks and vectors, and its stored file."""
+    document_id = doc.id
     indexer = request.app.state.indexer
     indexer.cancel(doc.id)
     chunk_ids = list(session.exec(select(Chunk.id).where(Chunk.document_id == doc.id)))

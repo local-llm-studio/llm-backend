@@ -201,3 +201,34 @@ def test_embedding_failures_are_retried_one_request_at_a_time(client, monkeypatc
     for name in ("a.txt", "b.txt", "c.txt"):
         upload(client, name, b"rice")
     assert {d["status"] for d in wait_ready(client)} == {"ready"}
+
+
+@respx.mock
+def test_a_projects_folder_documents_are_its_own(client, cfg):
+    """Added through a project's folder: not on the Documents page, not searched by other chats,
+    listed for that project, deleted with it."""
+    setup_model(client)
+    embed_route()
+    project = client.post("/api/folders", json={"name": "Farm"}).json()
+    upload(client, "page.txt", ("Lao music uses the khaen. " * 20).encode())
+    own = client.post(
+        "/api/knowledge/documents", params={"filename": "rice.txt", "project": project["id"]},
+        content=("Rice grows in paddies. " * 30).encode(),
+    ).json()  # fmt: skip
+    assert client.post("/api/knowledge/documents", params={"filename": "x.txt", "project": "nope"},
+                       content=b"rice").status_code == 404  # fmt: skip
+    wait_ready(client)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        listed = client.get("/api/knowledge/documents", params={"project": project["id"]}).json()
+        if all(d["status"] != "indexing" for d in listed):
+            break
+        time.sleep(0.05)
+    assert [d["name"] for d in client.get("/api/knowledge/documents").json()] == ["page.txt"]
+    assert {d["name"] for d in listed} == {"page.txt", "rice.txt"}
+    assert client.get("/api/knowledge/status").json()["documents"] == 1
+    hits = client.post("/api/knowledge/search", json={"q": "rice paddies", "k": 4}).json()
+    assert all(h["name"] != "rice.txt" for h in hits)  # other chats never search it
+    client.delete(f"/api/folders/{project['id']}")
+    left = {f.stem for f in (cfg.data_dir / "knowledge" / "files").iterdir()}
+    assert own["id"] not in left and len(left) == 1  # its file went with it; the page's stays
