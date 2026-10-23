@@ -324,6 +324,9 @@ class TrainJob:
     eval_loss: float | None = None
     vram_peak_bytes: int | None = None
     elapsed: float | None = None
+    epoch: float | None = None  # passes over the training data so far
+    checkpoints: list[int] = field(default_factory=list)  # steps saved (a stop keeps the last)
+    best_step: int | None = None  # the checkpoint with the lowest validation loss so far
     registered: bool = False
     warning: str | None = None  # e.g. exported but not registered yet
     warning_params: dict[str, Any] = field(default_factory=dict)
@@ -393,6 +396,9 @@ class TrainingManager:
         self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
         if isinstance(earlier, list):
             self.job.history = [p for p in earlier if isinstance(p, dict)][-HISTORY_MAX:]
+        if params.resume_run:  # the checkpoints the stopped run had saved
+            saved = (_read_json(folder / "training" / run / "job.json") or {}).get("checkpoints")
+            self.job.checkpoints = [s for s in saved if isinstance(s, int)] if isinstance(saved, list) else []
         self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
         return self.job
 
@@ -583,11 +589,18 @@ class TrainingManager:
                     if event.get(key) is not None:
                         setattr(job, key, event[key])
                 job.vram_peak_bytes = event.get("vram_peak_bytes", job.vram_peak_bytes)
+                if isinstance(event.get("epoch"), (int, float)):
+                    job.epoch = round(float(event["epoch"]), 3)
                 if "loss" in event:
                     job.loss = event["loss"]
                 if "eval_loss" in event:
                     job.eval_loss = event["eval_loss"]
                 job.history = add_point(job.history, event)
+            elif kind == "checkpoint" and isinstance(event.get("step"), int):
+                job.checkpoints = sorted({*job.checkpoints, event["step"]})
+                best = event.get("best")
+                if isinstance(best, dict) and isinstance(best.get("step"), int):
+                    job.best_step = best["step"]
             elif kind == "error":
                 error = event
             if kind == want:
@@ -606,17 +619,28 @@ class TrainingManager:
 
 
 def add_point(history: list[dict[str, float]], event: dict[str, Any]) -> list[dict[str, float]]:
-    """Add a log event's measured losses to the chart history. Only numbers the trainer reported
-    are kept (no smoothing, no guesses). Past HISTORY_MAX points every other train point is
+    """Add a log event's measured numbers to the chart history: losses, and with a training loss
+    its learning rate, gradient norm and epoch. Only numbers the trainer reported are kept (no
+    smoothing, no guesses). Past HISTORY_MAX points every other train point is
     dropped; evaluation points are rare and always kept."""
     step = event.get("step")
     point: dict[str, float] = {}
-    for key in ("loss", "eval_loss"):
+
+    def number(key: str) -> float | None:
         value = event.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            point[key] = float(value)
+            return float(value)
+        return None
+
+    for key in ("loss", "eval_loss"):
+        if (value := number(key)) is not None:
+            point[key] = value
     if not isinstance(step, int) or isinstance(step, bool) or not point:
         return history
+    if "loss" in point:
+        for key in ("learning_rate", "grad_norm", "epoch"):
+            if (value := number(key)) is not None:
+                point[key] = value
     if "loss" in point:  # a run resumed from a checkpoint repeats steps: its new numbers replace the old
         history = [p for p in history if p.get("step", 0) < step]
     out = [*history, {"step": step, **point}]

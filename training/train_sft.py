@@ -257,7 +257,8 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             emit("log", **log_fields(state, logs, torch.cuda.max_memory_reserved(), time.time() - started))
 
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
-            emit("checkpoint", step=state.global_step)
+            best = best_checkpoint(state.best_model_checkpoint, state.best_metric) if best_on else None
+            emit("checkpoint", step=state.global_step, best=best)
 
         def on_step_end(self, args, state, control, **kw):  # noqa: ANN001
             if paths["stop"].exists():  # the app (or you) asked to stop: save, then end

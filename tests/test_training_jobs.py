@@ -37,8 +37,11 @@ print("Unsloth: a line that is not JSON")
 for step in range(1, 4):
     if (run_dir / "STOP").exists():
         status = "stopped"; break
-    event = {"type": "log", "step": step, "max_steps": 3, "loss": 2.0 - step * 0.5, "vram_peak_bytes": 10**9}
+    event = {"type": "log", "step": step, "max_steps": 3, "loss": 2.0 - step * 0.5, "vram_peak_bytes": 10**9,
+             "learning_rate": 2e-4, "grad_norm": 1.5, "epoch": step / 3}
     print(json.dumps(event), flush=True)
+    if step == 2:
+        print(json.dumps({"type": "checkpoint", "step": 2, "best": {"step": 2, "eval_loss": 0.9}}), flush=True)
     time.sleep(float(cfg.get("_sleep", 0)))
 else:
     status = "finished"
@@ -110,7 +113,7 @@ def test_a_job_runs_every_step_and_registers_the_result(client, fake_env):
     done = _wait(client)
     assert done["status"] == "finished", done
     assert (done["step"], done["max_steps"], done["loss"]) == (3, 3, 0.5) and done["registered"] is True
-    assert done["history"] == [{"step": 1, "loss": 1.5}, {"step": 2, "loss": 1.0}, {"step": 3, "loss": 0.5}]
+    assert [(p["step"], p["loss"]) for p in done["history"]] == [(1, 1.5), (2, 1.0), (3, 0.5)]
     assert "Unsloth: a line that is not JSON" in done["log"]
     cfg = json.loads((Path(ai["folder"]) / "training/run-001/config.json").read_text())
     assert cfg["base_model"] == BODY["base_model"] and cfg["max_steps"] == 3
@@ -200,7 +203,7 @@ def test_events_after_a_progress_bar_on_the_same_line_are_read():
 def test_loss_history_keeps_only_reported_numbers():
     h = service.add_point([], {"step": 1, "loss": 2.0, "epoch": 0.1})
     h = service.add_point(h, {"step": 1, "eval_loss": 2.2})
-    assert h == [{"step": 1, "loss": 2.0}, {"step": 1, "eval_loss": 2.2}]
+    assert h == [{"step": 1, "loss": 2.0, "epoch": 0.1}, {"step": 1, "eval_loss": 2.2}]
     # no step, no loss, or a value that is not a finite number: nothing is added
     for bad in ({"loss": 1.0}, {"step": 2}, {"step": 2, "loss": float("nan")}, {"step": 2, "loss": "1.0"}):
         assert service.add_point(h, bad) == h

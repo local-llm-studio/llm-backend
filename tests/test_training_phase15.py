@@ -593,3 +593,18 @@ def test_a_base_model_bigger_than_the_card_is_a_high_risk(client, monkeypatch):
     assert risks["TOO_BIG_FOR_GPU"]["params"] == {"need_gb": 4.3, "vram_gb": 4.0}
     small = client.post(f"/api/myai/{ai['id']}/train/check", json=BODY).json()["risks"]
     assert "TOO_BIG_FOR_GPU" not in {r["code"] for r in small}
+
+
+@respx.mock
+def test_the_job_keeps_learning_rate_grad_norm_epoch_and_checkpoints(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    job = _wait(client)
+    assert job["epoch"] == 1.0 and job["checkpoints"] == [2] and job["best_step"] == 2
+    first = job["history"][0]
+    assert first["loss"] == 1.5 and first["learning_rate"] == 2e-4 and first["grad_norm"] == 1.5
+    assert first["epoch"] == pytest.approx(1 / 3)
+    # numbers that come only with an evaluation are not mixed into a train point
+    point = service.add_point([], {"step": 5, "eval_loss": 0.8, "learning_rate": 1e-4})
+    assert point == [{"step": 5, "eval_loss": 0.8}]
