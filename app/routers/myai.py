@@ -45,6 +45,8 @@ class ProfileBody(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     use_knowledge: bool = False
     use_memory: bool = True
+    # Phase 16: its chats get the most similar reviewed examples of its data (few-shot)
+    example_bank: bool = True
     agent_mode: bool = False
     pivot_lang: Literal["", "en", "th"] = ""
     license_note: str = Field(default="", max_length=2000)
@@ -115,6 +117,7 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
         "params": json.loads(p.params_json or "{}"),
         "use_knowledge": p.use_knowledge,
         "use_memory": p.use_memory,
+        "example_bank": p.example_bank,
         "agent_mode": p.agent_mode,
         "pivot_lang": p.pivot_lang,
         "license_note": p.license_note,

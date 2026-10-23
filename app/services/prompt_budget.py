@@ -24,6 +24,7 @@ PARTS = (
     "attachments",
     "memory",
     "corrections",
+    "examples",
     "documents",
     "web",
     "style",

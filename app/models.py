@@ -379,6 +379,7 @@ class AIProfile(SQLModel, table=True):
     params_json: str = "{}"
     use_knowledge: bool = False
     use_memory: bool = True
+    example_bank: bool = True  # Phase 16: similar reviewed examples in its chats' prompts
     agent_mode: bool = False  # applied to a chat only while Agent mode is allowed
     pivot_lang: str = ""
     license_note: str = ""  # what the user wrote about the base / teacher licenses

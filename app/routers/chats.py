@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -533,6 +534,15 @@ def _start_reply(
     )
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
+    # Phase 16: a chat of one of My AIs gets the most similar reviewed examples of its data
+    bank_examples: list[dict] = []
+    ai_profile = session.get(AIProfile, chat.ai_id) if chat.ai_id else None
+    if ai_profile and ai_profile.example_bank and ai_profile.folder:
+        from ..services import example_bank
+        from ..services import myai as myai_service
+
+        exclude = myai_service.write_eval_exclude(session, ai_profile)
+        bank_examples = example_bank.find(example_bank.bank(Path(ai_profile.folder), exclude), parent.content)
     # Long-term memory (approved facts) and the note that the model may propose new ones.
     want_memory = chat.kind == "chat" and chat.use_memory and not chat.temporary
     facts = memories_router.enabled_facts(session) if want_memory else []
@@ -556,6 +566,12 @@ def _start_reply(
         if want_memory:
             grow("memory", lambda h: memory_service.with_memories(h, facts, propose=settings["memory.propose"]))
         grow("corrections", lambda h: corrections.with_examples(h, matches))
+        if bank_examples:
+            from ..services import example_bank
+
+            grow("examples", lambda h: example_bank.with_examples(h, bank_examples))
+            # which examples this answer was shown (kept with the answer)
+            prompt_info["examples"] = [{"question": e["question"][:120], "score": e["score"]} for e in bank_examples]
         style = settings["chat.answer_style"] if is_chat else "plain"
         later = (len(answer_style.RICH) if style == "rich" else 0) + len(skill["body"])
         used = prompt_budget.system_chars(history) + prompt_budget.message_chars(history) + later

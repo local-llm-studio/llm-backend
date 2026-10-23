@@ -416,3 +416,50 @@ def test_near_duplicate_questions_between_train_and_test_are_reported():
 
     out = near_duplicates([rec("ປູກເຂົ້າໜຽວແນວໃດ?")], [rec("ປູກເຂົ້າໜຽວແນວໃດ ?"), rec("ມື້ນີ້ອາກາດເປັນແນວໃດ?")])
     assert out["checked"] and out["count"] == 1 and out["examples"][0]["train"] == "ປູກເຂົ້າໜຽວແນວໃດ?"
+
+
+# --- Phase 16 item 130: the example bank ---------------------------------------------------------
+
+
+@respx.mock
+def test_a_chat_of_my_ai_gets_similar_reviewed_examples_but_never_test_questions(client):
+    from tests.test_knowledge import OLLAMA, ollama_reply
+
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ok"))
+    respx.post(f"{OLLAMA}/api/show").respond(json={"capabilities": ["completion"]})
+    ai = client.post("/api/myai", json={"name": "Rice", "method": "finetune", "base_provider": "ollama",
+                                        "base_model": "a:1b"}).json()  # fmt: skip
+    for q, a in (("ປູກເຂົ້າໜຽວແນວໃດ?", "ແຊ່ເມັດພັນໄວ້ໜຶ່ງຄືນ ແລ້ວຫວ່ານ."), ("What is the capital of Laos?", "Vientiane.")):
+        msgs = {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}]}
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json=msgs)
+    # a question in the test split is never shown as an example
+    (Path(ai["folder"]) / "datasets").mkdir(exist_ok=True)
+    test_rec = {
+        "messages": [{"role": "user", "content": "What is the capital of Laos?"}, {"role": "assistant", "content": "x"}]
+    }
+    (Path(ai["folder"]) / "datasets" / "test.jsonl").write_text(json.dumps(test_rec) + "\n", encoding="utf-8")
+    chat = client.post("/api/chats").json()
+    # (a chat uses an AI once it is trained: here a trained version is added directly)
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import AIVersion
+
+    with Session(get_engine()) as s:
+        deployed = json.dumps({"deploy_provider": "ollama", "deploy_model": "a:1b"})
+        s.add(AIVersion(ai_id=ai["id"], version=99, kind="merged", config_json=deployed))
+        s.commit()
+    assert client.patch(f"/api/chats/{chat['id']}", json={"ai_id": ai["id"]}).json()["ai_id"] == ai["id"]
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "ປູກເຂົ້າໜຽວແນວໃດ"})
+    system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    assert "ແຊ່ເມັດພັນໄວ້ໜຶ່ງຄືນ" in system and "examples of good answers" in system
+    reply = client.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+    assert reply["prompt_parts"]["examples"][0]["question"] == "ປູກເຂົ້າໜຽວແນວໃດ?"
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "What is the capital of Laos"})
+    assert "Vientiane." not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    # the switch turns it off
+    body = {k: ai[k] for k in ("name", "method", "base_provider", "base_model", "system_prompt", "use_knowledge",
+                               "use_memory", "agent_mode", "pivot_lang", "license_note", "eval_set_id")}  # fmt: skip
+    assert client.put(f"/api/myai/{ai['id']}", json={**body, "example_bank": False}).json()["example_bank"] is False
+    client.post(f"/api/chats/{chat['id']}/messages", json={"content": "ປູກເຂົ້າໜຽວແນວໃດ"})
+    assert "examples of good answers" not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
