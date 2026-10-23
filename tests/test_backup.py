@@ -155,7 +155,7 @@ def test_ai_folders_voices_and_images_go_into_a_move_backup(client, cfg, tmp_pat
     ai, folder = _ai(client, cfg, tmp_path)
     (cfg.data_dir / "voices" / "v1").mkdir(parents=True)
     (cfg.data_dir / "voices" / "v1" / "take.wav").write_bytes(b"RIFF")
-    client.patch("/api/settings", json={"backup.include_myai": True})
+    client.patch("/api/settings", json={"backup.include_myai": True, "backup.include_voices": True})
     made = client.post("/api/backup").json()
     names = set(zipfile.ZipFile(made["path"]).namelist())
     d = folder.name

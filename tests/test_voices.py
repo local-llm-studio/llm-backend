@@ -99,8 +99,15 @@ def test_a_folder_outside_the_voices_root_is_refused(client, tmp_path):
     assert (outside / "keep.txt").exists()
 
 
-def test_voice_folders_are_not_in_backups(client, cfg):
-    from app.services import backup
+def test_voice_folders_are_in_backups_only_when_asked(client, cfg):
+    """A voice is a named person's recordings: Phase 17 lets a backup carry them to a new PC, but
+    only when the user ticks it."""
+    import zipfile
 
     _create(client)
-    assert "voices" not in backup.FOLDERS
+    assert client.get("/api/settings").json()["values"]["backup.include_voices"] is False
+    names = zipfile.ZipFile(client.post("/api/backup").json()["path"]).namelist()
+    assert not any(n.startswith("voices/") for n in names)
+    client.patch("/api/settings", json={"backup.include_voices": True})
+    names = zipfile.ZipFile(client.post("/api/backup").json()["path"]).namelist()
+    assert any(n.startswith("voices/") for n in names)

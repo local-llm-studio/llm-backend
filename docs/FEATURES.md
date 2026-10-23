@@ -163,7 +163,8 @@ how. In short:
   EXIF/GPS.
 - **Voices** (Create & Train, `VoiceStudio_1.md`): a voice belongs to a named person. Own voice:
   a confirmation; another person: date and a note or an attached consent file (no recording
-  without it). Folders `DATA_DIR/voices/<id>/` (not in backups). Recording sessions store the
+  without it). Folders `DATA_DIR/voices/<id>/` (in a backup only when "Voice Studio" is ticked, off by default:
+  for moving to another PC). Recording sessions store the
   microphone, sample rate and the audio processing requested (all off) and actually applied, room
   and distance notes, and warn when a session differs from earlier ones or the microphone changes.
   Takes are saved as uncompressed WAV (16-bit PCM, mono, the device's rate) and never overwritten;
