@@ -102,6 +102,8 @@ DEFAULTS: dict[str, Any] = {
     "backup.include_myai_models": False,
     "backup.last_scheduled": "",
     "voice.whisper_model": config.settings.whisper_model,
+    # where speech recognition and the voice engines run: "auto" (GPU when it has room), "gpu", "cpu"
+    "voice.device": "auto",
     "voice.idle_unload_minutes": 15,
     "voice.language": "auto",
     "voice.auto_send": True,
@@ -149,6 +151,7 @@ CHOICES = {
     "providers.ollama.keep_alive": {"5m", "30m", "2h", "24h"},
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
+    "voice.device": {"auto", "gpu", "cpu"},
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},

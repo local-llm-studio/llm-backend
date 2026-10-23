@@ -218,14 +218,18 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     models_root = cfg.data_dir / "models"
     app.state.downloads = Downloads(models_root)
     app.state.whisper = WhisperService(
-        models_root, size=lambda: _setting("voice.whisper_model"), free_vram_bytes=free_vram_bytes
+        models_root,
+        size=lambda: _setting("voice.whisper_model"),
+        free_vram_bytes=free_vram_bytes,
+        device=lambda: _setting("voice.device"),
     )
     app.state.tts = LaoTTS(models_root)
     from .services.cer import CerRunner
 
     app.state.cer = CerRunner(get_engine, app.state.whisper)  # Phase 17: CER on Voice Studio's takes
     app.state.translator = Translator(models_root)
-    app.state.voice_engines = Engines(cfg.data_dir)  # Voice Studio: engines in their own environments
+    # Voice Studio: engines in their own environments
+    app.state.voice_engines = Engines(cfg.data_dir, device=lambda: _setting("voice.device"))
     app.state.installer = Installer()
     from .services import ocr as ocr_service
 

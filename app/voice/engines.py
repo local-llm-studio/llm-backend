@@ -209,18 +209,24 @@ class EngineWorker:
 class Engines:
     """The engines of this app: started on first use, one process each."""
 
-    def __init__(self, data_dir: Path, popen=subprocess.Popen):  # noqa: ANN001
+    def __init__(self, data_dir: Path, popen=subprocess.Popen, device=None):  # noqa: ANN001
         self.data_dir = data_dir
         self._popen = popen
+        self._device = device or (lambda: "auto")  # the setting voice.device: auto | gpu | cpu
         self.workers: dict[str, EngineWorker] = {}
 
     def get(self, name: str) -> EngineWorker:
         spec = ENGINES.get(name)
         if spec is None:
             raise AppError("VOICE_ENGINE_UNSUPPORTED", 400, engine=name, reason="unknown")
-        if name not in self.workers:
-            self.workers[name] = EngineWorker(self.data_dir, spec, popen=self._popen)
-        return self.workers[name]
+        device = "cpu" if self._device() == "cpu" else "cuda:0"
+        worker = self.workers.get(name)
+        if worker and worker.device != device:  # the setting changed: start it again there
+            worker.stop()
+            worker = None
+        if worker is None:
+            worker = self.workers[name] = EngineWorker(self.data_dir, spec, device=device, popen=self._popen)
+        return worker
 
     def status(self) -> dict[str, Any]:
         return {

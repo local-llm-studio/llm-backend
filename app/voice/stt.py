@@ -109,6 +109,7 @@ class WhisperService:
         loader: Callable[[str, str, str], Any] | None = None,
         hf_loader: Callable[[str, str], Any] | None = None,
         torch_cuda: Callable[[], bool] | None = None,
+        device: Callable[[], str] | None = None,
     ):
         self.models_root = models_root
         self._size = size
@@ -116,6 +117,8 @@ class WhisperService:
         self._loader = loader or _default_loader
         self._hf_loader = hf_loader or _default_hf_loader
         self._torch_cuda = torch_cuda or _torch_cuda
+        self._device = device or (lambda: "auto")  # the setting voice.device: auto | gpu | cpu
+        self.loaded_choice: str | None = None
         self._lock = threading.Lock()
         self.model: Any = None
         self.loaded_size: str | None = None
@@ -144,7 +147,11 @@ class WhisperService:
 
         self.fallback_reason = None
         self.vram_used_mb = None
-        if self._cuda_broken:
+        choice = self._device()
+        self.loaded_choice = choice
+        if choice == "cpu":
+            self.fallback_reason = "CPU_CHOSEN"
+        elif self._cuda_broken:
             self.fallback_reason = "CUDA_FAILED"
         elif hf and not self._torch_cuda():
             self.fallback_reason = "TORCH_CPU_ONLY"  # e.g. the voice extra's CPU build of PyTorch
@@ -153,7 +160,7 @@ class WhisperService:
             need = VRAM_NEEDED_MB.get(size, 4500) * 1024**2
             if free is None:
                 self.fallback_reason = "NO_NVIDIA_GPU"
-            elif free < need:
+            elif free < need and choice != "gpu":  # "gpu": try it even when it looks full
                 self.fallback_reason = "VRAM_LOW"
             else:
                 try:
@@ -193,7 +200,7 @@ class WhisperService:
         with self._lock:
             for attempt in (1, 2):
                 want = size or self._size()
-                if self.model is None or self.loaded_size != want:
+                if self.model is None or self.loaded_size != want or self.loaded_choice != self._device():
                     self._unload_locked()
                     self._load(want)
                 try:

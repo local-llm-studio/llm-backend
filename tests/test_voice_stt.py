@@ -364,3 +364,34 @@ def test_a_saved_tiny_or_base_becomes_small(client):
         s.merge(SettingRow(key="voice.whisper_model", value_json='"base"'))
         s.commit()
     assert client.get("/api/settings").json()["values"]["voice.whisper_model"] == "small"
+
+
+def test_the_device_setting_picks_cpu_or_gpu(tmp_path):
+    downloaded(tmp_path)
+    choice = {"v": "cpu"}
+    loader = Loader()
+    svc = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: 8 * GB, loader=loader,
+                         device=lambda: choice["v"])  # fmt: skip
+    assert svc.transcribe("a.webm", "lo")["device"] == "cpu" and svc.status()["fallback_reason"] == "CPU_CHOSEN"
+    # changed in Settings: loaded again on the GPU at the next request
+    choice["v"] = "gpu"
+    assert svc.transcribe("a.webm", "lo")["device"] == "cuda"
+    assert loader.loads == [("cpu", "int8"), ("cuda", "int8_float16")]
+    # "gpu" tries the GPU even when it looks full; "auto" would use the CPU
+    low = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: 100 * 1024**2, loader=Loader(),
+                         device=lambda: "gpu")  # fmt: skip
+    assert low.transcribe("a.webm", "lo")["device"] == "cuda"
+    auto = WhisperService(tmp_path, size=lambda: "small", free_vram_bytes=lambda: 100 * 1024**2, loader=Loader())
+    assert auto.transcribe("a.webm", "lo")["device"] == "cpu" and auto.status()["fallback_reason"] == "VRAM_LOW"
+
+
+def test_voice_engines_start_on_the_chosen_device(tmp_path):
+    from app.voice import engines
+
+    choice = {"v": "auto"}
+    e = engines.Engines(tmp_path, device=lambda: choice["v"])
+    first = e.get("omnivoice")
+    assert first.device == "cuda:0" and e.get("omnivoice") is first
+    choice["v"] = "cpu"
+    again = e.get("omnivoice")
+    assert again is not first and again.device == "cpu"
