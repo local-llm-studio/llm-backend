@@ -36,6 +36,8 @@ Language: {language}. Both the question and the answer must be in {language}{scr
 The questions are what real users would ask, varied in length and kind (how, why, what, compare,
 step by step). The answers are correct, helpful and complete, written the way a careful expert
 would answer. Do not number them and do not repeat questions{avoid}.
+Write every question and every answer in {language}{script_note}, also when the topic or its
+examples are in another language: then write about the same subjects, in {language}.
 Reply with JSON only: a list of objects {{"question": "...", "answer": "..."}}."""
 
 

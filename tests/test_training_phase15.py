@@ -638,6 +638,11 @@ async def test_no_topic_writes_questions_like_the_ais_own_data(tmp_path):
     job = t.start("ai1", tmp_path, None, teacher, "m", "", 1, "lo")
     await _drain(t)
     assert job.state == "done" and "ເຂົ້າໜຽວ" in teacher.prompts[0] and "own data" in teacher.prompts[0]
+    # Lao examples, Thai asked: the teacher is told to write Thai anyway
+    teacher = Teacher([_pairs("ใหม่?")])
+    t.start("ai1", tmp_path, None, teacher, "m", "", 1, "th")
+    await _drain(t)
+    assert "Language: Thai" in teacher.prompts[0] and "also when the topic or its" in teacher.prompts[0]
 
 
 def test_all_drafts_accepted_or_rejected_at_once(tmp_path):
