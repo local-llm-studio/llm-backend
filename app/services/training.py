@@ -410,9 +410,11 @@ class TrainingManager:
         if not job or job.status != "running":
             return job
         job.status = "stopping"
-        if job.stage == "train" and self._stop_file:
+        if job.stage == "train" and self._stop_file and job.step:
             self._stop_file.write_text("stop", encoding="utf-8")  # the script saves and ends
         elif self._proc and self._proc.returncode is None:
+            # before the first step (still loading the model) there is nothing to save: the
+            # script would only notice the stop file after a whole step, so it ends now
             self._kill()
         return job
 

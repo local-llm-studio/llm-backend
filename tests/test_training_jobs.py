@@ -34,6 +34,7 @@ cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
 cfg = json.loads(cfg_path.read_text())
 run_dir = cfg_path.parent
 print("Unsloth: a line that is not JSON")
+time.sleep(float(cfg.get("_before", 0)))  # loading the model
 for step in range(1, 4):
     if (run_dir / "STOP").exists():
         status = "stopped"; break
@@ -178,6 +179,25 @@ def test_stop_during_training_saves_and_ends(client, fake_env):
     assert done["status"] == "stopped" and done["registered"] is False
     bad = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "resume_run": "../x"}).json()
     assert bad["error"]["code"] == "TRAINING_INVALID"
+
+
+def test_stop_before_the_first_step_ends_at_once(client, fake_env):
+    """While the model still loads there is nothing to save: the script is not waited for."""
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    cfg = Path(ai["folder"]) / "training/run-001/config.json"
+    end = time.time() + 10
+    while not cfg.exists() and time.time() < end:
+        time.sleep(0.02)
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "_before": 60}))
+    _wait(client, until=("running",))
+    while client.get("/api/training").json()["job"]["stage"] != "train" and time.time() < end:
+        time.sleep(0.05)
+    time.sleep(0.5)
+    started = time.time()
+    client.post("/api/training/stop")
+    done = _wait(client, timeout=15)
+    assert done["status"] == "stopped" and done["step"] is None and time.time() - started < 15
 
 
 def test_training_python_setting_must_be_a_python(client, tmp_path):
