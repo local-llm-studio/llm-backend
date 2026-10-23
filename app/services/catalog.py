@@ -24,7 +24,8 @@ QUANT = re.compile(r"(IQ\d_[A-Z]+|Q\d_K(?:_[SML])?|Q\d_\d|Q\d|F16|BF16|F32)", re
 DEFAULT_QUANT = "Q4_K_M"
 
 # kind: chat | embedding. tags: tools, vision, th (strong Thai), sea (Southeast Asian incl. Lao),
-# multilingual, small. Sizes are the Q4_K_M file (vision models also need a small mmproj file).
+# multilingual, small, code (made for writing code). Sizes are the Q4_K_M file (vision models also
+# need a small mmproj file). The coder models were checked on Hugging Face and Ollama on 2026-10-24.
 LMSTUDIO = [
     {"repo": "Qwen/Qwen3-4B-GGUF", "name": "Qwen3 4B", "kind": "chat", "size": 2_497_280_256,
      "license": "apache-2.0", "tags": ["tools", "multilingual"]},
@@ -44,6 +45,10 @@ LMSTUDIO = [
      "size": 2_491_874_400, "license": None, "tags": []},
     {"repo": "lmstudio-community/Qwen3-1.7B-GGUF", "name": "Qwen3 1.7B", "kind": "chat", "size": 1_282_439_328,
      "license": None, "tags": ["small", "multilingual"]},
+    {"repo": "lmstudio-community/Qwen2.5-Coder-3B-Instruct-GGUF", "name": "Qwen2.5 Coder 3B", "kind": "chat",
+     "size": 1_929_903_072, "license": None, "tags": ["code"]},
+    {"repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "name": "Qwen2.5 Coder 7B", "kind": "chat",
+     "size": 4_683_073_536, "license": "apache-2.0", "tags": ["code", "large"]},
     {"repo": "gpustack/bge-m3-GGUF", "name": "BGE-M3", "kind": "embedding", "size": 437_778_496,
      "license": "mit", "tags": ["multilingual"]},
     {"repo": "nomic-ai/nomic-embed-text-v1.5-GGUF", "name": "Nomic Embed Text v1.5", "kind": "embedding",
@@ -70,6 +75,10 @@ OLLAMA = [
      "license": None, "tags": []},
     {"model": "qwen3:1.7b", "name": "Qwen3 1.7B", "kind": "chat", "size": 1_359_292_957,
      "license": "apache-2.0", "tags": ["small", "multilingual"]},
+    {"model": "qwen2.5-coder:3b", "name": "Qwen2.5 Coder 3B", "kind": "chat", "size": 1_929_912_626,
+     "license": None, "tags": ["code"]},
+    {"model": "qwen2.5-coder:7b", "name": "Qwen2.5 Coder 7B", "kind": "chat", "size": 4_683_087_561,
+     "license": "apache-2.0", "tags": ["code", "large"]},
     {"model": "bge-m3", "name": "BGE-M3", "kind": "embedding", "size": 1_157_672_268,
      "license": "mit", "tags": ["multilingual"]},
     {"model": "nomic-embed-text", "name": "Nomic Embed Text", "kind": "embedding", "size": 274_302_030,
