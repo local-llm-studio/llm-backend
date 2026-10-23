@@ -36,6 +36,7 @@ HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-
 LOG_TAIL = 40
 HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
 STAGES = ("doctor", "prepare", "train", "export", "register")
+QUANTS = ("q4_k_m", "q5_k_m", "q8_0", "f16")  # as training/export.py offers them
 
 
 def tools_root() -> Path:
@@ -146,7 +147,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
 
 # the settings shown side by side when two runs are compared (experiment log)
 COMPARE_KEYS = ("base_model", "method", "epochs", "max_steps", "max_seq_length", "lora_r", "learning_rate",
-                "from_run", "beta", "seed")  # fmt: skip
+                "from_run", "beta", "quant", "general_mix", "seed")  # fmt: skip
 NOTE_MAX = 4000
 
 
@@ -252,12 +253,16 @@ class TrainParams:
     # Phase 15: "sft" (questions and answers) or "dpo" (which of two answers is better)
     method: str = "sft"
     beta: float = 0.1
+    # Phase 16: the GGUF the run is exported to (training/export.py QUANTS)
+    quant: str = "q4_k_m"
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
             raise AppError("TRAINING_INVALID", field="base_model")
         if self.method not in ("sft", "dpo") or not 0 < self.beta <= 1:
             raise AppError("TRAINING_INVALID", field="method")
+        if self.quant not in QUANTS:
+            raise AppError("TRAINING_INVALID", field="quant")
         if self.resume_run is not None and not RUN.fullmatch(self.resume_run):
             raise AppError("TRAINING_INVALID", field="resume_run")
         if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
@@ -443,6 +448,7 @@ class TrainingManager:
                 }
                 if p.method == "dpo":
                     config.update(method="dpo", beta=p.beta)
+                config["quant"] = p.quant
                 if p.from_run:
                     # train further from that run's adapter (same base model, same LoRA rank)
                     config.update(from_run_adapter(folder, p.from_run, p.base_model))
@@ -467,7 +473,9 @@ class TrainingManager:
                 job.status = "stopped"
                 return
             job.stage = "export"
-            args = ["training.export", "--ai", str(folder), "--run", job.run]
+            # the quantization chosen for this run (a resumed run keeps the one it was started with)
+            quant = (_read_json(run_dir / "config.json") or {}).get("quant") or "q4_k_m"
+            args = ["training.export", "--ai", str(folder), "--run", job.run, "--quant", quant]
             local = llama_cpp_dir()
             if local:
                 args += ["--method", "llamacpp", "--llama-cpp", str(local)]

@@ -55,8 +55,10 @@ class DPOConfigFile:
     init_adapter: str | None = None
     from_run: str | None = None
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
-    # written by the app for every run (used by train_sft only)
+    # written by the app for every run (used by train_sft or the export step)
     responses_only: dict[str, str] | None = None
+    quant: str = "q4_k_m"
+    general_mix: float = 0.0
 
     @classmethod
     def load(cls, path: Path) -> "DPOConfigFile":

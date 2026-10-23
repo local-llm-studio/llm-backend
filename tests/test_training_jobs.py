@@ -50,6 +50,7 @@ print(json.dumps({"type": "done", "status": status}))
 import json, sys, pathlib, hashlib
 args = sys.argv[1:]
 ai = pathlib.Path(args[args.index("--ai") + 1]); run = args[args.index("--run") + 1]
+(ai / "training" / run / "export-args.json").write_text(json.dumps(args))
 manifest = json.loads((ai / "ai.json").read_text(encoding="utf-8"))
 gguf = ai / f"{ai.name}-{run}-Q4_K_M.gguf"
 gguf.write_bytes(b"GGUF" * 10)

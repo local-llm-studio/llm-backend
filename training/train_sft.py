@@ -61,6 +61,8 @@ class Config:
     logging_steps: int = 1
     seed: int = 3407
     responses_only: dict[str, str] | None = None
+    quant: str = "q4_k_m"  # read by the export step (Phase 16)
+    general_mix: float = 0.0  # share of general "replay" data mixed in by prepare (Phase 16)
     init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
     from_run: str | None = None
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))

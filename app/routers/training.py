@@ -43,6 +43,8 @@ class TrainBody(BaseModel):
     # Phase 15: "dpo" learns from the Review page's corrected answers (which answer is better)
     method: str = Field(default="sft", pattern="^(sft|dpo)$")
     beta: float = Field(default=0.1, gt=0, le=1)
+    # Phase 16: the GGUF quantization of the exported model
+    quant: str = Field(default="q4_k_m", pattern="^(q4_k_m|q5_k_m|q8_0|f16)$")
 
 
 def _manager(request: Request) -> service.TrainingManager:

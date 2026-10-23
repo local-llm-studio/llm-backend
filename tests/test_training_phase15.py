@@ -341,3 +341,20 @@ def test_the_report_flags_a_category_that_dropped(client):
     rep = client.get(f"/api/evals/runs/{run_id}/forgetting").json()
     assert rep["table"]["lao"] == {"v1": 100.0, "v2": 0.0} and rep["table"]["math"] == {"v1": 100.0, "v2": 100.0}
     assert rep["drops"] == [{"tag": "lao", "before": 100.0, "after": 0.0}] and rep["warn_points"] == 10
+
+
+# --- Phase 16 item 127: the GGUF quantization is chosen per run ---------------------------------
+
+
+@respx.mock
+def test_the_chosen_quantization_goes_to_the_export(client, fake_env):
+    ai = _ai_with_data(client)
+    assert client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "quant": "q3_tiny"}).status_code == 422
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    job = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "quant": "q8_0"}).json()
+    assert _wait(client)["status"] == "finished"
+    cfg = json.loads((Path(ai["folder"]) / f"training/{job['run']}/config.json").read_text())
+    assert cfg["quant"] == "q8_0"
+    export_args = json.loads((Path(ai["folder"]) / f"training/{job['run']}/export-args.json").read_text())
+    assert export_args[export_args.index("--quant") + 1] == "q8_0"
+    assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["config"]["quant"] == "q8_0"
