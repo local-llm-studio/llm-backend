@@ -29,6 +29,7 @@ from .routers import (
     agent,
     attachments,
     backup,
+    blind,
     canvas,
     catalog,
     chats,
@@ -275,6 +276,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(training.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)
+    app.include_router(blind.router)  # Phase 16 item 132
     app.include_router(translate.router)
     app.include_router(extras.router)
     app.include_router(ocr_router.router)

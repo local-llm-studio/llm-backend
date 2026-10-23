@@ -492,6 +492,30 @@ class EvalResult(SQLModel, table=True):
     notes: str = ""
 
 
+class BlindSession(SQLModel, table=True):
+    """Phase 16 item 132: one person's blind A/B rating of an evaluation run. The seed fixes the
+    pairs' order and sides; model names are shown only after `finished_at` is set."""
+
+    __tablename__ = "blind_sessions"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    run_id: str = Field(foreign_key="eval_runs.id", ondelete="CASCADE", index=True)
+    rater: str
+    seed: int
+    created_at: datetime = Field(default_factory=now)
+    finished_at: datetime | None = None
+
+
+class BlindVote(SQLModel, table=True):
+    __tablename__ = "blind_votes"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    session_id: str = Field(foreign_key="blind_sessions.id", ondelete="CASCADE", index=True)
+    pair_key: str  # the two results' ids, sorted
+    model_a: str  # "provider:model" shown as A
+    model_b: str
+    choice: str  # 'a' | 'b' | 'tie'
+    created_at: datetime = Field(default_factory=now)
+
+
 class Voice(SQLModel, table=True):
     """Voice Studio: a voice that belongs to a named person. `id` is a short safe code that also
     names its folder (never the display name). `consent_json` records the speaker's consent; no
