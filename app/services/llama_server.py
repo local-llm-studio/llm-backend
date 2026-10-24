@@ -11,6 +11,7 @@ the app stops. Nothing is sent anywhere.
 import asyncio
 import hashlib
 import logging
+import os
 import secrets
 import shutil
 import socket
@@ -78,14 +79,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def server_args(exe: Path, gguf: Path, alias: str, port: int, key: str, device: str, context: int) -> list[str]:
+def server_args(exe: Path, gguf: Path, alias: str, port: int, device: str, context: int) -> list[str]:
     """llama-server's command line (an argument list: no shell). --jinja applies the model's own
-    chat template, which tool calls need; the web page is off (only the API is used)."""
+    chat template, which tool calls need; the web page is off (only the API is used). The API key
+    is not on the command line, which other programs can read: see server_env."""
     return [
         str(exe), "-m", str(gguf), "--alias", alias, "--host", "127.0.0.1", "--port", str(port),
-        "--api-key", key, "-c", str(context), "-ngl", "999" if device == "gpu" else "0",
-        "--jinja", "--no-webui",
+        "-c", str(context), "-ngl", "999" if device == "gpu" else "0", "--jinja", "--no-webui",
     ]  # fmt: skip
+
+
+def server_env(key: str) -> dict[str, str]:
+    """The environment of llama-server: this app's, plus the API key (LLAMA_API_KEY)."""
+    return {**os.environ, "LLAMA_API_KEY": key}
 
 
 class LlamaEngine:
@@ -199,7 +205,8 @@ class LlamaEngine:
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             try:
                 self._proc = subprocess.Popen(
-                    server_args(exe, gguf, alias, port, key, device, context),
+                    server_args(exe, gguf, alias, port, device, context),
+                    env=server_env(key),
                     cwd=str(exe.parent),
                     stdin=subprocess.DEVNULL,
                     stdout=log_file,

@@ -23,7 +23,7 @@ SSE = (
 
 class FakeProc:
     def __init__(self, args, **kw):
-        self.args, self.killed = args, False
+        self.args, self.env, self.killed = args, kw.get("env") or {}, False
         FakeProc.started.append(self)
 
     def poll(self):
@@ -64,10 +64,11 @@ def test_engine_settings_default_to_lm_studio_or_ollama(client):
 
 
 def test_server_listens_on_this_pc_only_with_a_key_and_no_web_page(tmp_path):
-    args = llama_server.server_args(tmp_path / "llama-server.exe", tmp_path / "m.gguf", "m", 5000, "k", "cpu", 4096)
-    assert args[args.index("--host") + 1] == "127.0.0.1" and args[args.index("--api-key") + 1] == "k"
+    args = llama_server.server_args(tmp_path / "llama-server.exe", tmp_path / "m.gguf", "m", 5000, "cpu", 4096)
+    assert args[args.index("--host") + 1] == "127.0.0.1" and "--api-key" not in args  # others can read the line
+    assert llama_server.server_env("k")["LLAMA_API_KEY"] == "k"
     assert args[args.index("-ngl") + 1] == "0" and "--no-webui" in args and "--jinja" in args
-    gpu = llama_server.server_args(tmp_path / "x.exe", tmp_path / "m.gguf", "m", 5000, "k", "gpu", 8192)
+    gpu = llama_server.server_args(tmp_path / "x.exe", tmp_path / "m.gguf", "m", 5000, "gpu", 8192)
     assert gpu[gpu.index("-ngl") + 1] == "999" and gpu[gpu.index("-c") + 1] == "8192"
 
 
@@ -113,6 +114,7 @@ async def test_one_server_is_reused_restarted_for_another_model_and_stopped_when
     b.write_bytes(b"GGUF")
     url, key = await fake_server.ensure(a, "a", "gpu", 4096)
     assert url == "http://127.0.0.1:18555" and len(key) >= 24
+    assert FakeProc.started[0].env["LLAMA_API_KEY"] == key and key not in FakeProc.started[0].args
     assert (await fake_server.ensure(a, "a", "gpu", 4096))[1] == key and len(FakeProc.started) == 1
     _, key_b = await fake_server.ensure(b, "b", "gpu", 4096)
     assert len(FakeProc.started) == 2 and FakeProc.started[0].killed and key_b != key  # a new key each start
