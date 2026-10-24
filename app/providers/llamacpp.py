@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from ..errors import AppError
 from ..services.llama_server import LlamaEngine
 from .base import QUICK_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo
 from .lmstudio import LMStudioProvider
@@ -84,7 +85,9 @@ class LlamaCppProvider(LMStudioProvider):
         return self.gguf.is_file()
 
     async def supports_tools(self, model: str) -> bool:
-        return True  # --jinja: the model's chat template decides how tools are written
+        """Whether the model's chat template can write tool calls (--jinja). Not known until a
+        request with tools was tried: until then yes, and stream_chat falls back if it cannot."""
+        return self.engine.tool_support.get(str(self.gguf), True)
 
     async def supports_vision(self, model: str) -> bool:
         return False
@@ -96,5 +99,15 @@ class LlamaCppProvider(LMStudioProvider):
         self, model: str, messages: list[dict], params: ChatParams, tools: list[dict] | None = None
     ) -> AsyncIterator[ChatEvent]:
         await self._ready()
-        async for ev in super().stream_chat(self.alias, alternate_roles(messages), params, tools):
-            yield ev
+        sent = alternate_roles(messages)
+        try:
+            async for ev in super().stream_chat(self.alias, sent, params, tools):
+                yield ev
+        except AppError as e:
+            # llama.cpp builds a tool-call parser from the chat template; a template that cannot
+            # take tools fails before any text, so this answer goes without them, and so do later ones
+            if not tools or "generate parser" not in str(e.params.get("detail", "")):
+                raise
+            self.engine.tool_support[str(self.gguf)] = False
+            async for ev in super().stream_chat(self.alias, sent, params, None):
+                yield ev

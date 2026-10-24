@@ -101,6 +101,7 @@ class LlamaEngine:
         self.base_url = ""
         self.api_key = ""
         self.last_used = 0.0
+        self.tool_support: dict[str, bool] = {}  # per GGUF: False once its chat template refused tools
         self._lock = asyncio.Lock()  # one start at a time
         self._stop_lock = threading.Lock()  # stop() is also called from the idle check's thread
 

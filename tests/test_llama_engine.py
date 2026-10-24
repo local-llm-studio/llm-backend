@@ -182,3 +182,24 @@ def test_neighbouring_messages_of_one_role_are_joined_for_strict_chat_templates(
     assert [m["role"] for m in sent] == ["system", "user", "assistant", "tool", "assistant"]
     assert sent[0]["content"].endswith("Later rule.")
     assert sent[1]["content"] == "Example question\n\nReal question" and sent[4]["content"] == "a\n\nb"
+
+
+@respx.mock
+async def test_a_template_that_cannot_take_tools_answers_without_them(client, fake_server, tmp_path):
+    from app.providers.base import ChatParams
+    from app.providers.llamacpp import LlamaCppProvider
+
+    gguf = tmp_path / "eco.gguf"
+    gguf.write_bytes(b"GGUF")
+    refused = '{"error":{"code":400,"message":"Unable to generate parser for this template."}}'
+    route = respx.post("http://127.0.0.1:18555/v1/chat/completions").mock(
+        side_effect=[httpx.Response(400, text=refused), httpx.Response(200, text=SSE)]
+    )
+    provider = LlamaCppProvider(fake_server, gguf, "eco", "gpu", 4096)
+    assert await provider.supports_tools("eco") is True  # not known yet
+    tools = [{"type": "function", "function": {"name": "list_dir", "parameters": {"type": "object"}}}]
+    events = [ev async for ev in provider.stream_chat("eco", [{"role": "user", "content": "hi"}], ChatParams(), tools)]
+    assert "".join(ev.text or "" for ev in events) == "Sabaidee"
+    first, retry = (json.loads(c.request.content) for c in route.calls)
+    assert "tools" in first and "tools" not in retry
+    assert await provider.supports_tools("eco") is False  # Agent mode answers without tools from now on
