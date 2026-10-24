@@ -184,7 +184,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         state = app.state
         stops = (state.approvals.cancel, state.pulls.shutdown, state.training.shutdown, state.setup.shutdown,
                  state.indexer.shutdown, state.evals.shutdown, state.bench.shutdown, state.tasks.shutdown,
-                 state.voice_engines.shutdown, state.llama.shutdown)  # fmt: skip
+                 state.voice_engines.shutdown, state.llama.shutdown, state.quantize.shutdown)  # fmt: skip
         for stop in stops:
             try:
                 stop()
@@ -214,6 +214,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .services.llama_server import LlamaEngine
 
     app.state.llama = LlamaEngine(cfg.data_dir)
+    from .services.quantize import QuantizeJobs
+
+    app.state.quantize = QuantizeJobs(cfg.data_dir)
     from .agent import builtin as agent_builtin
     from .agent.client_exec import ClientExec
     from .services import pyodide as pyodide_service

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
+from ..db import get_engine
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
@@ -341,6 +342,9 @@ def _exports(session: Session, profile: AIProfile) -> list[dict[str, Any]]:
                 "base_model": data.get("base_model"),
                 "measured": data.get("measured"),
                 "ollama_model": (data.get("deploy") or {}).get("ollama"),
+                "quantization": data.get("quantization"),
+                # a smaller copy made from this run's file (Make a smaller copy)
+                "from_run": data.get("from_run"),
                 "registered": owner == data["run"],
                 # the very same model file as a registered run (same base, data, settings, seed)
                 "duplicate_of": owner if owner and owner != data["run"] else None,
@@ -421,6 +425,33 @@ async def refresh_deploys(session: Session, profile: AIProfile) -> None:
                 chat.provider, chat.model = deployed
                 session.add(chat)
     session.commit()
+
+
+class QuantizeBody(BaseModel):
+    quant: str = Field(pattern="^(q4_k_m|q5_k_m|q8_0)$")
+
+
+@router.post("/api/myai/{ai_id}/runs/{run}/quantize")
+# async: the background task needs the event loop
+async def quantize_run(ai_id: str, run: str, body: QuantizeBody, request: Request, session: SessionDep) -> dict:
+    """A smaller copy of a run's GGUF (app/services/quantize.py), registered when it can be."""
+    if not RUN.fullmatch(run):
+        raise AppError("MYAI_VERSION_INVALID", 404, run=run)
+    profile = _get(session, ai_id)
+
+    async def register(new_run: str) -> None:
+        with Session(get_engine()) as s:
+            fresh = s.get(AIProfile, ai_id)
+            if fresh is None:
+                raise AppError("AI_NOT_FOUND", 404)
+            await register_run(s, fresh, new_run)
+
+    return request.app.state.quantize.start(profile, run, body.quant, register)
+
+
+@router.get("/api/quantize/status")
+def quantize_status(request: Request) -> dict:
+    return request.app.state.quantize.status()
 
 
 @router.post("/api/myai/{ai_id}/register")
