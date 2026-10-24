@@ -1,4 +1,4 @@
-"""Tasks page routes (Phase 10 item 74). The work is done by agent/tasks.py (TaskRunner)."""
+"""Tasks page routes. The work is done by agent/tasks.py (TaskRunner)."""
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field

@@ -1,4 +1,4 @@
-"""Canvas (PHASE12.md item 96)."""
+"""Canvas."""
 
 import json
 

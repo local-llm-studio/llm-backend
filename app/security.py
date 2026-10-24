@@ -30,7 +30,7 @@ class OriginGuard:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or scope.get("lls_remote"):
-            # the phone listener's requests were checked by RemoteGuard (Phase 14, T-21)
+            # the phone listener's requests were checked by RemoteGuard (T-21)
             return await self.app(scope, receive, send)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         hosts = allowed_hosts(self.get_port()) | self.extra_hosts
@@ -40,7 +40,7 @@ class OriginGuard:
         if self.dev_origin:
             origins.add(self.dev_origin)
         # The sandbox frame (opaque origin, "Origin: null") may load Pyodide's public files, and
-        # nothing else (PHASE11.md "Sandbox").
+        # nothing else.
         sandbox_file = (
             origin == "null"
             and scope.get("method") == "GET"

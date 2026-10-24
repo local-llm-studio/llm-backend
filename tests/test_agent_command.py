@@ -1,4 +1,4 @@
-"""run_command (Phase 6 step 5): off by default, no shell, denylist, timeout, output cap,
+"""run_command: off by default, no shell, denylist, timeout, output cap,
 and Stop kills the whole process tree."""
 
 import asyncio

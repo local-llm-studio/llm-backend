@@ -1,4 +1,4 @@
-"""Context compaction in tasks (Phase 10 item 75; threat model T-3)."""
+"""Context compaction in tasks (threat model T-3)."""
 
 from app.agent import compact
 

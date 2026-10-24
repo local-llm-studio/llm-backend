@@ -1,4 +1,4 @@
-"""Canvas (PHASE12.md item 96): a document or code being edited beside a chat, with versions.
+"""Canvas: a document or code being edited beside a chat, with versions.
 
 Revision ID: 0030
 Revises: 0029

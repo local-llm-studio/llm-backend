@@ -1,4 +1,4 @@
-"""In-app training (PHASE9.md item 56): start, follow and stop the one training job, check the
+"""In-app training: start, follow and stop the one training job, check the
 training environment, and list an AI's runs. The work is done by services/training.py."""
 
 import asyncio
@@ -40,12 +40,12 @@ class TrainBody(BaseModel):
     from_run: str | None = None  # start from this finished run's adapter (train it further)
     # the risks shown before training were read and accepted ("start anyway")
     confirm_risks: bool = False
-    # Phase 15: "dpo" learns from the Review page's corrected answers (which answer is better)
+    # "dpo" learns from the Review page's corrected answers (which answer is better)
     method: str = Field(default="sft", pattern="^(sft|dpo)$")
     beta: float = Field(default=0.1, gt=0, le=1)
-    # Phase 16: the GGUF quantization of the exported model
+    # The GGUF quantization of the exported model
     quant: str = Field(default="q4_k_m", pattern="^(q4_k_m|q5_k_m|q8_0|f16)$")
-    # Phase 16: share of general "replay" rows in the train split (0, 10% or 20%; SFT only)
+    # Share of general "replay" rows in the train split (0, 10% or 20%; SFT only)
     general_mix: float = Field(default=0.0, ge=0, le=0.2)
 
 
@@ -112,7 +112,7 @@ async def doctor(session: SessionDep) -> dict:
 def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, Any]:
     """The run's risks, from the AI's data and the form (a resumed run continues: none)."""
     folder = Path(profile.folder)
-    machine = training_machine.machine_risks(folder)  # Phase 15 (T7): disk, power, GPU users
+    machine = training_machine.machine_risks(folder)  # disk, power, GPU users
     if body.resume_run:
         return {"risks": machine}
     values = settings_router.read_all(session)
@@ -133,7 +133,7 @@ def _risks(session: Session, profile: AIProfile, body: TrainBody) -> dict[str, A
         max_passes=float(values["training.max_passes"]),
         from_run_loss=from_loss,
     )
-    # Phase 15: settings that usually suit this data on this card (the form can take them)
+    # Settings that usually suit this data on this card (the form can take them)
     gpu = system.gpu_info()
     vram = gpu["vram_total_bytes"] / 1024**3 if gpu.get("status") == "ok" else None
     base = training_catalog.find(body.base_model)
@@ -205,7 +205,7 @@ class ForgetBody(BaseModel):
 
 @router.post("/api/myai/{ai_id}/runs/{run}/forgetting")
 async def forgetting_check(ai_id: str, run: str, body: ForgetBody, request: Request, session: SessionDep) -> dict:
-    """Phase 15 (T4): the general set on what this run made and on what it is compared with."""
+    """The general set on what this run made and on what it is compared with."""
     from ..models import EvalRun
     from ..providers import PROVIDERS
     from ..services import forgetting
@@ -336,7 +336,7 @@ def setup_status(request: Request, session: SessionDep) -> dict:
         "base_python": setup_tasks.python_spec(),
         "tools_folder": str(service.tools_root()),
         "git": shutil.which("git") is not None,
-        # Phase 17: the CUDA build that suits this card (RTX 50 needs cu128)
+        # The CUDA build that suits this card (the newest cards need cu128)
         "cuda_suggested": setup_tasks.suggest_cuda(system.gpu_capability()),
         "task": task.to_dict() if task else None,
     }
@@ -368,7 +368,7 @@ class NoteBody(BaseModel):
 
 @router.put("/api/myai/{ai_id}/runs/{run}/note")
 def put_note(ai_id: str, run: str, body: NoteBody, session: SessionDep) -> dict:
-    """Experiment log (Phase 15, T5): the user's note on a run (what changed, expected, happened)."""
+    """Experiment log: the user's note on a run (what changed, expected, happened)."""
     profile = _profile(session, ai_id)
     service.write_note(Path(profile.folder), run, body.note)
     return {"run": run, "note": body.note}
@@ -469,7 +469,7 @@ async def delete_run(ai_id: str, run: str, request: Request, session: SessionDep
     return {"deleted": run, "bytes": freed, "chats_moved": moved}
 
 
-# --- Phase 15: training data written by a bigger model (drafts the user accepts one by one) ---
+# --- Training data written by a bigger model (drafts the user accepts one by one) ------------
 
 
 class GenerateBody(BaseModel):
@@ -550,7 +550,7 @@ def reject_draft(ai_id: str, draft_id: str, request: Request, session: SessionDe
     return list_drafts(ai_id, request, session)
 
 
-# --- Phase 16 item 131: general data mix ("replay") ---------------------------------------------
+# --- General data mix ("replay") ---------------------------------------------------------------
 
 
 def _mix(request: Request):

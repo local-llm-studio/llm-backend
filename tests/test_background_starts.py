@@ -1,5 +1,5 @@
-"""Background jobs started from HTTP routes really start (found 2026-10-17: a plain `def` route
-runs in a worker thread with no event loop, so asyncio.create_task failed and the job stayed
+"""Background jobs started from HTTP routes really start (a plain `def` route
+runs in a worker thread with no event loop, so asyncio.create_task fails and the job stays
 "downloading" or "running" forever)."""
 
 import time

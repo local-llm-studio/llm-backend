@@ -1,4 +1,4 @@
-"""Usage stats (Phase 7 item 35)."""
+"""Usage stats."""
 
 from datetime import UTC, datetime
 

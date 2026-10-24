@@ -1,4 +1,4 @@
-"""The example bank switch per AI (Phase 16 item 130): on by default.
+"""The example bank switch per AI: on by default.
 
 Revision ID: 0039
 Revises: 0038

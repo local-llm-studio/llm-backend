@@ -1,8 +1,8 @@
-"""Video from text or a picture (Phase 14 item 118), on this PC.
+"""Video from text or a picture, on this PC.
 
 - Model: Wan 2.2 TI2V-5B (Wan-AI, Apache-2.0), diffusers format, pinned to one revision; text to
   video and picture to video, 1280x704 at 24 frames a second, up to 5 seconds. About 34 GB.
-- Libraries: PyTorch with CUDA 12.8 (RTX 50 cards need it) and diffusers, installed with pip into
+- Libraries: PyTorch with CUDA 12.8 (compute capability 12.x needs it) and diffusers, installed with pip into
   DATA_DIR/video/site, never into the app's own Python (whose PyTorch is the CPU build for voice).
 - A video runs in its own process (app/video_worker.py) with that folder first on the path, one at
   a time, with a time limit; its progress lines update the row. The chat models are taken out of
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 MODEL = {
     "repo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
-    "revision": "b8fff7315c768468a5333511427288870b2e9635",  # checked 2026-10-19
+    "revision": "b8fff7315c768468a5333511427288870b2e9635",
     "license": "Apache-2.0",
     "bytes": 34_210_000_000,
     "patterns": ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*", "transformer/*", "vae/*"],
@@ -85,10 +85,10 @@ def model_installed(data_dir: Path) -> bool:
     return (model_dir(data_dir) / ".lls-complete").is_file()
 
 
-# What the model needs (Phase 14, asked 2026-10-19: check the PC before suggesting the download).
+# What the model needs (the PC is checked before the download is suggested).
 # VRAM: the 5B model in bfloat16 with CPU offload; below 12 GB it does not fit at all. RAM: the parts
 # waiting on the CPU (text encoder, transformer) need room. These are estimates from the model's
-# size, not measured here (the development laptop cannot run it).
+# size, not measured here.
 NEED_VRAM_GB = 16
 MIN_VRAM_GB = 12
 NEED_RAM_GB = 32
@@ -179,7 +179,7 @@ def _no_window() -> int:
 
 
 class VideoSetup:
-    """Libraries, then the model, in a background thread (the user asked on the Video page)."""
+    """Libraries, then the model, in a background thread (started from the Video page)."""
 
     def __init__(self, data_dir: Path, runner: Callable[[list[str], dict, str | None, int], int] | None = None):
         self.data_dir = data_dir

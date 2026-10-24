@@ -1,4 +1,4 @@
-"""SQLModel tables for every phase. Alembic migrations are the source of truth for the
+"""SQLModel tables for the whole app. Alembic migrations are the source of truth for the
 schema (including CHECK constraints, FTS tables and triggers); these classes mirror it.
 
 Messages form a tree: parent_id points to the previous message, siblings share a parent.
@@ -44,11 +44,11 @@ class Chat(SQLModel, table=True):
     pinned: bool = False
     use_corrections: bool = True
     use_knowledge: bool = False  # add excerpts from the user's documents (Knowledge page)
-    temporary: bool = False  # Phase 12: not listed, searched or saved to files; no memories; deleted on leave
-    use_web: bool = True  # Phase 11: the model may search the web before answering (pages are untrusted)
-    agent_mode: bool = False  # Phase 6: the model may propose tool calls (off by default)
-    use_memory: bool = True  # Phase 7: enabled memories go into the system prompt
-    pivot_lang: str = ""  # Phase 7: '' off, 'en' or 'th': Lao goes through this language
+    temporary: bool = False  # not listed, searched or saved to files; no memories; deleted on leave
+    use_web: bool = True  # the model may search the web before answering (pages are untrusted)
+    agent_mode: bool = False  # the model may propose tool calls (off by default)
+    use_memory: bool = True  # enabled memories go into the system prompt
+    pivot_lang: str = ""  # '' off, 'en' or 'th': Lao goes through this language
     agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
     # My AI: the AI and the version this chat uses; while set, its settings are locked
     ai_id: str | None = None
@@ -64,17 +64,17 @@ class ChatFolder(SQLModel, table=True):
     __tablename__ = "chat_folders"
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
-    # Phase 11 projects: added to the system prompt of its chats; the Knowledge documents its
+    # projects: added to the system prompt of its chats; the Knowledge documents its
     # chats search (JSON list of ids; None: all documents)
     instructions: str = ""
     document_ids_json: str | None = None
-    # Phase 13 (T-20): a folder on this PC its Agent-mode chats may use, like an allowed folder
+    # T-20: a folder on this PC its Agent-mode chats may use, like an allowed folder
     root_path: str | None = None
     created_at: datetime = Field(default_factory=now)
 
 
 class Video(SQLModel, table=True):
-    """A video made on the Video page (Phase 14 item 118): queued, running, done or failed."""
+    """A video made on the Video page: queued, running, done or failed."""
 
     __tablename__ = "videos"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -96,7 +96,7 @@ class Video(SQLModel, table=True):
 
 
 class RemoteDevice(SQLModel, table=True):
-    """A phone paired over home Wi-Fi (Phase 14 item 115, T-21). Only the device key's SHA-256 is
+    """A phone paired over home Wi-Fi (T-21). Only the device key's SHA-256 is
     kept; removing the row signs the phone out at once."""
 
     __tablename__ = "remote_devices"
@@ -108,19 +108,19 @@ class RemoteDevice(SQLModel, table=True):
 
 
 class Prompt(SQLModel, table=True):
-    """A saved prompt (Phase 12 item 95): put into the message box with "/" or the Prompts button."""
+    """A saved prompt: put into the message box with "/" or the Prompts button."""
 
     __tablename__ = "prompts"
     id: str = Field(default_factory=new_id, primary_key=True)
     title: str
     text: str
-    plugin_id: str | None = Field(default=None, foreign_key="plugins.id")  # Phase 13: added by a plugin
+    plugin_id: str | None = Field(default=None, foreign_key="plugins.id")  # added by a plugin
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 
 
 class Plugin(SQLModel, table=True):
-    """Phase 13 item 102: a bundle of skills and saved prompts (nothing in it runs, T-19)."""
+    """A bundle of skills and saved prompts (nothing in it runs, T-19)."""
 
     __tablename__ = "plugins"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -135,7 +135,7 @@ class Plugin(SQLModel, table=True):
 
 
 class Skill(SQLModel, table=True):
-    """Phase 13 item 101: instructions the chat's model follows when the message fits them."""
+    """Instructions the chat's model follows when the message fits them."""
 
     __tablename__ = "skills"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -150,7 +150,7 @@ class Skill(SQLModel, table=True):
 
 
 class Canvas(SQLModel, table=True):
-    """Phase 12 item 96: a document or code edited beside a chat; versions_json is a list of
+    """A document or code edited beside a chat; versions_json is a list of
     {"text", "note", "created_at"} (the last one is current)."""
 
     __tablename__ = "canvases"
@@ -164,7 +164,7 @@ class Canvas(SQLModel, table=True):
 
 
 class Schedule(SQLModel, table=True):
-    """Phase 12 item 98: a prompt run hourly, daily or weekly into its own chat (local time)."""
+    """A prompt run hourly, daily or weekly into its own chat (local time)."""
 
     __tablename__ = "schedules"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -204,15 +204,15 @@ class Message(SQLModel, table=True):
     sources_json: str | None = None  # document excerpts given to the model for this reply
     input_source: str = "text"  # 'voice' when the user message came from speech
     memory_proposals: str | None = None  # facts the model suggested remembering (JSON list)
-    followups_json: str | None = None  # Phase 12: suggested next questions (JSON list)
-    skills_json: str | None = None  # Phase 13: the skill(s) used for this answer
+    followups_json: str | None = None  # suggested next questions (JSON list)
+    skills_json: str | None = None  # the skill(s) used for this answer
     pivot_json: str | None = None  # pivot translation: {"lang", "pivot"} or {"lang", "original"}
     reasoning: str | None = None  # the model's thinking before the answer; never sent back to it
     reasoning_ms: int | None = None  # first to last reasoning piece, measured
     first_token_ms: int | None = None  # request to the first piece (model load + reading the prompt)
-    load_ms: int | None = None  # Phase 13: loading the model, when the provider says (Ollama)
+    load_ms: int | None = None  # loading the model, when the provider says (Ollama)
     error_params_json: str | None = None  # the error's details (e.g. why a picture failed)
-    prompt_parts_json: str | None = None  # Phase 13: characters per part of the prompt, and what was cut
+    prompt_parts_json: str | None = None  # characters per part of the prompt, and what was cut
     created_at: datetime = Field(default_factory=now)
 
 
@@ -254,7 +254,7 @@ class SettingRow(SQLModel, table=True):
     value_json: str
 
 
-# Phase 5 (Knowledge page). Vectors live in DATA_DIR/knowledge/vectors.db (sqlite-vec).
+# Knowledge page. Vectors live in DATA_DIR/knowledge/vectors.db (sqlite-vec).
 class Document(SQLModel, table=True):
     __tablename__ = "documents"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -282,7 +282,7 @@ class Chunk(SQLModel, table=True):
     text: str
 
 
-# Phase 6 (agent). Audit log of every tool call.
+# Agent. Audit log of every tool call.
 class ToolCall(SQLModel, table=True):
     __tablename__ = "tool_calls"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -306,7 +306,7 @@ class ToolCall(SQLModel, table=True):
 
 
 class AgentSnapshot(SQLModel, table=True):
-    """Phase 10: what a finished T2 call changed, for undo. `stored` is the old content's file
+    """What a finished T2 call changed, for undo. `stored` is the old content's file
     under DATA_DIR/agent/snapshots (None: there was none, or it was pruned)."""
 
     __tablename__ = "agent_snapshots"
@@ -326,7 +326,7 @@ class AgentSnapshot(SQLModel, table=True):
 
 
 class AgentBenchRun(SQLModel, table=True):
-    """Phase 10: one model's readiness test (app/agent/bench_tasks.py)."""
+    """One model's readiness test (app/agent/bench_tasks.py)."""
 
     __tablename__ = "agent_bench_runs"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -342,7 +342,7 @@ class AgentBenchRun(SQLModel, table=True):
 
 
 class AgentTask(SQLModel, table=True):
-    """Phase 10: a long task in one folder. Its turns live in a hidden chat (kind 'compare')."""
+    """A long task in one folder. Its turns live in a hidden chat (kind 'compare')."""
 
     __tablename__ = "agent_tasks"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -365,7 +365,7 @@ class AgentTask(SQLModel, table=True):
 
 
 class AIProfile(SQLModel, table=True):
-    """My AI (PHASE9.md): one of the user's own models. `method` is how it is made: 'scratch'
+    """My AI: one of the user's own models. `method` is how it is made: 'scratch'
     (trained from zero), 'finetune' (from a downloaded base model) or 'distill' (a teacher AI
     helps). `folder` is its own folder (absolute), named by `slug`."""
 
@@ -382,7 +382,7 @@ class AIProfile(SQLModel, table=True):
     params_json: str = "{}"
     use_knowledge: bool = False
     use_memory: bool = True
-    example_bank: bool = True  # Phase 16: similar reviewed examples in its chats' prompts
+    example_bank: bool = True  # similar reviewed examples in its chats' prompts
     agent_mode: bool = False  # applied to a chat only while Agent mode is allowed
     pivot_lang: str = ""
     license_note: str = ""  # what the user wrote about the base / teacher licenses
@@ -395,7 +395,7 @@ class AIProfile(SQLModel, table=True):
 
 class AIVersion(SQLModel, table=True):
     """An immutable snapshot. kind 'config' = settings only; 'adapter' / 'merged' come from
-    training (Phase 9) with the file and its hash."""
+    training with the file and its hash."""
 
     __tablename__ = "ai_versions"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -410,7 +410,7 @@ class AIVersion(SQLModel, table=True):
 
 
 class Memory(SQLModel, table=True):
-    """A fact the user approved (Phase 7 item 36). `tags` is a JSON list of strings."""
+    """A fact the user approved. `tags` is a JSON list of strings."""
 
     __tablename__ = "memories"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -423,7 +423,7 @@ class Memory(SQLModel, table=True):
 
 
 class Attachment(SQLModel, table=True):
-    """A file or image added to a message (Phase 7 item 32). `path` is relative to DATA_DIR."""
+    """A file or image added to a message. `path` is relative to DATA_DIR."""
 
     __tablename__ = "attachments"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -438,13 +438,13 @@ class Attachment(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
-# Phase 7 item 34: evaluation suite.
+# Evaluation suite.
 class EvalSet(SQLModel, table=True):
     __tablename__ = "eval_sets"
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
     created_at: datetime = Field(default_factory=now)
-    # Phase 16 (T2): a locked set cannot be edited; "new version" copies it (version + 1)
+    # a locked set cannot be edited; "new version" copies it (version + 1)
     locked: bool = False
     version: int = 1
     parent_id: str | None = None
@@ -469,7 +469,7 @@ class EvalRun(SQLModel, table=True):
     models_json: str = "[]"  # [{"provider", "model"}]
     judge_json: str | None = None  # {"provider", "model"} or null
     pivot_lang: str = ""  # '' = direct; 'en' / 'th' = through the pivot translation
-    set_hash: str | None = None  # Phase 16: SHA-256 of the set's items when the run started
+    set_hash: str | None = None  # SHA-256 of the set's items when the run started
     status: str = "running"
     error_json: str | None = None
     started_at: datetime = Field(default_factory=now)
@@ -496,7 +496,7 @@ class EvalResult(SQLModel, table=True):
 
 
 class CerRun(SQLModel, table=True):
-    """Phase 17 item 137: one CER test of a speech model on a voice's accepted takes."""
+    """One CER test of a speech model on a voice's accepted takes."""
 
     __tablename__ = "cer_runs"
     id: str = Field(default_factory=new_id, primary_key=True)
@@ -514,7 +514,7 @@ class CerRun(SQLModel, table=True):
 
 
 class BlindSession(SQLModel, table=True):
-    """Phase 16 item 132: one person's blind A/B rating of an evaluation run. The seed fixes the
+    """One person's blind A/B rating of an evaluation run. The seed fixes the
     pairs' order and sides; model names are shown only after `finished_at` is set."""
 
     __tablename__ = "blind_sessions"

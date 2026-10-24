@@ -1,4 +1,4 @@
-"""Think first only when the question needs it (Phase 14, asked 2026-10-19).
+"""Think first only when the question needs it.
 
 A chat's Think setting is "off", "on" (no `think` param: the model's own way) or "auto". In "auto"
 the app decides for each question, before the reply, with a quick rule on the question itself (no

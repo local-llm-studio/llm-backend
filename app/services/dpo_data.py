@@ -1,4 +1,4 @@
-"""Preference pairs for DPO (Phase 15) from the Review page: a question, the answer the user wrote
+"""Preference pairs for DPO from the Review page: a question, the answer the user wrote
 as right ("chosen") and the model's original answer ("rejected"). Enabled corrections only, with
 the same best-effort redaction as the dataset export, and never a question from the AI's
 evaluation set. Written to <AI folder>/datasets/dpo.jsonl (and dpo_val.jsonl, a tenth of the pairs

@@ -1,4 +1,4 @@
-"""One written form for Lao spellings that look the same (Phase 17 item 138).
+"""One written form for Lao spellings that look the same.
 
 The same word is often typed in two ways that a reader does not tell apart but a model sees as
 different text: the older two-letter forms ຫລ / ຫນ / ຫມ against the single letters ຫຼ / ໜ / ໝ, and

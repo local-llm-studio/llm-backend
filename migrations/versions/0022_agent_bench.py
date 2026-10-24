@@ -1,4 +1,4 @@
-"""Agent readiness test runs (Phase 10 item 70).
+"""Agent readiness test runs.
 
 - agent_bench_runs: one model's run through the fixed tasks (app/agent/bench_tasks.py): status,
   passed / total, and each task's result (passed, why, steps, seconds, the answer's start).

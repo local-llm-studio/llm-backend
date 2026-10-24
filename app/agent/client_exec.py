@@ -1,4 +1,4 @@
-"""Tools that run in the open app (PHASE12.md item 97; threat model T-17).
+"""Tools that run in the open app (threat model T-17).
 
 `run_python` runs in the browser's Python sandbox. The agent loop sends the code to the app
 (SSE `tool_client_exec`) and waits here; the app posts the output back with the call's

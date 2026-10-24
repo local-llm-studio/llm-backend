@@ -1,4 +1,4 @@
-"""Web search in a chat (PHASE11.md items 83 and 84).
+"""Web search in a chat, and deep research.
 
 Only the search text leaves the PC: the chat's model writes it from the question, DuckDuckGo
 answers, and the first pages found are read (public http(s) addresses only, checked again after
@@ -228,7 +228,7 @@ def with_pages(history: list[dict], items: list[dict]) -> list[dict]:
     return [{"role": "system", "content": text}, *history]
 
 
-# --- Deep research (PHASE11.md item 84) ----------------------------------------------------
+# --- Deep research -------------------------------------------------------------------------
 
 RESEARCH_QUERIES = 4
 RESEARCH_RESULTS = 4  # results kept per search

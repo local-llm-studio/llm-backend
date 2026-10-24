@@ -1,4 +1,4 @@
-"""Agent mode over HTTP and the providers' tool-call streaming (Phase 6 step 1)."""
+"""Agent mode over HTTP and the providers' tool-call streaming."""
 
 import json
 import threading

@@ -1,4 +1,4 @@
-"""Voice Studio (VoiceStudio_1.md V2-V3): voices that belong to a named person with recorded
+"""Voice Studio: voices that belong to a named person with recorded
 consent, recording sessions (microphone and audio settings per sitting) and takes (one recorded
 sentence each, with its quality checks and review status). Files live in DATA_DIR/voices/<id>/.
 

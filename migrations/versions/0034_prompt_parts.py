@@ -1,4 +1,4 @@
-"""What each prompt was made of, and the model load time (PHASE13.md items 105-107).
+"""What each prompt was made of, and the model load time.
 
 Revision ID: 0034
 Revises: 0033

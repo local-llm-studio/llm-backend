@@ -1,4 +1,4 @@
-"""Image generation with stable-diffusion.cpp (PHASE12.md item 99)."""
+"""Image generation with stable-diffusion.cpp."""
 
 import hashlib
 import io

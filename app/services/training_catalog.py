@@ -1,9 +1,9 @@
 """Base models offered for training (My AI > Train). Each was checked to exist on Hugging Face
-(2026-10-09) with the license tag shown; the user still reads the license before downloading.
+with the license tag shown; the user still reads the license before downloading.
 
 `template` picks the chat markers so only the answers are learned (train_on_responses_only);
-None trains on the whole text. `params_b` is the size in billions of parameters; on 4 GB VRAM
-only the 0.5B model was measured (docs/TRAINING_EXPERIMENT.md), the rest is a rough guide.
+None trains on the whole text. `params_b` is the size in billions of parameters; only
+the 0.5B model was measured (docs/TRAINING_EXPERIMENT.md), the rest is a rough guide.
 """
 
 import json

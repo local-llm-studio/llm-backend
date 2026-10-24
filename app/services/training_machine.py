@@ -1,4 +1,4 @@
-"""Training on this PC (Phase 15, threat-free helpers; SupportTrainning_1.md T7 and suggestions).
+"""Training on this PC: machine checks, keeping awake and suggested settings.
 
 - Machine checks before a run: free disk on the AI's drive, mains power or battery, and what
   else holds graphics memory. They become risks in the run's check (training_risks).
@@ -82,7 +82,7 @@ def gpu_users(skip: set[int] | None = None) -> list[dict[str, Any]]:
 def vram_need_gb(params_b: float) -> float:
     """Rough graphics memory a 4-bit QLoRA run of this size needs (weights ~0.7 GB per billion
     parameters with the vision/embedding parts, plus ~1.5 GB for activations and the optimizer at
-    short lengths). Only the 0.5B model was measured on 4 GB; the rest is a rule of thumb."""
+    short lengths). Only the 0.5B model was measured; the rest is a rule of thumb."""
     return round(0.7 * params_b + 1.5, 1)
 
 

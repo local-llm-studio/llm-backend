@@ -18,9 +18,9 @@ from . import deps
 
 log = logging.getLogger(__name__)
 
-# tiny and base were dropped (2026-10-23): far too weak for Lao; small is the smallest offered
+# tiny and base are not offered: far too weak for Lao; small is the smallest offered
 WHISPER_SIZES = ("small", "medium", "large-v3", "lao-buzzasr")
-# Phase 17 item 136: Whisper large-v3 fine-tuned for Lao only (MIT, about 3.1 GB, Transformers
+# Whisper large-v3 fine-tuned for Lao only (MIT, about 3.1 GB, Transformers
 # format, so it runs through transformers instead of faster-whisper), pinned to the checked revision
 LAO_ASR_REPO = "BuzzASR/lao"
 LAO_ASR_REVISION = "14f66e21cb0b75424281ffc22ae418b220d540bc"
@@ -38,7 +38,7 @@ def wake_size(models_root: Path, chosen: str) -> str:
 
 
 TTS_REPO = "facebook/mms-tts-lao"
-# Lao pivot translation (Phase 7 item 37): MADLAD-400-3B-MT, Apache-2.0, int8 CTranslate2
+# Lao pivot translation: MADLAD-400-3B-MT, Apache-2.0, int8 CTranslate2
 # conversion by Nextcloud, pinned to the revision that was checked (about 3.0 GB).
 TRANSLATE_REPO = "Nextcloud-AI/madlad400-3b-mt-ct2-int8"
 TRANSLATE_REVISION = "aa32bbdeba7880eff2096ec044cb155a340a9400"

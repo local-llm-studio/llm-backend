@@ -1,4 +1,4 @@
-"""Projects: a chat folder's instructions and chosen documents (PHASE11.md item 86)."""
+"""Projects: a chat folder's instructions and chosen documents."""
 
 import json
 
@@ -108,7 +108,7 @@ def test_budget_follows_the_context():
     assert whole.budget(1_000_000) == whole.MAX_CHARS
 
 
-# --- Phase 13 (T-20): a project's live folder for Agent mode -----------------------------
+# --- A project's live folder for Agent mode (T-20) -----------------------------
 
 
 def _allow_tmp(client, tmp_path):

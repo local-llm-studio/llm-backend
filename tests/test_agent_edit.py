@@ -1,4 +1,4 @@
-"""edit_file (Phase 10 item 72, threat model T-14): change part of a file the model read."""
+"""edit_file (threat model T-14): change part of a file the model read."""
 
 import hashlib
 from pathlib import Path

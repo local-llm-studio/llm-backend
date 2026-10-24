@@ -1,4 +1,4 @@
-"""Excel and PowerPoint text (PHASE12.md item 91)."""
+"""Excel and PowerPoint text."""
 
 import io
 import zipfile

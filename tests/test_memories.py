@@ -1,4 +1,4 @@
-"""Long-term memory (Phase 7 item 36)."""
+"""Long-term memory."""
 
 import json
 

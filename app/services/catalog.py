@@ -6,7 +6,7 @@ presses Search, a Hugging Face search of GGUF models.
 - LM Studio: GGUF repositories on Hugging Face, downloaded with
   POST /api/v1/models/download {"model": "https://huggingface.co/<repo>", "quantization"}.
 
-Both lists were checked on 2026-10-08: Ollama names and sizes against registry.ollama.ai, the
+Both lists were checked by hand: Ollama names and sizes against registry.ollama.ai, the
 Hugging Face repositories (Q4_K_M file size, license) against the Hugging Face API. Searching
 sends only the search words to huggingface.co, and only when the user presses Search.
 """
@@ -26,7 +26,7 @@ DEFAULT_QUANT = "Q4_K_M"
 # kind: chat | embedding. tags: tools, vision, th (strong Thai), sea (Southeast Asian incl. Lao),
 # multilingual, small, code (made for writing code). Sizes are the Q4_K_M file (vision models also
 # need a small mmproj file); `quant`: the file type when a repository has no Q4_K_M.
-# The coder models were checked on Hugging Face and Ollama on 2026-10-24.
+# The coder models were checked on Hugging Face and Ollama.
 LMSTUDIO = [
     {"repo": "Qwen/Qwen3-4B-GGUF", "name": "Qwen3 4B", "kind": "chat", "size": 2_497_280_256,
      "license": "apache-2.0", "tags": ["tools", "multilingual"]},
@@ -50,7 +50,7 @@ LMSTUDIO = [
      "size": 1_929_903_072, "license": None, "tags": ["code"]},
     {"repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "name": "Qwen2.5 Coder 7B", "kind": "chat",
      "size": 4_683_073_536, "license": "apache-2.0", "tags": ["code", "large"]},
-    # more, checked on Hugging Face on 2026-10-24 (size of the file that is downloaded)
+    # more, checked on Hugging Face (size of the file that is downloaded)
     {"repo": "Qwen/Qwen3-8B-GGUF", "name": "Qwen3 8B", "kind": "chat", "size": 5_027_783_488,
      "license": "apache-2.0", "tags": ["tools", "multilingual", "large"]},
     {"repo": "Qwen/Qwen3-14B-GGUF", "name": "Qwen3 14B", "kind": "chat", "size": 9_001_752_960,
@@ -114,7 +114,7 @@ OLLAMA = [
      "license": None, "tags": ["code"]},
     {"model": "qwen2.5-coder:7b", "name": "Qwen2.5 Coder 7B", "kind": "chat", "size": 4_683_087_561,
      "license": "apache-2.0", "tags": ["code", "large"]},
-    # more, checked in the Ollama library on 2026-10-24 (the whole download)
+    # more, checked in the Ollama library (the whole download)
     {"model": "qwen3:8b", "name": "Qwen3 8B", "kind": "chat", "size": 5_225_388_164,
      "license": "apache-2.0", "tags": ["tools", "multilingual", "large"]},
     {"model": "qwen3:14b", "name": "Qwen3 14B", "kind": "chat", "size": 9_276_198_565,

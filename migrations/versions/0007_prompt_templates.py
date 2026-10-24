@@ -1,4 +1,4 @@
-"""Prompt library (Phase 7 item 30): reusable system prompts with optional provider, model and
+"""Prompt library: reusable system prompts with optional provider, model and
 model settings.
 
 Revision ID: 0007

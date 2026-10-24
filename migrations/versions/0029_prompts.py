@@ -1,4 +1,4 @@
-"""Prompt library (PHASE12.md item 95): saved prompts the user puts in the message box.
+"""Prompt library: saved prompts the user puts in the message box.
 
 Revision ID: 0029
 Revises: 0028

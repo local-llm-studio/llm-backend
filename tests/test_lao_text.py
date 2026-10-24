@@ -1,4 +1,4 @@
-"""Phase 17 item 138: one written form for Lao spellings."""
+"""One written form for Lao spellings."""
 
 import json
 

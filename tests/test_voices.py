@@ -1,4 +1,4 @@
-"""Voice Studio V2: voices, consent and their folders."""
+"""Voice Studio: voices, consent and their folders."""
 
 import json
 from pathlib import Path
@@ -69,7 +69,7 @@ def test_rename_archive_and_ready_is_not_settable(client):
     r = client.patch(url, json={"name": "Renamed", "languages": ["lo", "th", "lo"], "status": "archived"}).json()
     assert r["name"] == "Renamed" and r["languages"] == ["lo", "th"] and r["status"] == "archived"
     assert client.patch(url, json={"status": "draft"}).json()["status"] == "draft"
-    assert client.patch(url, json={"status": "ready"}).status_code == 422  # needs a listening test (V6)
+    assert client.patch(url, json={"status": "ready"}).status_code == 422  # needs a listening test
     assert client.get("/api/voices").json()["items"][0]["name"] == "Renamed"
 
 
@@ -105,7 +105,7 @@ def test_a_folder_outside_the_voices_root_is_refused(client, tmp_path):
 
 
 def test_voice_folders_are_in_backups_only_when_asked(client, cfg):
-    """A voice is a named person's recordings: Phase 17 lets a backup carry them to a new PC, but
+    """A voice is a named person's recordings: a backup carries them to a new PC, but
     only when the user ticks it."""
     import zipfile
 

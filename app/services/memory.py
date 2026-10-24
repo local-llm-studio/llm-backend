@@ -1,4 +1,4 @@
-"""Long-term memory (Phase 7 item 36).
+"""Long-term memory.
 
 - The model may only *propose* a fact, by ending a reply with <remember>…</remember>. The tag is
   taken out of the saved answer and kept as a proposal; the user accepts or rejects it.

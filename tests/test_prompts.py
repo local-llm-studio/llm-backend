@@ -1,4 +1,4 @@
-"""Prompt library (PHASE12.md item 95)."""
+"""Prompt library."""
 
 
 def test_prompts_are_saved_listed_by_title_changed_and_deleted(client):

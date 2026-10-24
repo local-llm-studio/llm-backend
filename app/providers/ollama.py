@@ -28,7 +28,7 @@ from .base import (
 
 class OllamaProvider(Provider):
     name = "ollama"
-    # Phase 13: sent as keep_alive with each chat (setting providers.ollama.keep_alive); None: Ollama's own 5m
+    # sent as keep_alive with each chat (setting providers.ollama.keep_alive); None: Ollama's own 5m
     keep_alive: str | None = None
 
     def capabilities(self) -> Capabilities:
@@ -78,7 +78,7 @@ class OllamaProvider(Provider):
         }
         body: dict = {"model": model, "messages": messages, "stream": True}
         if self.keep_alive:
-            body["keep_alive"] = self.keep_alive  # Phase 13: how long the model stays loaded after
+            body["keep_alive"] = self.keep_alive  # how long the model stays loaded after
         if options:
             body["options"] = options
         if params.think == "off":

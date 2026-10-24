@@ -1,4 +1,4 @@
-"""Attachments (Phase 7 item 32)."""
+"""Attachments."""
 
 import base64
 import json

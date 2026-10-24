@@ -1,4 +1,4 @@
-"""The Notion connector (PHASE12.md item 100; threat model T-16). Importing this module registers
+"""The Notion connector (threat model T-16). Importing this module registers
 its tools.
 
 Notion sees only the pages the user shared with their own internal integration. Reading is T1

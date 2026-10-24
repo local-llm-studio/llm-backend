@@ -1,4 +1,4 @@
-"""Evaluation suite (Phase 7 item 34).
+"""Evaluation suite.
 
 Sets of prompts (with optional reference answers, automatic checks, language and tags) are run
 against chosen models one at a time; every output is stored with latency and tokens/sec. The

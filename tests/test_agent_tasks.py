@@ -1,4 +1,4 @@
-"""Tasks (Phase 10 item 74, threat model T-8): long work in one folder, in the background."""
+"""Tasks (threat model T-8): long work in one folder, in the background."""
 
 import asyncio
 import json

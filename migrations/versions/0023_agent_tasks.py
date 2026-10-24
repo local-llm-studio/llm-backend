@@ -1,4 +1,4 @@
-"""Agent tasks (Phase 10 item 74): long multi-step work in one folder, like Claude Code.
+"""Agent tasks: long multi-step work in one folder.
 
 - agent_tasks: the goal, the folder (inside an allowed root), the model, status, the plan the
   model keeps (update_plan), steps used and the limits, the report (its last answer). Its turns

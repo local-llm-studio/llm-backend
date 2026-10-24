@@ -1,4 +1,4 @@
-"""update_plan (Phase 10 item 74): the model keeps its plan for a task as a checklist.
+"""update_plan: the model keeps its plan for a task as a checklist.
 
 T0, only offered in tasks (task_only), changes no file and does not taint the turn: what it
 stores is the model's own text, shown to the user on the Tasks page.

@@ -1,4 +1,4 @@
-"""Backup and restore routes (Phase 7 item 31). The work is in services/backup.py."""
+"""Backup and restore routes. The work is in services/backup.py."""
 
 import asyncio
 import logging
@@ -36,7 +36,7 @@ def _include(values: dict) -> list[str]:
 
 
 def _ais(session, values: dict) -> list[dict]:
-    """The My AI folders to include (Phase 17: to move to another PC)."""
+    """The My AI folders to include (to move to another PC)."""
     if not values.get("backup.include_myai"):
         return []
     from ..models import AIProfile
@@ -137,7 +137,7 @@ async def restore_backup(body: RestoreBody, request: Request, session: SessionDe
     finally:
         engine = init_engine(cfg.db_path)
     recover_interrupted(engine)
-    # Phase 17: the AI folders, at their old path when that drive exists here, else in this PC's
+    # The AI folders, at their old path when that drive exists here, else in this PC's
     # My AI folder; each AI's folder in the database follows
     from ..models import AIProfile
     from ..services import myai as myai_service

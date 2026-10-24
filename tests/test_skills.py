@@ -1,4 +1,4 @@
-"""Skills and plugins (PHASE13.md items 101-102; threat model T-19)."""
+"""Skills and plugins (threat model T-19)."""
 
 import io
 import json

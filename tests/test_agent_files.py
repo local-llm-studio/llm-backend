@@ -1,4 +1,4 @@
-"""T2 file tools and delete to the Recycle Bin (Phase 6 step 4)."""
+"""T2 file tools and delete to the Recycle Bin."""
 
 import sys
 from pathlib import Path

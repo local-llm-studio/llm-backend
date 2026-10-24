@@ -1,4 +1,4 @@
-"""The Notion connector (PHASE12.md item 100; threat model T-16)."""
+"""The Notion connector (threat model T-16)."""
 
 import json
 

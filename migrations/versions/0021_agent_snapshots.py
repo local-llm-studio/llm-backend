@@ -1,4 +1,4 @@
-"""Agent snapshots for undo (Phase 10 item 73, threat model T-11 / T-14).
+"""Agent snapshots for undo (threat model T-11 / T-14).
 
 - agent_snapshots: one row per finished T2 tool call (create/write/edit, copy, move/rename):
   what it changed, the old content's file under DATA_DIR/agent/snapshots (or NULL: there was

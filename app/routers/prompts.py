@@ -1,4 +1,4 @@
-"""Prompt library (PHASE12.md item 95): saved prompts, picked with "/" in the message box."""
+"""Prompt library: saved prompts, picked with "/" in the message box."""
 
 from datetime import datetime
 
@@ -44,7 +44,7 @@ def _get(session, prompt_id: str) -> Prompt:
 
 @router.get("/api/prompts")
 def list_prompts(session: SessionDep) -> list[dict]:
-    # Phase 13: prompts of a plugin that is switched off are hidden
+    # Prompts of a plugin that is switched off are hidden
     off = {p.id for p in session.exec(select(Plugin).where(Plugin.enabled == False))}  # noqa: E712
     rows = session.exec(select(Prompt).order_by(func.lower(Prompt.title)))
     return [_dict(p) for p in rows if p.plugin_id not in off]

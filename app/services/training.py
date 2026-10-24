@@ -1,4 +1,4 @@
-"""In-app training (PHASE9.md item 56): a launcher and monitor over the proven scripts in
+"""In-app training: a launcher and monitor over the proven scripts in
 llm-backend/training, not a new training engine.
 
 One job at a time, as child processes of the training environment's Python (.venv-train, or the
@@ -123,7 +123,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "adapter": adapter,
                 "from_run": config.get("from_run"),
                 "error": (job or {}).get("error"),
-                # Phase 15 experiment log (T5): what to compare between runs, and the user's note
+                # experiment log: what to compare between runs, and the user's note
                 "best": (result or {}).get("best"),
                 "method": config.get("method", "sft"),
                 "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
@@ -260,14 +260,14 @@ class TrainParams:
     from_run: str | None = None
     # learn only the answers: chat markers of the model family (training_catalog), or None
     responses_only: dict[str, str] | None = None
-    # Phase 15: "sft" (questions and answers) or "dpo" (which of two answers is better)
+    # "sft" (questions and answers) or "dpo" (which of two answers is better)
     method: str = "sft"
     beta: float = 0.1
-    # Phase 16: the GGUF the run is exported to (training/export.py QUANTS)
+    # the GGUF the run is exported to (training/export.py QUANTS)
     quant: str = "q4_k_m"
-    # Phase 16: share of general "replay" rows added to the train split (SFT only; services/general_mix)
+    # share of general "replay" rows added to the train split (SFT only; services/general_mix)
     general_mix: float = 0.0
-    # Phase 17: one written form for Lao spellings when the data is prepared (a setting)
+    # one written form for Lao spellings when the data is prepared (a setting)
     lao_normalize: bool = True
 
     def check(self) -> None:
@@ -439,7 +439,7 @@ class TrainingManager:
         run_dir = folder / "training" / job.run
         from .training_machine import keep_awake
 
-        keep_awake(True)  # Phase 15 (T7): no sleep in the middle of a run
+        keep_awake(True)  # no sleep in the middle of a run
         try:
             job.stage = "doctor"
             report = await self._script(job, python, ["training.doctor", "--out", str(folder)], want="doctor")
@@ -485,7 +485,7 @@ class TrainingManager:
                     config.update(method="dpo", beta=p.beta)
                 config["quant"] = p.quant
                 config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
-                # Phase 16 (T2): exactly which data this run trains on (files, rows, SHA-256)
+                # exactly which data this run trains on (files, rows, SHA-256)
                 config["data_snapshot"] = data_snapshot(folder, p.method)
                 if p.from_run:
                     # train further from that run's adapter (same base model, same LoRA rank)

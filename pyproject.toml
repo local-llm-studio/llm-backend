@@ -63,7 +63,7 @@ remote = [
 browser = [
   "playwright>=1.64",         # 1.64.0 on PyPI 2026-10-19; Apache-2.0
 ]
-dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "respx>=0.23", "ruff>=0.16"]
+dev = ["pytest>=9.0", "pytest-asyncio>=1.0", "pytest-xdist>=3.6", "respx>=0.23", "ruff>=0.16"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]

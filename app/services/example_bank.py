@@ -1,4 +1,4 @@
-"""Example bank (Phase 16 item 130, SupportTrainning_1.md T1): dynamic few-shot examples.
+"""Example bank: dynamic few-shot examples.
 
 A chat that uses one of My AIs gets, for each question, the most similar reviewed examples from
 that AI's training sources (datasets/source/*.jsonl: what the user added, accepted or exported from

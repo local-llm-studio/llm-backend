@@ -1,4 +1,4 @@
-"""Answer in the language of the question (Phase 13).
+"""Answer in the language of the question.
 
 Small models (gemma-4-e2b and the like) drift to English when the system prompt is long and in
 English, even when the user writes Thai or Lao. The script of the newest user message is easy to

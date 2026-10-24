@@ -1,4 +1,4 @@
-"""Scheduled prompts (PHASE12.md item 98): create, list, change, delete, run now."""
+"""Scheduled prompts: create, list, change, delete, run now."""
 
 import asyncio
 import re

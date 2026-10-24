@@ -134,7 +134,7 @@ def verdict(report: dict[str, Any]) -> list[dict[str, str]]:
     if cap and tuple(cap) < MIN_CAPABILITY:
         issues.append({"level": "fail", "code": "GPU_TOO_OLD"})
     elif cap and tor and tor.get("cuda_available") and not arch_supported(cap, tor.get("arch_list")):
-        # e.g. an RTX 50 card (sm_120) with a PyTorch built before CUDA 12.8: fails at the first step
+        # e.g. an sm_120 card with a PyTorch built before CUDA 12.8: fails at the first step
         issues.append({"level": "fail", "code": "CUDA_ARCH_UNSUPPORTED"})
     libs = report["libraries"]
     if not libs.get("torch"):

@@ -1,4 +1,4 @@
-"""Video (Phase 14 item 118): setup into its own folder, one video at a time, progress, the file."""
+"""Video: setup into its own folder, one video at a time, progress, the file."""
 
 import asyncio
 import json

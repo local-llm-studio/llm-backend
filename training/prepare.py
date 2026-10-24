@@ -15,12 +15,12 @@ sources, seed, problems found, languages by script).
          [--exclude eval.jsonl] [--val 0.1] [--test 0.1] [--seed 3407] [--max-chars 8000]
          [--mix general.jsonl --mix-share 0.1] [--no-lao-normalize]
 
---mix (Phase 16): general conversations the base model answered itself ("replay"). They are added
+--mix: general conversations the base model answered itself ("replay"). They are added
 to the train split only, as --mix-share of it, so the model keeps what it could already do; val
 and test stay the AI's own data.
 
 Lao text gets one written form (training/lao_text.py: ຫລ -> ຫຼ, ຫນ -> ໜ, ຫມ -> ໝ, ໍ + າ -> ຳ, no
-zero-width spaces) unless --no-lao-normalize; the card counts the spots changed (Phase 17).
+zero-width spaces) unless --no-lao-normalize; the card counts the spots changed.
 """
 
 import argparse
@@ -132,7 +132,7 @@ def split(records: list[dict[str, Any]], val: float, test: float, seed: int) -> 
     return {name: [r for k in ks for r in groups[k]] for name, ks in parts.items()}
 
 
-NEAR_DUPLICATE = 0.9  # character 3-gram Dice similarity of two questions (Phase 16, T2)
+NEAR_DUPLICATE = 0.9  # character 3-gram Dice similarity of two questions
 NEAR_MAX_PAIRS = 200_000_000  # train x test comparisons; past this the check is skipped and said so
 
 

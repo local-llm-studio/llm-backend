@@ -1,4 +1,4 @@
-"""Follow-up questions under an answer (PHASE12.md item 93): messages.followups_json.
+"""Follow-up questions under an answer: messages.followups_json.
 
 Revision ID: 0027
 Revises: 0026

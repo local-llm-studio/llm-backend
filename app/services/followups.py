@@ -1,4 +1,4 @@
-"""Follow-up questions under an answer (PHASE12.md item 93; setting chat.followups).
+"""Follow-up questions under an answer (setting chat.followups).
 
 After an answer the chat's model writes three short questions the user may want to ask next,
 in the user's language. Thinking is asked off (they are short), and a failure means no chips,

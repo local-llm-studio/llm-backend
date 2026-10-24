@@ -1,4 +1,4 @@
-"""Blind human rating (Phase 16 item 132, SupportTrainning_1.md T3): pairwise A/B votes.
+"""Blind human rating: pairwise A/B votes.
 
 A rating session takes one finished evaluation run with two or more models. Each question gives
 one pair per two models that both answered it; the pairs' order and which answer is A come from the

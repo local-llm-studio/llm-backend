@@ -1,4 +1,4 @@
-"""Long-term memory routes (Phase 7 item 36). Facts are created only by these routes, i.e. by
+"""Long-term memory routes. Facts are created only by these routes, i.e. by
 the user: typing one on the Memory page, or pressing Accept on a fact the model proposed."""
 
 import json

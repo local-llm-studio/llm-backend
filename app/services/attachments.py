@@ -1,4 +1,4 @@
-"""Attachments (Phase 7 item 32): images and documents added to a message.
+"""Attachments: images and documents added to a message.
 
 - The type comes from the file's content (magic bytes) for images and from a short allowlist
   of extensions for documents. SVG and HTML are never accepted (they can carry scripts).
@@ -90,7 +90,7 @@ def extract(ext: str, data: bytes) -> str:
 
 
 def image_text(data: bytes) -> str | None:
-    """Phase 14 item 114: the text in an attached image, by OCR when it is set up (else None).
+    """The text in an attached image, by OCR when it is set up (else None).
     Models that cannot see images get it instead of the picture; a failure only means no text."""
     from . import ocr
 

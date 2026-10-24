@@ -1,4 +1,4 @@
-"""Canvas (PHASE12.md item 96): edit a code block or an answer beside the chat, with versions.
+"""Canvas: edit a code block or an answer beside the chat, with versions.
 
 "Ask AI to change…" sends the current text and the instruction to the chat's model, which writes
 the whole new version; it becomes the next version. Every version can be opened again.

@@ -1,4 +1,4 @@
-"""A project's own documents in full, when they fit (like Claude's projects).
+"""A project's own documents in full, when they fit.
 
 A project that chose its documents (`document_ids`) gets their whole text with every question
 while it fits a share of the chat's context; larger projects fall back to searching excerpts.

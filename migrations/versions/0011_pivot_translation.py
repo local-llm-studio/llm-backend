@@ -1,4 +1,4 @@
-"""Lao pivot translation (Phase 7 item 37).
+"""Lao pivot translation.
 
 - chats.pivot_lang: '' (off), 'en' or 'th'.
 - messages.pivot_json: both texts of a translated turn. A user message keeps

@@ -1,4 +1,4 @@
-"""Usage stats (Phase 7 item 35), built only from what the chats already store.
+"""Usage stats, built only from what the chats already store.
 
 Per model and per day: replies, token counts, average tokens/sec and duration, errors. Nothing
 new is recorded for this page. "Clear stats" blanks the timing and token columns of replies;

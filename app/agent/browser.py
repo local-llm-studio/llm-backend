@@ -1,4 +1,4 @@
-"""Agent browser (Phase 14 item 116, threat model T-22): the agent opens pages, reads them, clicks
+"""Agent browser (threat model T-22): the agent opens pages, reads them, clicks
 and types, in Playwright's Chromium.
 
 - Its own browser, headless, with a fresh context per chat (no saved logins, no cookies from the

@@ -1,4 +1,4 @@
-"""Temporary chats (PHASE12.md item 94)."""
+"""Temporary chats."""
 
 import json
 
@@ -54,7 +54,7 @@ def test_temporary_chats_are_gone_after_a_restart(cfg):
 
 
 def test_a_temporary_chat_can_be_kept_but_a_normal_one_never_becomes_temporary(client):
-    """Phase 14 (Look): "Keep in chats" turns the temporary Look chat into a normal one."""
+    """The "Keep in chats" action turns the temporary Look chat into a normal one."""
     chat = client.post("/api/chats", json={"temporary": True}).json()
     assert all(c["id"] != chat["id"] for c in client.get("/api/chats").json())
     kept = client.patch(f"/api/chats/{chat['id']}", json={"keep": True, "title": "Look"}).json()

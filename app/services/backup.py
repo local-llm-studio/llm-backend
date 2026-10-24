@@ -1,12 +1,12 @@
-"""Backup and restore (Phase 7 item 31).
+"""Backup and restore.
 
 A backup is one zip:
 - manifest.json: format, app version, Alembic revision, row counts, what is included.
 - app.db: a consistent snapshot made with SQLite's backup API, so it can be taken while the app
   runs. Every table is in it: chats, settings (Agent allowlists and policies too), corrections,
   and the later tables (memories, evaluations, attachments metadata).
-- Optional folders: chat_logs/, knowledge/ (documents and vectors), attachments/, and (Phase 17,
-  to move to another PC) voices/ (Voice Studio: takes, consent files, voice models), images/.
+- Optional folders: chat_logs/, knowledge/ (documents and vectors), attachments/, and (to move
+  to another PC) voices/ (Voice Studio: takes, consent files, voice models), images/.
 - Optional myai/<folder>/: each My AI's own folder (it lives outside DATA_DIR): data, runs,
   adapters, notes, version records. Checkpoints are left out (they only resume a stopped run);
   the GGUF model files only when asked (they are large).

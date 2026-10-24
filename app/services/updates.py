@@ -1,4 +1,4 @@
-"""Update check (Phase 7, after item 33). Off by default.
+"""Update check. Off by default.
 
 When the user turns it on, the app asks one release feed (GitHub Releases API by default) for the
 latest version. The request carries only the app version (in the User-Agent); no cookies, no IDs.

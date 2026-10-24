@@ -1,4 +1,4 @@
-"""Snapshots and undo of T2 calls (Phase 10 item 73; threat model T-11, T-14)."""
+"""Snapshots and undo of T2 calls (threat model T-11, T-14)."""
 
 from pathlib import Path
 

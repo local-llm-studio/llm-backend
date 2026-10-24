@@ -157,7 +157,7 @@ def test_unsloth_is_imported_before_transformers_and_trl():
 def test_bf16_only_where_it_is_native():
     from training.common import native_bf16
 
-    assert native_bf16((7, 5)) is False  # GTX 1650 Ti: torch may say True (emulation); train in fp16
+    assert native_bf16((7, 5)) is False  # compute capability 7.5: torch may say True (emulation); train in fp16
     assert native_bf16([8, 6]) is True and native_bf16(None) is False
 
 
@@ -182,9 +182,9 @@ def test_find_quantize_takes_the_program_not_its_dll(tmp_path):
 def test_mixed_precision_follows_how_the_model_was_loaded():
     from training.train_sft import mixed_precision
 
-    assert mixed_precision("torch.float32", False) == (False, False, "fp32")  # Gemma 3 on a GTX 16xx
-    assert mixed_precision("torch.float16", False) == (True, False, "fp16")  # Qwen on a GTX 16xx
-    assert mixed_precision("torch.bfloat16", True) == (False, True, "bf16")  # an RTX 30xx or newer
+    assert mixed_precision("torch.float32", False) == (False, False, "fp32")  # Gemma 3 on a compute capability 7.5 card
+    assert mixed_precision("torch.float16", False) == (True, False, "fp16")  # Qwen on a compute capability 7.5 card
+    assert mixed_precision("torch.bfloat16", True) == (False, True, "bf16")  # compute capability 8.0 or newer
 
 
 def test_downloaded_chat_models_are_found_in_the_hugging_face_cache(tmp_path):

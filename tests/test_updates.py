@@ -1,4 +1,4 @@
-"""Update check (Phase 7): off by default, only the version is sent, SHA-256 verified, no silent install."""
+"""Update check: off by default, only the version is sent, SHA-256 verified, no silent install."""
 
 import hashlib
 import time

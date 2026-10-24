@@ -1,4 +1,4 @@
-"""Backup and restore (Phase 7 item 31)."""
+"""Backup and restore."""
 
 import io
 import json
@@ -133,7 +133,7 @@ def test_settings_and_schedule(client, cfg, tmp_path):
     assert backup_router.run_schedule_once(app, start + timedelta(days=30)) is None
 
 
-# --- Phase 17 item 133: moving to another PC ---------------------------------------------------
+# --- Moving to another PC ---------------------------------------------------
 
 
 def _ai(client, cfg, tmp_path):

@@ -1,4 +1,4 @@
-"""Voice Studio V3: the script bank (sentence lists, statistics, Lao approval)."""
+"""Voice Studio: the script bank (sentence lists, statistics, Lao approval)."""
 
 from pathlib import Path
 

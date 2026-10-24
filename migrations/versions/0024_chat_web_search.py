@@ -1,4 +1,4 @@
-"""Web search in a chat (PHASE11.md item 83): chats.use_web, off by default.
+"""Web search in a chat: chats.use_web, off by default.
 
 Revision ID: 0024
 Revises: 0023

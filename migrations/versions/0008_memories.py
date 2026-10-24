@@ -1,4 +1,4 @@
-"""Long-term memory (Phase 7 item 36): facts saved only with the user's approval.
+"""Long-term memory: facts saved only with the user's approval.
 
 - memories: the facts; `tags` is a JSON list.
 - chats.use_memory: per-chat switch (on by default).

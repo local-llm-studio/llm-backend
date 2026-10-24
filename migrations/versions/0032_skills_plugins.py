@@ -1,4 +1,4 @@
-"""Skills and plugins (PHASE13.md items 101-102; threat model T-19).
+"""Skills and plugins (threat model T-19).
 
 A skill is text (instructions) the chat's model may follow; a plugin is a bundle of skills and
 saved prompts. Nothing in either runs.

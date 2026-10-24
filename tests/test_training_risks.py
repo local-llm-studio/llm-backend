@@ -1,4 +1,4 @@
-"""Risks before training (PHASE9 item 56). The thresholds are heuristics; these tests pin the
+"""Risks before training. The thresholds are heuristics; these tests pin the
 rules, not a claim that the numbers are right for every dataset."""
 
 from app.services import training_risks as tr

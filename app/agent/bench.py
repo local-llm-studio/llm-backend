@@ -1,4 +1,4 @@
-"""The readiness test (Phase 10 item 70): run one model through the fixed tasks of bench_tasks.py.
+"""The readiness test: run one model through the fixed tasks of bench_tasks.py.
 
 Each task runs through the real agent loop in a fresh sandbox under DATA_DIR/agent/bench:
 - its own settings (config_override): the sandbox is the only allowed folder, T0 and T2 tools
@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 TASK_SECONDS = 300  # a task that takes longer fails ("timeout")
 TASK_STEPS = 12  # tool calls per task
-READY_RATIO = 0.8  # default share of tasks to pass for "ready" (a heuristic; a setting in item 76)
+READY_RATIO = 0.8  # default share of tasks to pass for "ready" (a heuristic; also a setting)
 
 
 def bench_tools() -> dict:

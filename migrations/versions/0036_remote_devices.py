@@ -1,4 +1,4 @@
-"""Phones paired over home Wi-Fi (Phase 14 item 115, threat model T-21): only the device key's hash.
+"""Phones paired over home Wi-Fi (threat model T-21): only the device key's hash.
 
 Revision ID: 0036
 Revises: 0035

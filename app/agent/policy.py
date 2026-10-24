@@ -51,7 +51,7 @@ def decide(tool: Tool, preview: dict, config: AgentConfig, grants: Grants, turn:
     if tool.tier == "T3":
         return ASK  # every time; there is no setting that changes this
     if tool.tier == "T0" and not tool.taints:
-        # Phase 10 update_plan: reads nothing and changes no file (the model's own checklist), so
+        # update_plan: reads nothing and changes no file (the model's own checklist), so
         # neither taint nor the T0 policy has anything to guard
         return ALLOW
     if grants.auto and tool.tier == "T0":

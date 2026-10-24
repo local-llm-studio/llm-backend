@@ -1,4 +1,4 @@
-"""Skills and plugins (PHASE13.md items 101-102; threat model T-19).
+"""Skills and plugins (threat model T-19).
 
 A skill is text: a SKILL.md with `name` and `description` in its front matter and instructions in
 its body. When a chat has enabled skills, one short call to the chat's own model picks the skill

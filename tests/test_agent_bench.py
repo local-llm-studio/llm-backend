@@ -1,4 +1,4 @@
-"""The readiness test runner (Phase 10 item 70) with a scripted model, through the real loop."""
+"""The readiness test runner with a scripted model, through the real loop."""
 
 import re
 from pathlib import Path

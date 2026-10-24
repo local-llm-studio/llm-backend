@@ -1,4 +1,4 @@
-"""Videos made on the Video page (Phase 14 item 118).
+"""Videos made on the Video page.
 
 Revision ID: 0037
 Revises: 0036

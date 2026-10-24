@@ -140,7 +140,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         from .routers.chats import delete_temporary
 
         with _Session(engine) as s:
-            delete_temporary(s)  # Phase 12: temporary chats never outlive the app
+            delete_temporary(s)  # temporary chats never outlive the app
         eval_service.mark_interrupted(engine)
         from .agent import bench as agent_bench
 
@@ -159,7 +159,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
 
         app.state.schedule_runs = set()  # Run now tasks, kept so they are not collected early
         schedule_task = asyncio.create_task(schedule_service.scheduled_prompts(app))
-        # Phase 14 item 115 (T-21): phone access, when it was left on
+        # T-21: phone access, when it was left on
         app.state.remote.port = int(_setting("remote.port"))
         if _setting("remote.enabled"):
             try:
@@ -237,7 +237,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.tts = LaoTTS(models_root)
     from .services.cer import CerRunner
 
-    app.state.cer = CerRunner(get_engine, app.state.whisper)  # Phase 17: CER on Voice Studio's takes
+    app.state.cer = CerRunner(get_engine, app.state.whisper)  # CER on Voice Studio's takes
     app.state.translator = Translator(models_root)
     # Voice Studio: engines in their own environments
     app.state.voice_engines = Engines(cfg.data_dir, device=lambda: _setting("voice.device"))
@@ -247,17 +247,17 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.ocr_path = lambda: _setting("ocr.tesseract_path")
     ocr_service.configure(cfg.data_dir, app.state.ocr_path)
     app.state.ocr_setup = ocr_service.OcrSetup(cfg.data_dir)
-    agent_browser.configure(cfg.data_dir)  # Phase 14 item 116 (T-22)
+    agent_browser.configure(cfg.data_dir)  # T-22
     app.state.chromium = agent_browser.ChromiumSetup(cfg.data_dir)
     from .services import video as video_service
 
-    app.state.video_setup = video_service.VideoSetup(cfg.data_dir)  # Phase 14 item 118
+    app.state.video_setup = video_service.VideoSetup(cfg.data_dir)
     from .services.teacher_data import TeacherData
 
-    app.state.teacher_data = TeacherData()  # Phase 15: drafts written by a bigger model
+    app.state.teacher_data = TeacherData()  # drafts written by a bigger model
     from .services.general_mix import GeneralMix
 
-    app.state.general_mix = GeneralMix()  # Phase 16: general "replay" rows against forgetting
+    app.state.general_mix = GeneralMix()  # general "replay" rows against forgetting
     app.state.videos = video_service.VideoJobs(cfg.data_dir, get_engine)
     app.state.updater = Updater(cfg.data_dir / "updates")
     app.state.update_release = None
@@ -295,8 +295,8 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(training.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)
-    app.include_router(blind.router)  # Phase 16 item 132
-    app.include_router(cer.router)  # Phase 17 item 137
+    app.include_router(blind.router)
+    app.include_router(cer.router)
     app.include_router(translate.router)
     app.include_router(extras.router)
     app.include_router(ocr_router.router)

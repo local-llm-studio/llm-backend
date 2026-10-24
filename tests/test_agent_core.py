@@ -1,4 +1,4 @@
-"""Agent core with fake tools only (Phase 6 step 1): policy, approvals, limits, audit, loop."""
+"""Agent core with fake tools only: policy, approvals, limits, audit, loop."""
 
 import asyncio
 import json

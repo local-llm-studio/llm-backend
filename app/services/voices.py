@@ -1,4 +1,4 @@
-"""Voice Studio (VoiceStudio_1.md): voice folders under DATA_DIR/voices/<id>/ and consent.
+"""Voice Studio: voice folders under DATA_DIR/voices/<id>/ and consent.
 
 A voice belongs to a named person. The user's own voice needs a confirmation; another person's
 voice needs that person's consent recorded here (name, date, a note and/or an attached file).
@@ -512,8 +512,8 @@ def add_script(
     reviewer: str,
     title: str = "",
 ) -> dict[str, Any]:
-    """Store a sentence list. A Lao list must come from the user or be approved by a Lao reader
-    (VoiceStudio_1.md): written_by_me approves it; otherwise a reviewer approves it later."""
+    """Store a sentence list. A Lao list must come from the user or be approved by a Lao reader:
+    written_by_me approves it; otherwise a reviewer approves it later."""
     name = name or new_script_name(data_dir, voice)
     if not LANG_OF_TAKE.fullmatch(language):
         raise AppError("VOICE_SCRIPT_INVALID", reason="language")

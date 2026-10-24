@@ -54,11 +54,11 @@ def _status(request: Request, cfg: agent_config.AgentConfig) -> dict:
         "approval_seconds": APPROVAL_SECONDS,
         "tools": [{"name": t.name, "tier": t.tier, "enabled": t.enabled(cfg)} for t in REGISTRY.values()],
         # Size of the tool descriptions sent with every Agent message (what the model must read
-        # first; with all tools this measured 5,945 characters, ~1,500 tokens).
+        # first).
         "tool_spec_chars": len(json.dumps([t.spec() for t in REGISTRY.values() if t.enabled(cfg)], ensure_ascii=False)),
         # The `agent` extra (send2trash) is needed for delete only.
         "extra": {"installed": has_send2trash(), "install_command": INSTALL_COMMAND},
-        # Phase 14 item 116 (T-22): Playwright and its Chromium for the agent's browser
+        # T-22: Playwright and its Chromium for the agent's browser
         "browser": request.app.state.chromium.as_dict(),
     }
 
@@ -70,7 +70,7 @@ def get_agent(request: Request, session: SessionDep) -> dict:
 
 @router.post("/api/agent/browser/install")
 def install_browser(request: Request, session: SessionDep) -> dict:
-    """Downloads Chromium with Playwright into DATA_DIR/agent/browser-bin (the user asked)."""
+    """Downloads Chromium with Playwright into DATA_DIR/agent/browser-bin, only when requested."""
     request.app.state.chromium.start()
     return _status(request, agent_config.read(session))
 
@@ -204,7 +204,7 @@ class BenchBody(BaseModel):
 @router.post("/api/agent/bench")
 # async: the background task needs the event loop (a plain def runs in a worker thread)
 async def start_bench(body: BenchBody, request: Request) -> dict:
-    """Run one model through the readiness test (Phase 10 item 70); one run at a time."""
+    """Run one model through the readiness test; one run at a time."""
     return {"id": request.app.state.bench.start(body.provider, body.model)}
 
 

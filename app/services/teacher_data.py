@@ -1,4 +1,4 @@
-"""Training data written by a bigger model (Phase 15; the "distillation" the big platforms offer).
+"""Training data written by a bigger model ("distillation").
 
 The user picks a chat model (the teacher: a bigger one than the AI being trained), a topic, how
 many conversations and the language. The teacher writes question-and-answer pairs in batches;

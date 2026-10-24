@@ -1,4 +1,4 @@
-"""OCR (Phase 14 item 114): scanned PDFs and photos of pages read by Tesseract on this PC."""
+"""OCR: scanned PDFs and photos of pages read by Tesseract on this PC."""
 
 import hashlib
 import io

@@ -1,4 +1,4 @@
-"""Lao pivot translation (Phase 7 item 37), with a fake translation model."""
+"""Lao pivot translation, with a fake translation model."""
 
 import json
 import time

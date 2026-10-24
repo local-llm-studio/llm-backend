@@ -36,7 +36,7 @@ class FolderPatch(BaseModel):
     instructions: str | None = Field(default=None, max_length=4000)
     document_ids: list[str] | None = Field(default=None, max_length=500)
     all_documents: bool | None = None  # True: back to every document
-    # Phase 13 (T-20): the project's folder on this PC for Agent mode; "" removes it
+    # T-20: the project's folder on this PC for Agent mode; "" removes it
     root_path: str | None = Field(default=None, max_length=1000)
 
     @field_validator("name")

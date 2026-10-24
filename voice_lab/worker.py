@@ -1,4 +1,4 @@
-"""A long-running speech engine for the app (Voice Studio V5/V7). The app starts it with the
+"""A long-running speech engine for the app (Voice Studio). The app starts it with the
 engine's own Python (its own virtual environment) and talks to it over stdin/stdout, one JSON
 object per line, so the engine's libraries never load into the app.
 

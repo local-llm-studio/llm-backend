@@ -28,7 +28,7 @@ def _not_admin(monkeypatch):
 
 
 def _train(ai_id, model="lao-helper:v1"):
-    """What Phase 9 training will add: a trained version and where it is deployed."""
+    """What training adds: a trained version and where it is deployed."""
     with Session(get_engine()) as s:
         top = max(v.version for v in service.versions(s, ai_id))
         config = {"deploy_provider": "ollama", "deploy_model": model}

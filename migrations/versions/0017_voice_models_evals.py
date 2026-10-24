@@ -1,4 +1,4 @@
-"""Voice Studio V5-V6: voice models (a reference clip for an engine, or later a fine-tuned model)
+"""Voice Studio: voice models (a reference clip for an engine, or later a fine-tuned model)
 and listening evaluations (blind sessions that compare a voice model with the current voice).
 
 Revision ID: 0017

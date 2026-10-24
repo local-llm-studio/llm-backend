@@ -1,4 +1,4 @@
-"""Every download can be cancelled, and what it left half-done is deleted (asked 2026-10-19)."""
+"""Every download can be cancelled, and what it left half-done is deleted."""
 
 import asyncio
 import hashlib

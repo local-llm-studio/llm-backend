@@ -1,4 +1,4 @@
-"""Risks of a training run, checked before it starts (PHASE9.md item 56: risk levels with plain
+"""Risks of a training run, checked before it starts (risk levels with plain
 explanations; "start anyway" for warnings, never for failed checks).
 
 The numbers that decide a level are heuristics, not measured truths: the record minimum and the

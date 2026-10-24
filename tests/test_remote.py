@@ -1,4 +1,4 @@
-"""Phone over home Wi-Fi (Phase 14 item 115, threat model T-21)."""
+"""Phone over home Wi-Fi (threat model T-21)."""
 
 import socket
 import time

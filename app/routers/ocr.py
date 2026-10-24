@@ -1,4 +1,4 @@
-"""OCR setup (Phase 14 item 114): status, language files, and opening the Tesseract installer."""
+"""OCR setup: status, language files, and opening the Tesseract installer."""
 
 from fastapi import APIRouter, Request
 

@@ -201,8 +201,8 @@ def _finish(
     if status == "complete" and not content.strip() and thought.get("reasoning", "").strip():
         # The whole reply came as "reasoning" and no answer: LM Studio treats a model whose chat
         # template supports thinking (e.g. one fine-tuned from a Thinking base) as thinking and puts
-        # everything into reasoning_content when the model never closes the block (seen 2026-10-16
-        # with my-ai run-006: content "", the answer in reasoning_content). That text is the answer.
+        # everything into reasoning_content when the model never closes the block (content
+        # "", the answer in reasoning_content). That text is the answer.
         content, thought = thought["reasoning"].strip(), {"reasoning": None, "reasoning_ms": None}
     fields = {
         "content": content,

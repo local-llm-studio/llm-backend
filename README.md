@@ -106,7 +106,7 @@ Only one instance runs at a time (`DATA_DIR\app.lock`). `GET /api/health` return
 
 ```bat
 cd llm-backend
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest -n auto
 .venv\Scripts\python -m ruff check .
 
 cd ..\llm-frontend

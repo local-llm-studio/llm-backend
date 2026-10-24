@@ -1,4 +1,4 @@
-"""Scheduled prompts (PHASE12.md item 98; threat model T-18).
+"""Scheduled prompts (threat model T-18).
 
 A due prompt is sent to its own chat through the app's own message route (in-process, the same
 way the app itself sends a message), so it gets the normal pipeline (answer style, web search

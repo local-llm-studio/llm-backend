@@ -1,4 +1,4 @@
-"""CER tests of speech models on Voice Studio's accepted takes (Phase 17 item 137).
+"""CER tests of speech models on Voice Studio's accepted takes.
 
 Revision ID: 0041
 Revises: 0040

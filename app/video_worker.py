@@ -1,4 +1,4 @@
-"""Video worker (Phase 14 item 118): runs in its own process with DATA_DIR/video/site first on the
+"""Video worker: runs in its own process with DATA_DIR/video/site first on the
 path (PyTorch with CUDA, diffusers), so the app's own Python stays small and its CPU PyTorch (voice)
 is not touched. The app starts it with a fixed argument list; the job comes as JSON on stdin.
 

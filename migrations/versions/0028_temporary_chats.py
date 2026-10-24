@@ -1,4 +1,4 @@
-"""Temporary chats (PHASE12.md item 94): chats.temporary.
+"""Temporary chats: chats.temporary.
 
 A temporary chat is not listed, searched or saved to files, uses no memories, and is deleted
 when the user leaves it and at app start.

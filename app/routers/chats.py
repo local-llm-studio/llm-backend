@@ -78,7 +78,7 @@ class ChatPatch(BaseModel):
     active_leaf_id: str | None = None
     ai_id: str | None = None  # My AI: use this AI (its latest version); null = back to a plain chat
     folder_id: str | None = None  # chat list folder; null = not in a folder
-    keep: bool | None = None  # Phase 14 (Look): a temporary chat becomes a normal one (never back)
+    keep: bool | None = None  # a temporary chat becomes a normal one (never back)
 
 
 class NewMessage(BaseModel):
@@ -86,14 +86,14 @@ class NewMessage(BaseModel):
     parent_id: str | None = None  # default: the chat's active leaf
     attachment_ids: list[str] = Field(default_factory=list, max_length=10)  # files from the composer
     source: Literal["text", "voice"] = "text"  # voice turns are treated more strictly in Agent mode
-    research: bool = False  # Phase 11 item 84: deep research (needs "Search the web" on)
+    research: bool = False  # deep research (needs "Search the web" on)
 
 
 def _clean_params(params: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     rules = {"temperature": (float, 0.0, 2.0), "max_tokens": (int, 1, 1_000_000), "num_ctx": (int, 256, 10_000_000)}
     for key, value in params.items():
-        if key == "think":  # "off", "auto" (Phase 14: the app decides per question), or none / "on"
+        if key == "think":  # "off", "auto" (the app decides per question), or none / "on"
             if value not in (None, "on", "auto", "off"):
                 raise AppError("INVALID_PARAM", key=key)
             if value in ("auto", "off"):
@@ -174,7 +174,7 @@ def put_tags(chat_id: str, body: TagsBody, session: SessionDep) -> dict:
 
 
 class NewChat(BaseModel):
-    temporary: bool = False  # Phase 12: a chat that leaves no trace
+    temporary: bool = False  # a chat that leaves no trace
 
 
 def delete_temporary(session, keep: str | None = None) -> int:
@@ -354,7 +354,7 @@ async def _research(provider, model, question: str, reply_id: str, sources: dict
 
 
 def _project(session, chat: Chat) -> ChatFolder | None:
-    """The chat's folder when it acts as a project (instructions, chosen documents or, Phase 13,
+    """The chat's folder when it acts as a project (instructions, chosen documents or
     a folder on this PC)."""
     if chat.kind != "chat" or not chat.folder_id:
         return None
@@ -460,7 +460,7 @@ async def _translate_back(engine, translator, reply_id: str, lang: str) -> dict:
 
 
 def _save_prompt_parts(engine, reply_id: str, info: dict, start: dict) -> None:
-    """Phase 13: what the prompt was made of, kept with the answer (and sent with "start")."""
+    """What the prompt was made of, kept with the answer (and sent with "start")."""
     with Session(engine) as s:
         msg = s.get(Message, reply_id)
         if msg:
@@ -528,7 +528,7 @@ def _start_reply(
     # Lao pivot translation: a Lao question goes to the model in English or Thai, and the answer
     # comes back translated to Lao (both texts are kept).
     pivot = {"lang": chat.pivot_lang if chat.kind == "chat" and translate_service.is_lao(parent.content) else ""}
-    project = _project(session, chat)  # Phase 11 item 86: the chat's folder as a project
+    project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
         system_prompt=_with_project(chat.system_prompt, project),
         summary=chat.summary,
@@ -536,7 +536,7 @@ def _start_reply(
     )
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
-    # Phase 16: a chat of one of My AIs gets the most similar reviewed examples of its data
+    # A chat of one of My AIs gets the most similar reviewed examples of its data
     bank_examples: list[dict] = []
     ai_profile = session.get(AIProfile, chat.ai_id) if chat.ai_id else None
     if ai_profile and ai_profile.example_bank and ai_profile.folder:
@@ -550,7 +550,7 @@ def _start_reply(
     facts = memories_router.enabled_facts(session) if want_memory else []
 
     def build_history() -> list[dict]:
-        # Phase 13: each part's size is recorded (shown under the answer), and reference text is
+        # Each part's size is recorded (shown under the answer), and reference text is
         # cut to what still fits the context when its size is known
         parts = dict.fromkeys(prompt_budget.PARTS, 0)
         recent = summaries.history_with_summary(snap_chat, snap_path)
@@ -599,7 +599,7 @@ def _start_reply(
                 pics = [(mime, attachment_service.b64(p)) for mime, p, _ in images if p.is_file()]
                 history[-1] = provider.user_message_with_images(history[-1]["content"], pics)
             else:
-                # Phase 14 item 114: the text read from the images by OCR, when there is some
+                # The text read from the images by OCR, when there is some
                 read = [(name, image_texts[name]) for _, _, name in images if image_texts.get(name)]
                 unread = [name for _, _, name in images if not image_texts.get(name)]
                 notes = []
@@ -627,7 +627,7 @@ def _start_reply(
     folder_mode = is_chat and not chat.agent_mode and project is not None and bool(project.root_path)
     want_agent = is_chat and (chat.agent_mode or folder_mode) and not is_remote(request)
     agent: dict = {"available": False, "reason": None}
-    # Phase 13: the skills this chat may use (name, description, body) and the one chosen
+    # The skills this chat may use (name, description, body) and the one chosen
     skill_rows = [(x.name, x.description, x.body) for x in skills_router.enabled_skills(session)] if is_chat else []
     skill: dict = {"name": None, "body": ""}
     ctx: dict = {"limit": None}  # the context size in tokens, when known (prepare)
@@ -658,7 +658,7 @@ def _start_reply(
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
-    # Phase 14: Think "auto" decides for this question (no extra model call)
+    # Think "auto" decides for this question (no extra model call)
     params.think = think_service.resolve(params.think, parent.content, voice)
     chat_id, reply_id, question, parent_id = chat.id, reply.id, parent.content, parent.id
     engine = get_engine()
@@ -707,14 +707,14 @@ def _start_reply(
             else:
                 sources.update(await _find_sources(engine, request.app.state.indexer, question, top_k, docs))
         if want_web and research_state["on"]:
-            # Phase 11 item 84: planned searches and notes from every page read; Stop works between steps
+            # Planned searches and notes from every page read; Stop works between steps
             research = _research(
                 provider, model, question, reply_id, sources, research_state, settings["web.research_pages"]
             )
             async for event in research:
                 yield event
         elif want_web:
-            # Phase 11 item 83: the model decides whether to search; only the search text leaves
+            # The model decides whether to search; only the search text leaves
             # the PC, and the pages are untrusted
             yield sse("searching_web", {})
             query = await web_service.make_query(provider, model, question)
@@ -951,7 +951,7 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
 
     path = chat_tree.path_to(session, msg.id)
     snap_path = [_snapshot(m) for m in path]
-    project = _project(session, chat)  # Phase 11 item 86: the chat's folder as a project
+    project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
         system_prompt=_with_project(chat.system_prompt, project),
         summary=chat.summary,

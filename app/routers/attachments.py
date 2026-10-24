@@ -1,4 +1,4 @@
-"""Attachment routes (Phase 7 item 32). The work is in services/attachments.py."""
+"""Attachment routes. The work is in services/attachments.py."""
 
 import logging
 from datetime import timedelta

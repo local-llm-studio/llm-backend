@@ -1,4 +1,4 @@
-"""What goes into a prompt, cutting reference text to the context, keep-alive (PHASE13.md 105-107)."""
+"""What goes into a prompt, cutting reference text to the context, keep-alive."""
 
 import json
 

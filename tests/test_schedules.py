@@ -1,4 +1,4 @@
-"""Scheduled prompts (PHASE12.md item 98; threat model T-18)."""
+"""Scheduled prompts (threat model T-18)."""
 
 import json
 from datetime import datetime

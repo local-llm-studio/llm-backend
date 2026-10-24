@@ -1,4 +1,4 @@
-"""Evaluation suite (Phase 7 item 34).
+"""Evaluation suite.
 
 - Automatic checks (contains, regex, exact) are hints. Regex patterns are short and checked for
   the usual catastrophic-backtracking shapes when saved, and run on a capped output.
@@ -85,7 +85,7 @@ class EvalRunner:
 
     def __init__(self, engine_fn, translator_fn=None):
         self._engine = engine_fn
-        self._translator = translator_fn  # Lao pivot runs (item 37)
+        self._translator = translator_fn  # Lao pivot runs
         self.progress: dict[str, dict] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 

@@ -1,4 +1,4 @@
-"""What goes into a prompt, and keeping reference text inside the context (Phase 13).
+"""What goes into a prompt, and keeping reference text inside the context.
 
 Every reply records how many characters each part of the prompt took (the chat's instructions,
 the conversation, attached files, memories, corrected answers, documents, web pages, the answer

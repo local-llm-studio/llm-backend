@@ -16,7 +16,7 @@ Store Python, it redirects `%APPDATA%` writes).
 ```bat
 .venv\Scripts\python -m app.main                 :: run (binds 127.0.0.1, port 8765 or next free)
 set DEV_ORIGIN=http://localhost:5173             :: needed before app.main when using the Vite dev server
-.venv\Scripts\python -m pytest -q                :: all tests
+.venv\Scripts\python -m pytest -q -n auto        :: all tests, in parallel (pytest-xdist)
 .venv\Scripts\python -m pytest tests/test_search.py::test_thai_lao_and_english_substrings -q
 .venv\Scripts\python -m ruff check . && .venv\Scripts\python -m ruff format --check .
 start.bat / start-hidden.vbs                     :: production launch (needs ../llm-frontend/dist)

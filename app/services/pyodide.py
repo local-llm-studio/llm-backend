@@ -1,4 +1,4 @@
-"""Python for "Run" in answers (PHASE11.md item 85): Pyodide 0.28.3, downloaded once.
+"""Python for "Run" in answers: Pyodide 0.28.3, downloaded once.
 
 The core files are pinned by SHA-256 here; the packages (numpy, pandas, matplotlib and what they
 need) are pinned by the package list, itself pinned. Every file is checked before it is kept, so

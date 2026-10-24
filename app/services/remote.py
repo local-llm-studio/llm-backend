@@ -1,4 +1,4 @@
-"""Phone over home Wi-Fi (Phase 14 item 115, threat model T-21).
+"""Phone over home Wi-Fi (threat model T-21).
 
 - Off by default (setting `remote.enabled`). When on, a second uvicorn server runs in the same
   event loop on the PC's home-network address (a private IPv4 address only), with HTTPS.

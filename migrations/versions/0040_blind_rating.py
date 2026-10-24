@@ -1,4 +1,4 @@
-"""Blind human rating sessions and their A/B votes (Phase 16 item 132).
+"""Blind human rating sessions and their A/B votes.
 
 Revision ID: 0040
 Revises: 0039

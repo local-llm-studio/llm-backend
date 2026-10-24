@@ -1,4 +1,4 @@
-"""Voice Studio V1 scripts: clip checks, output safety and the blind listening test (no engines)."""
+"""Voice lab scripts: clip checks, output safety and the blind listening test (no engines)."""
 
 import csv
 import json

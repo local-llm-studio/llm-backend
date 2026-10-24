@@ -316,7 +316,7 @@ def get_script(voice_id: str, name: str, request: Request, session: SessionDep) 
 
 @router.post("/api/voices/{voice_id}/scripts/{name}/approve")
 def approve_script(voice_id: str, name: str, body: ScriptApprove, request: Request, session: SessionDep) -> dict:
-    """A Lao reader checked the list (VoiceStudio_1.md: Lao scripts need a Lao reader)."""
+    """A Lao reader checked the list (Lao scripts need a Lao reader)."""
     voice = _get(session, voice_id)
     service.approve_script(_dir(request), voice, name, body.reviewer)
     return {"items": service.scripts(_dir(request), voice, _cps(session))}

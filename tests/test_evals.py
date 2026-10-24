@@ -1,4 +1,4 @@
-"""Evaluation suite (Phase 7 item 34)."""
+"""Evaluation suite."""
 
 import time
 

@@ -1,4 +1,4 @@
-"""Initial schema for all phases, FTS5 trigram search and sync triggers.
+"""Initial schema, FTS5 trigram search and sync triggers.
 
 Revision ID: 0001
 Revises:
@@ -63,7 +63,7 @@ TABLES = [
     )
     """,
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL)",
-    # Phase 5 (RAG)
+    # RAG
     """
     CREATE TABLE documents (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL, created_at DATETIME NOT NULL
@@ -78,7 +78,7 @@ TABLES = [
     )
     """,
     "CREATE INDEX ix_chunks_document_id ON chunks (document_id)",
-    # Phase 6 (agent audit log)
+    # agent audit log
     """
     CREATE TABLE tool_calls (
         id TEXT PRIMARY KEY,

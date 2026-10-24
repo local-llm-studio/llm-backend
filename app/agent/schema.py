@@ -38,7 +38,7 @@ def _check(name: str, value: Any, spec: dict) -> Any:
             raise _bad(name, "type")
         return [_check(name, v, spec["items"]) for v in value]
     elif kind == "object":
-        # nested objects (Phase 10 update_plan items): the same strict rules as the top level
+        # nested objects (update_plan items): the same strict rules as the top level
         if not isinstance(value, dict):
             raise _bad(name, "type")
         return validate(value, spec)

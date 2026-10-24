@@ -1,4 +1,4 @@
-"""Follow-up questions under an answer (PHASE12.md item 93)."""
+"""Follow-up questions under an answer."""
 
 import json
 

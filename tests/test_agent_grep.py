@@ -1,4 +1,4 @@
-"""grep_files (Phase 10 item 71): search text inside files, inside the allowed folders only."""
+"""grep_files: search text inside files, inside the allowed folders only."""
 
 import sys
 from pathlib import Path

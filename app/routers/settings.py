@@ -32,7 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "ui.chat_panel": True,
     "providers.ollama.base_url": "http://localhost:11434",
     "providers.lmstudio.base_url": "http://localhost:1234",
-    # Phase 13: how long Ollama keeps the chat model loaded after a reply (loading it again is slow)
+    # How long Ollama keeps the chat model loaded after a reply (loading it again is slow)
     "providers.ollama.keep_alive": "30m",
     "storage.save_to_files": True,
     "chat.last_system_prompt": "",
@@ -40,21 +40,21 @@ DEFAULTS: dict[str, Any] = {
     "chat.last_model": "",
     # name new chats with the model after the first reply
     "chat.auto_title": True,
-    # Phase 11: new chats start with "Search the web" on (the model decides per question)
+    # New chats start with "Search the web" on (the model decides per question)
     "chat.web_search": True,
     # how many web pages one answer reads, and a research report in all (Settings > General)
     "web.pages": 3,
     "web.research_pages": 8,
-    # Phase 13 (user's choice 2026-10-17): new chats answer at once and use no memories; only
+    # New chats answer at once and use no memories; only
     # web search is on. Each chat can still switch these in the message box.
-    # Phase 14: new chats think "auto" (only when the question needs it), "on" or "off"
+    # New chats think "auto" (only when the question needs it), "on" or "off"
     "chat.think_mode": "auto",
     "chat.use_memory": False,
     # how answers are laid out: "rich" (tables, lists, headings when they help) or "plain"
     "chat.answer_style": "rich",
-    # Phase 12: three suggested next questions under the last answer
+    # Three suggested next questions under the last answer
     "chat.followups": True,
-    # Phase 13: the model picks a fitting skill for each message (/name always works)
+    # The model picks a fitting skill for each message (/name always works)
     "skills.auto": True,
     # fold older messages into a summary when a chat nears the context limit
     "chat.auto_summarize": True,
@@ -83,9 +83,9 @@ DEFAULTS: dict[str, Any] = {
     # seeing each conversation more often than this is high risk (more than 3 is a warning)
     "training.min_records": 50,
     "training.max_passes": 10,
-    # Phase 15 forgetting check: a category that drops by more than this many points is flagged
+    # Forgetting check: a category that drops by more than this many points is flagged
     "training.forget_warn_points": 10,
-    # Phase 17: one written form for Lao spellings in the training data (training/lao_text.py)
+    # One written form for Lao spellings in the training data (training/lao_text.py)
     "training.lao_normalize": True,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
     "backup.folder": "",
@@ -94,7 +94,7 @@ DEFAULTS: dict[str, Any] = {
     "backup.include_chat_logs": True,
     "backup.include_knowledge": False,
     "backup.include_attachments": True,
-    # Phase 17 (to move to another PC): Voice Studio, generated images, My AI folders (+ GGUF files).
+    # To move to another PC: Voice Studio, generated images, My AI folders (+ GGUF files).
     # Voices are a named person's recordings: off unless the user ticks it (they were never backed up before)
     "backup.include_voices": False,
     "backup.include_images": False,
@@ -116,8 +116,8 @@ DEFAULTS: dict[str, Any] = {
     "voice.speed": 1.0,
     # Hands-free: turn off after this many minutes without speech (0 = never); talk over replies
     "voice.handsfree_idle_minutes": 10,
-    "voice.barge_in": True,  # Phase 14: talking over a reply stops it, like the big voice apps
-    # Phase 13 (rule V-1): listen for a wake phrase while the app runs; off until switched on,
+    "voice.barge_in": True,  # talking over a reply stops it
+    # Rule V-1: listen for a wake phrase while the app runs; off until switched on,
     # and it stays off after a restart
     "voice.wake_word": False,
     "voice.wake_phrase": "Hey",
@@ -125,10 +125,10 @@ DEFAULTS: dict[str, Any] = {
     "voice.wake_language": "auto",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
-    # Phase 14 item 115 (T-21): phone over home Wi-Fi; switched in Settings with /api/remote/start
+    # T-21: phone over home Wi-Fi; switched in Settings with /api/remote/start
     "remote.enabled": False,
     "remote.port": 8766,
-    # Phase 14 item 114: tesseract.exe when it is not in the usual folders ("" = look for it)
+    # tesseract.exe when it is not in the usual folders ("" = look for it)
     "ocr.tesseract_path": "",
     # Voice Studio take length checks (heuristics; a take outside them is flagged, never rejected)
     "voices.take_min_s": 1,
@@ -187,7 +187,7 @@ def read_all(session: Session) -> dict[str, Any]:
         if row.key in DEFAULTS:
             values[row.key] = json.loads(row.value_json)
         elif row.key == "chat.think_first":
-            old_think = json.loads(row.value_json)  # Phase 13's switch, before "auto" existed
+            old_think = json.loads(row.value_json)  # the old on/off switch, before "auto" existed
     if old_think is not None and "chat.think_mode" not in stored:
         # "always think" stays on; "answer at once" becomes auto, which still answers small talk at once
         values["chat.think_mode"] = "on" if old_think else "auto"

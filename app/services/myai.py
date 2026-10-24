@@ -1,4 +1,4 @@
-"""My AI (PHASE9.md): the user's own models, each with its own folder and immutable versions.
+"""My AI: the user's own models, each with its own folder and immutable versions.
 
 Folder rules (security):
 - One root: setting `myai.folder`, else LM Studio's models folder + /my-ai (LM Studio lists the
@@ -156,7 +156,7 @@ def unusable_reason(session: Session, profile: AIProfile) -> str | None:
 
 
 def latest_trained(session: Session, ai_id: str) -> AIVersion | None:
-    """The newest version that holds a trained model (Phase 9 adds them, with where it was
+    """The newest version that holds a trained model (training adds them, with where it was
     deployed: `deploy_provider` and `deploy_model` in its config)."""
     query = (
         select(AIVersion)
@@ -293,7 +293,7 @@ def remove_source(profile: AIProfile, file: str) -> None:
 
 def write_eval_exclude(session: Session, profile: AIProfile) -> Path | None:
     """The AI's evaluation set as eval/eval-set.jsonl, given to prepare as --exclude so its
-    questions are never trained on. Phase 15: the general set of the forgetting check too."""
+    questions are never trained on. The general set of the forgetting check too."""
     from .forgetting import general_prompts
 
     items = (

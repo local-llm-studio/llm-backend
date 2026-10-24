@@ -1,5 +1,5 @@
 """Remove the prompt library (system prompt templates): no longer used. "My AI" is rebuilt on its
-own tables later (PHASE9.md).
+own tables in 0014.
 
 Revision ID: 0013
 Revises: 0012

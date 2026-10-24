@@ -25,7 +25,7 @@ MAX_PROTECTED = 50
 POLICY_CHOICES = {"T0": ("ask", "auto"), "T1": ("ask", "chat"), "T2": ("ask", "chat_folder")}
 
 
-# integer settings and their ranges (max_steps is per chat turn; the others are Phase 10 tasks)
+# integer settings and their ranges (max_steps is per chat turn; the others are for tasks)
 TASK_LIMITS = {
     "max_steps": (1, 20),
     "max_task_steps": (1, 200),
@@ -43,9 +43,9 @@ class AgentConfig:
     max_steps: int = 8
     run_command: bool = False
     web_fetch: bool = False
-    # Phase 14 item 116 (threat model T-22): the agent's own browser; off until the user turns it on
+    # Threat model T-22: the agent's own browser; off until the user turns it on
     browser: bool = False
-    # Phase 10 tasks (threat model T-8): tool calls and minutes per task; the share of the
+    # Tasks (threat model T-8): tool calls and minutes per task; the share of the
     # readiness test a model must pass before tasks run on it (a heuristic)
     max_task_steps: int = 100
     max_task_minutes: int = 60
@@ -54,7 +54,7 @@ class AgentConfig:
     # leaves the backend: GET /api/agent shows only whether it is set.
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
-    # Phase 12 connectors (threat model T-16): a Notion internal integration token; never shown
+    # Connectors (threat model T-16): a Notion internal integration token; never shown
     notion_token: str = ""
     # protected folders (T-11): the user's own, and built-in ones turned off (never the locked ones)
     protected_extra: list[str] = field(default_factory=list)

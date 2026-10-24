@@ -1,4 +1,4 @@
-"""Path safety and the T0 / T1 tools (Phase 6 step 3)."""
+"""Path safety and the T0 / T1 tools."""
 
 import os
 import subprocess

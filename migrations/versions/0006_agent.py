@@ -1,4 +1,4 @@
-"""Agent mode (Phase 6): per-chat switch and grants, voice flag on messages, audit details.
+"""Agent mode: per-chat switch and grants, voice flag on messages, audit details.
 
 - chats.agent_mode: off by default; chats.agent_grants_json: "allow for this chat" choices.
 - messages.input_source: 'voice' turns are treated more strictly (docs/AGENT_THREAT_MODEL.md T-2).

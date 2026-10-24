@@ -1,4 +1,4 @@
-"""The wake phrase setting (PHASE13.md item 110, rule V-1)."""
+"""The wake phrase setting (rule V-1)."""
 
 
 def test_wake_word_is_off_by_default_and_the_phrase_is_checked(client):

@@ -1,4 +1,4 @@
-"""Image generation with stable-diffusion.cpp (PHASE12.md item 99).
+"""Image generation with stable-diffusion.cpp.
 
 Settings › System downloads the program (one pinned GitHub release, Vulkan build, which also has
 CPU backends) and one model (pinned Hugging Face file). Every file is checked by SHA-256 before it
@@ -206,7 +206,7 @@ def command(
     strength: float = 0.6,
 ) -> list[str]:
     m = MODELS[key]
-    # Phase 13: an edit starts from the earlier picture (image to image); strength is how much changes
+    # an edit starts from the earlier picture (image to image); strength is how much changes
     start = ["--init-img", str(init), "--strength", str(strength)] if init else []
     return [
         str(engine_dir(data_dir) / ENGINE["exe"]),

@@ -1,8 +1,8 @@
-"""CER on the user's own recordings (Phase 17 item 137).
+"""CER on the user's own recordings.
 
 Voice Studio's accepted takes are audio with the exact text that was read. A test transcribes each
 with a chosen speech model and compares: character error rate = edits (insertions, deletions,
-substitutions) / characters of the text. Both texts get the Lao normalization of item 138 first,
+substitutions) / characters of the text. Both texts get the Lao normalization (training.lao_text) first,
 then lower case, and spaces and punctuation are removed: Lao has no spaces between words, so where
 a model puts spaces is not an error, and word error rate would say little. One test at a time
 (it uses the speech model); results are kept in the database.

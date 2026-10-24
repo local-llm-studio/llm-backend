@@ -1,4 +1,4 @@
-"""Phase 17 item 134: the CUDA build suits the card, and a PyTorch without its kernels is caught."""
+"""The CUDA build suits the card, and a PyTorch without its kernels is caught."""
 
 from app.services import setup_tasks
 from training import doctor

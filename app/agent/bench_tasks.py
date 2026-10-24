@@ -1,4 +1,4 @@
-"""The readiness test's tasks (Phase 10 item 70). Each task puts files in a fresh sandbox folder,
+"""The readiness test's tasks. Each task puts files in a fresh sandbox folder,
 asks the model to do something there, and checks the result itself (files, then the answer).
 
 The tasks use the file tools only (T0 and T2): nothing opens apps or URLs, nothing is deleted,

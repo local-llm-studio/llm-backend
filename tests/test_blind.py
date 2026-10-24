@@ -1,4 +1,4 @@
-"""Blind human rating (Phase 16 item 132): hidden A/B pairs, votes, reveal, win rates, agreement."""
+"""Blind human rating: hidden A/B pairs, votes, reveal, win rates, agreement."""
 
 import pytest
 

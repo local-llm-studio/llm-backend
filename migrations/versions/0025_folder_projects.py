@@ -1,4 +1,4 @@
-"""Projects (PHASE11.md item 86): a chat folder's instructions and chosen Knowledge documents.
+"""Projects: a chat folder's instructions and chosen Knowledge documents.
 
 instructions: added to the system prompt of the folder's chats. document_ids_json: the documents
 its chats search when "Use my documents" is on (NULL: all documents).

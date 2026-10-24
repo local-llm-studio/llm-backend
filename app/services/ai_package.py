@@ -1,4 +1,4 @@
-"""One AI as one .zip, to move it to another PC (PHASE13.md item 109).
+"""One AI as one .zip, to move it to another PC.
 
 The package holds the AI's settings (manifest.json) and the files of its folder: training data,
 evaluation set, notes, the trained versions (version records and GGUF files) and, if asked,

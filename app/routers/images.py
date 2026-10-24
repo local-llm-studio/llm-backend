@@ -1,4 +1,4 @@
-"""Image generation (PHASE12.md item 99): setup in Settings, and pictures in a chat."""
+"""Image generation: setup in Settings, and pictures in a chat."""
 
 import json
 import logging
@@ -23,7 +23,7 @@ from .deps import SessionDep
 router = APIRouter()
 log = logging.getLogger(__name__)
 
-# Phase 13: the picture models understand English only, so a request in Lao or Thai is first
+# The picture models understand English only, so a request in Lao or Thai is first
 # turned into an English picture description by the chat's own model (on this PC).
 PROMPT_WRITER = (
     "Turn the user's request into a short English description of the picture for an image "
@@ -101,7 +101,7 @@ class ImageBody(BaseModel):
     size: int = 512
     steps: int = Field(default=0, ge=0, le=60)  # 0: the model's own default
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    # Phase 13: change an earlier picture of this chat (its attachment id) instead of starting anew
+    # Change an earlier picture of this chat (its attachment id) instead of starting anew
     edit_of: str | None = Field(default=None, max_length=64)
     strength: float = Field(default=0.6, ge=0.2, le=0.9)
 

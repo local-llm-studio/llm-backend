@@ -61,7 +61,7 @@ def ram_info() -> dict:
 
 
 def gpu_capability() -> tuple[int, int] | None:
-    """CUDA compute capability of the first NVIDIA GPU (e.g. (12, 0) for RTX 50), via NVML."""
+    """CUDA compute capability of the first NVIDIA GPU (e.g. (12, 0)), via NVML."""
     try:
         import pynvml
 

@@ -115,14 +115,14 @@ class AgentRun:
     read_hashes: dict[str, str] = field(default_factory=dict)
     # DATA_DIR/agent/snapshots: T2 changes are saved there for undo (None: no snapshots)
     snapshot_dir: Path | None = None
-    # Phase 10 readiness test: its own folders and policy instead of the user's settings; the
+    # Readiness test: its own folders and policy instead of the user's settings; the
     # user's master switch still applies (enabled is always read from the saved settings)
     config_override: agent_config.AgentConfig | None = None
-    # Phase 13 (T-20): the chat's project folder, one more allowed folder for this reply only
+    # T-20: the chat's project folder, one more allowed folder for this reply only
     extra_roots: list[str] = field(default_factory=list)
-    # Phase 10 tasks: fold older steps into a summary when the context nears its limit
+    # Tasks: fold older steps into a summary when the context nears its limit
     compact: bool = False
-    # Phase 12: where tools that run in the open app wait for it (None: no app, e.g. in tasks)
+    # Where tools that run in the open app wait for it (None: no app, e.g. in tasks)
     client_exec: "ClientExec | None" = None
     # T-20b: a project folder's chat with Agent mode off (FOLDER_TOOLS in extra_roots[0] only)
     folder_mode: bool = False
@@ -334,7 +334,7 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
             cfg, paths.effective_protected(run.protected, cfg), run.chat_id, preview, read_hashes=run.read_hashes
         )
         if tool.client_side:
-            # Phase 12 (T-17): the open app runs it and posts the output back with the nonce
+            # T-17: the open app runs it and posts the output back with the nonce
             if run.client_exec is None:
                 raise AppError("PYTHON_NO_BROWSER")
             nonce, future = run.client_exec.open(call_id)

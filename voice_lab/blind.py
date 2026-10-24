@@ -1,4 +1,4 @@
-"""Blind listening test for the V1 engine runs.
+"""Blind listening test for the engine runs.
 
   python -m voice_lab.blind pack --run <lab>/runs/mms --run <lab>/runs/sebridge-mid ... \
       --out <lab>/listening/session-1 --key <lab>/keys/session-1.json --seed 20261010 \

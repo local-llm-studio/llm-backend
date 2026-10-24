@@ -1,4 +1,4 @@
-"""Video page (Phase 14 item 118): setup, the list of videos, making one, its file."""
+"""Video page: setup, the list of videos, making one, its file."""
 
 import random
 
@@ -99,7 +99,7 @@ async def _english(session: Session, text: str) -> str:
 
 
 async def _unload_chat_models() -> None:
-    """A 16 GB card cannot hold a chat model and the video model together."""
+    """A typical GPU cannot hold a chat model and the video model together."""
     with Session(get_engine()) as s:
         providers = [get_provider(name, s) for name in PROVIDERS]
     for p in providers:

@@ -220,7 +220,7 @@ register(
 )
 
 
-# Phase 10: search inside files. Plain text only (no regular expressions, so a pattern cannot
+# Search inside files. Plain text only (no regular expressions, so a pattern cannot
 # make the search hang); case does not matter. Binary and large files are skipped.
 MAX_MATCHES = 200
 MAX_GREP_FILES = 2_000
@@ -777,9 +777,9 @@ register(
     )
 )
 
-from . import notion  # noqa: E402,F401 - registers the Notion tools (Phase 12 item 100)
+from . import notion  # noqa: E402,F401 - registers the Notion tools
 
-# --- run_python: the model runs Python in the browser sandbox (Phase 12 item 97, T-17) ------
+# --- run_python: the model runs Python in the browser sandbox (T-17) ----------------------
 
 # set at app start: whether Pyodide is downloaded (the tool is offered only then)
 python_ready = lambda: False  # noqa: E731

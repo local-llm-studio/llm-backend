@@ -1,4 +1,4 @@
-"""My AI (PHASE9.md): list, create, edit (a new version each time), duplicate, archive, delete,
+"""My AI: list, create, edit (a new version each time), duplicate, archive, delete,
 import and export of the user's own models, their training data and evaluation set, and the
 registration of trained versions. Chats answer only with an AI's trained model."""
 
@@ -45,7 +45,7 @@ class ProfileBody(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     use_knowledge: bool = False
     use_memory: bool = True
-    # Phase 16: its chats get the most similar reviewed examples of its data (few-shot)
+    # Its chats get the most similar reviewed examples of its data (few-shot)
     example_bank: bool = True
     agent_mode: bool = False
     pivot_lang: Literal["", "en", "th"] = ""
@@ -498,7 +498,7 @@ async def register_run(session: Session, profile: AIProfile, run: str, provider:
     return to_dict(session, profile, with_versions=True)
 
 
-# --- One AI as one .zip, to move it to another PC (PHASE13.md item 109) ----------------------
+# --- One AI as one .zip, to move it to another PC ------------------------------------------
 
 
 def _profile_for_package(profile: AIProfile) -> dict[str, Any]:

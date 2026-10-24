@@ -1,4 +1,4 @@
-"""Snapshots and undo for T2 tool calls (Phase 10 item 73; threat model T-11, T-14).
+"""Snapshots and undo for T2 tool calls (threat model T-11, T-14).
 
 Before a T2 call runs, `before()` captures what it will change: the old bytes of a file that is
 created, written or edited; the two paths of a move or rename; the copy's path. After the call

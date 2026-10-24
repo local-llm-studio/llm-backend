@@ -1,4 +1,4 @@
-"""Context compaction inside the agent loop (Phase 10 item 75; threat model T-3).
+"""Context compaction inside the agent loop (threat model T-3).
 
 A long task's messages grow with every tool result. When their estimated size nears the model's
 context window, the older middle part is replaced by one summary:

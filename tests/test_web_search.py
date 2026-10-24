@@ -1,4 +1,4 @@
-"""Web search in a chat (PHASE11.md item 83)."""
+"""Web search in a chat."""
 
 import json
 import socket
@@ -177,7 +177,7 @@ async def test_small_model_replies_are_understood():
     )
     for no in ("No", "no.", "NO_SEARCH", "ບໍ່"):
         assert await REAL_MAKE_QUERY(Decider(no), "m", "hello") is None, no
-    # "yes" alone (seen with qwen3-8b, 2026-10-17): the query is asked for, never "yes" itself
+    # "yes" alone (some models reply only that): the query is asked for, never "yes" itself
     model = Decider("yes", "RTX 5070 vs 5070 Ti benchmark")
     assert await REAL_MAKE_QUERY(model, "m", "5070 or Ti?") == "RTX 5070 vs 5070 Ti benchmark" and model.calls == 2
     assert await REAL_MAKE_QUERY(Decider("Yes.", "yes"), "m", "  RTX 5070  or Ti? ") == "RTX 5070 or Ti?"

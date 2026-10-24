@@ -25,7 +25,7 @@ def fail(code: str, **params: Any) -> NoReturn:
 def native_bf16(capability: tuple[int, int] | list[int] | None) -> bool:
     """bf16 runs natively from compute capability 8.0 (Ampere). torch.cuda.is_bf16_supported()
     can say True on older cards because it counts emulation, which is slow or unstable: on a
-    GTX 16xx / RTX 20xx (7.5) training must use fp16."""
+    compute capability 7.x card training must use fp16."""
     return bool(capability) and tuple(capability)[0] >= 8
 
 

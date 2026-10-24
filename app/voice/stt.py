@@ -6,7 +6,7 @@
 - One request at a time (a lock), voice activity detection on.
 - An explicit language (lo/th/en) is always passed when the user picked one: auto-detect
   confuses Lao and Thai.
-- Phase 17: "lao-buzzasr" (BuzzASR/lao, Lao only) is in the Transformers format and runs through
+- "lao-buzzasr" (BuzzASR/lao, Lao only) is in the Transformers format and runs through
   transformers the way its model card does: fp16 on the GPU when PyTorch sees one, else float32
   on the CPU (slow). Audio over 30 seconds is read in 30-second parts.
 """

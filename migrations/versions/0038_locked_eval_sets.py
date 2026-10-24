@@ -1,4 +1,4 @@
-"""Locked evaluation sets and the set's hash on every evaluation run (Phase 16 item 129, T2).
+"""Locked evaluation sets and the set's hash on every evaluation run.
 
 Revision ID: 0038
 Revises: 0037

@@ -1,4 +1,4 @@
-"""Web search on by default (PHASE11.md item 83, changed 2026-10-17 at the user's request).
+"""Web search on by default: chats.use_web defaults to on.
 
 The model now decides per question whether to search (a question that needs no search sends
 nothing), so every normal chat gets the switch on; it can still be turned off per chat. The old

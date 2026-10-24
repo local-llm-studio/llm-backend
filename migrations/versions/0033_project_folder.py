@@ -1,4 +1,4 @@
-"""A project's live folder on this PC (PHASE13.md; threat model T-20).
+"""A project's live folder on this PC (threat model T-20).
 
 Revision ID: 0033
 Revises: 0032

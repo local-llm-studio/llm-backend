@@ -1,4 +1,4 @@
-"""Phase 17 item 137: CER of a speech model on Voice Studio's accepted takes."""
+"""CER of a speech model on Voice Studio's accepted takes."""
 
 import time
 

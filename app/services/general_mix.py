@@ -1,4 +1,4 @@
-"""General data mix (Phase 16 item 131): "replay" against forgetting.
+"""General data mix: "replay" against forgetting.
 
 Fine-tuning on one kind of data makes a model worse at what it could already do (catastrophic
 forgetting); the usual remedy is to mix some general data back in. Here that data is the model's

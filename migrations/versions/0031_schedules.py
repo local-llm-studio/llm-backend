@@ -1,4 +1,4 @@
-"""Scheduled prompts (PHASE12.md item 98; threat model T-18).
+"""Scheduled prompts (threat model T-18).
 
 Each one runs as a plain chat turn into its own chat while the app is running: no agent tools,
 web search only when the schedule says so.

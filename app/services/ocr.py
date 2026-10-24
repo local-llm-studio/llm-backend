@@ -1,4 +1,4 @@
-"""Reading scanned pages and photos of pages (Phase 14 item 114) with Tesseract, on this PC.
+"""Reading scanned pages and photos of pages with Tesseract, on this PC.
 
 - Tesseract is the UB Mannheim build for Windows. The app downloads its installer (pinned URL and
   SHA-256) and opens it when the user asks; the installer asks Windows for permission itself.
@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 TESSDATA_COMMIT = "e12c65a915945e4c28e237a9b52bc4a8f39a0cec"  # tesseract-ocr/tessdata_best, 2024-03-09
 LANGUAGES: dict[str, tuple[str, int]] = {
-    # name: (sha256, bytes), checked 2026-10-19
+    # name: (sha256, bytes)
     "lao": ("12680f24af571909d69f0dd0151ecdf657a98f000c0ca011c11f8f9dc2bf69b7", 13_532_551),
     "tha": ("ee8adab6dc69eb8df3d3c8307ae8295471b7bd7d86a06d9267aa8f479b064eac", 7_614_571),
     "eng": ("8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba", 15_400_601),

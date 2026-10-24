@@ -1,4 +1,4 @@
-"""Attachments (Phase 7 item 32): files and images added to a message.
+"""Attachments: files and images added to a message.
 
 Files are stored once per content as DATA_DIR/attachments/<sha256><ext>. `message_id` is NULL
 while the file waits in the composer; it is set when the message is sent. `text` keeps the

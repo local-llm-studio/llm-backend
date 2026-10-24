@@ -1,4 +1,4 @@
-"""Think "auto": the app decides per question whether the model thinks first (Phase 14)."""
+"""Think "auto": the app decides per question whether the model thinks first."""
 
 import json
 

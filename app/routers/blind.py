@@ -1,4 +1,4 @@
-"""Blind human rating routes (Phase 16 item 132). The pairing and the numbers are in services/blind.py."""
+"""Blind human rating routes. The pairing and the numbers are in services/blind.py."""
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field

@@ -1,4 +1,4 @@
-"""One AI as one .zip, to move it to another PC (PHASE13.md item 109)."""
+"""One AI as one .zip, to move it to another PC."""
 
 import io
 import json

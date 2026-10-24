@@ -24,7 +24,7 @@ class ToolContext:
     # What the dialog showed (and the user approved). A tool that changes files computes its
     # preview again before acting and refuses if anything differs (CHANGED_SINCE_APPROVAL).
     approved_preview: dict | None = None
-    # Phase 10 (T-14): SHA-256 of each file the model read (or wrote) in this turn or task, by
+    # T-14: SHA-256 of each file the model read (or wrote) in this turn or task, by
     # real path. edit_file changes only a file listed here and unchanged since. Shared by the
     # run's calls; None outside a run (then edit_file refuses).
     read_hashes: dict[str, str] | None = None
@@ -41,11 +41,11 @@ class Tool:
     timeout: float = 30.0
     # Some tools are behind their own switch in Settings (run_command, web_fetch).
     enabled: Callable[[AgentConfig], bool] = field(default=lambda cfg: True)
-    # Phase 10: a tool whose result is the model's own data (update_plan) does not taint the turn
+    # A tool whose result is the model's own data (update_plan) does not taint the turn
     taints: bool = True
-    # Phase 10: offered only in tasks (the Tasks page), never in a chat turn
+    # Offered only in tasks (the Tasks page), never in a chat turn
     task_only: bool = False
-    # Phase 12: runs in the open app (run_python); never in tasks or the readiness test
+    # Runs in the open app (run_python); never in tasks or the readiness test
     client_side: bool = False
 
     def __post_init__(self) -> None:

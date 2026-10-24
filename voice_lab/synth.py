@@ -1,4 +1,4 @@
-"""Speak a list of test sentences with one engine and measure it (VoiceStudio_1.md, V1).
+"""Speak a list of test sentences with one engine and measure it.
 
   python -m voice_lab.synth --engine mms --model <folder of facebook/mms-tts-lao> \
       --sentences test_lo.txt --out <lab>/runs/mms
@@ -33,13 +33,13 @@ from typing import Any
 from app.voice.wavinfo import read_lines, write_wav16
 from training.common import sha256_file, write_json
 
-# Checked on the model pages on 2026-10-10. A note, not legal advice.
+# As stated on the model pages. A note, not legal advice.
 LICENSE = {
     "mms": "facebook/mms-tts-lao: CC-BY-NC 4.0 (non-commercial)",
     "sebridge": "isabeth/SE-Bridge-TTS: license 'other', terms not published; CosyVoice2-0.5B: Apache-2.0",
     "omnivoice": "k2-fsa/OmniVoice: code Apache-2.0, pre-trained model CC-BY-NC",
 }
-# sha256 of lao_tts.pt as listed by Hugging Face (LFS) on 2026-10-10.
+# sha256 of lao_tts.pt as listed by Hugging Face (LFS).
 SEBRIDGE_LAO_SHA256 = "f88d0b245f212166b3c15129f505d5501c8928fdc6d6f2ded969fc33e0ed5f97"
 LIBS = ("torch", "torchaudio", "transformers", "numpy", "omnivoice", "uroman", "onnxruntime", "onnxruntime-gpu")
 

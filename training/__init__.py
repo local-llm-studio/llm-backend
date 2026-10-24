@@ -1,4 +1,4 @@
-"""Training toolkit for My AI (PHASE9.md item 55): prepare a dataset, fine-tune with QLoRA
+"""Training toolkit for My AI: prepare a dataset, fine-tune with QLoRA
 (Unsloth + TRL), export to GGUF, and register the result as a trained version of the AI.
 
 These scripts run in their own virtual environment (.venv-train, CUDA PyTorch), never inside

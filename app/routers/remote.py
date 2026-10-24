@@ -1,4 +1,4 @@
-"""Phone over home Wi-Fi (Phase 14 item 115, T-21): switch, pairing QR code and paired devices.
+"""Phone over home Wi-Fi (T-21): switch, pairing QR code and paired devices.
 
 /api/remote is PC-only (remote_guard refuses it from phones). /pair and /remote-ca.crt answer only
 on the phone listener.

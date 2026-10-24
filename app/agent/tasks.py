@@ -1,4 +1,4 @@
-"""Tasks (Phase 10 item 74): long multi-step work in one folder, run in the background.
+"""Tasks: long multi-step work in one folder, run in the background.
 
 A task is a goal + one folder (inside an allowed root) + a model. Each turn runs through the
 same agent loop as chat (agent_reply), with:

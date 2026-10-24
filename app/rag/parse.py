@@ -1,5 +1,5 @@
 """Text from uploaded files: PDF (pypdf), DOCX, XLSX and PPTX (zip + defusedxml), TXT/MD.
-Phase 14 item 114: scanned PDF pages and photos of pages are read by OCR (Tesseract) when it is
+Scanned PDF pages and photos of pages are read by OCR (Tesseract) when it is
 set up; without it they are refused with a hint (PDF_NEEDS_OCR / OCR_NOT_READY).
 
 Files come from the user but may have come from anywhere, so sizes are checked before anything
@@ -22,7 +22,7 @@ TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    # photos of pages (Phase 14 item 114): their text is read by OCR
+    # photos of pages: their text is read by OCR
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -92,7 +92,7 @@ def _docx(data: bytes) -> str:
     return "\n\n".join(p for p in paragraphs if p.strip())
 
 
-# --- Excel and PowerPoint (Phase 12 item 91), read like DOCX: zip + defusedxml, sizes capped ---
+# --- Excel and PowerPoint, read like DOCX: zip + defusedxml, sizes capped ---
 
 MAX_PART_BYTES = 50 * 1024 * 1024  # one uncompressed XML part
 MAX_TOTAL_BYTES = 200 * 1024 * 1024  # all parts read from one file

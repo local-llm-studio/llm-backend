@@ -1,4 +1,4 @@
-"""My AI: the user's own models to train (PHASE9.md). A profile says how the model is made
+"""My AI: the user's own models to train. A profile says how the model is made
 (from scratch, fine-tuned from a downloaded model, or taught by another AI), and every saved
 change becomes an immutable version. A chat remembers the AI and the version it uses.
 

@@ -14,8 +14,8 @@ from pathlib import Path
 from app.voice.wavinfo import Limits, WavError, analyse, read_wav, script_counts
 from training.common import sha256_file
 
-# Reference length per engine, only as written in the engine's own documentation (checked
-# 2026-10-10). None: the documentation gives no length.
+# Reference length per engine, only as written in the engine's own documentation. None: the
+# documentation gives no length.
 ENGINE_REF = {
     "omnivoice": {"min_s": 3.0, "max_s": 10.0, "source": "github.com/k2-fsa/OmniVoice README, Tips"},
     "sebridge": {"min_s": None, "max_s": None, "source": "huggingface.co/isabeth/SE-Bridge-TTS (not stated)"},

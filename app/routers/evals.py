@@ -1,4 +1,4 @@
-"""Evaluation suite routes (Phase 7 item 34). The runner is in services/evals.py."""
+"""Evaluation suite routes. The runner is in services/evals.py."""
 
 import csv
 import hashlib
@@ -134,7 +134,7 @@ def update_set(set_id: str, body: SetBody, session: SessionDep) -> dict:
 
 @router.post("/api/evals/sets/{set_id}/lock")
 def lock_set(set_id: str, session: SessionDep) -> dict:
-    """Phase 16 (T2): freeze the set so results stay comparable. One way: a change is a new version."""
+    """Freeze the set so results stay comparable. One way: a change is a new version."""
     s = _get_set(session, set_id)
     s.locked = True
     session.add(s)

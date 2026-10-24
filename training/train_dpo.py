@@ -1,4 +1,4 @@
-"""Preference training (DPO) with QLoRA (Phase 15): the model learns which of two answers is better.
+"""Preference training (DPO) with QLoRA: the model learns which of two answers is better.
 The pairs come from the Review page: the user's corrected answer is "chosen", the model's original
 answer is "rejected". It usually starts from a finished supervised run's adapter (same base model),
 so it refines what that run learned.
@@ -59,7 +59,7 @@ class DPOConfigFile:
     responses_only: dict[str, str] | None = None
     quant: str = "q4_k_m"
     general_mix: float = 0.0
-    # the data files this run trains on (name -> sha256, rows), written by the app (Phase 16)
+    # the data files this run trains on (name -> sha256, rows), written by the app
     data_snapshot: dict[str, Any] | None = None
 
     @classmethod

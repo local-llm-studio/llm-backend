@@ -1,5 +1,4 @@
-"""Forgetting check (Phase 15; SupportTrainning_1.md T4): did training make the AI worse at what it
-could already do?
+"""Forgetting check: did training make the AI worse at what it could already do?
 
 A small general-ability evaluation set, kept apart from every AI's own set: arithmetic, following
 instructions, general knowledge, Lao, Thai and English. The app adds a starter version the first

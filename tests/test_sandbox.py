@@ -1,4 +1,4 @@
-"""The preview sandbox page (PHASE11.md item 82, "Sandbox")."""
+"""The preview sandbox page."""
 
 
 def test_preview_page_has_its_own_strict_headers(client):
@@ -17,7 +17,7 @@ def test_the_sandbox_origin_cannot_call_the_api(client):
     assert r.status_code == 403 and r.json()["error"]["code"] == "FORBIDDEN_ORIGIN"
 
 
-# --- Python (item 85) -----------------------------------------------------------------------
+# --- Python -----------------------------------------------------------------------
 
 import hashlib  # noqa: E402
 import json  # noqa: E402

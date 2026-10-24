@@ -1,4 +1,4 @@
-"""Lao pivot translation: status and the explicit model download (Phase 7 item 37)."""
+"""Lao pivot translation: status and the explicit model download."""
 
 from fastapi import APIRouter, Request
 
@@ -7,7 +7,7 @@ from ..voice.models import TRANSLATE_REPO
 
 router = APIRouter()
 
-# The pinned MADLAD-400-3B-MT int8 files (checked 2026-10-08); shown before the user agrees.
+# The pinned MADLAD-400-3B-MT int8 files; shown before the user agrees.
 MODEL_BYTES = 2_976_755_501
 
 

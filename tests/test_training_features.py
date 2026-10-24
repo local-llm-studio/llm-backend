@@ -1,4 +1,4 @@
-"""Phase 15 training: machine checks, suggested settings, best checkpoint, experiment log, data
+"""Training: machine checks, suggested settings, best checkpoint, experiment log, data
 written by a bigger model, DPO from the Review page, and the forgetting check."""
 
 import asyncio
@@ -345,7 +345,7 @@ def test_the_report_flags_a_category_that_dropped(client):
     assert rep["drops"] == [{"tag": "lao", "before": 100.0, "after": 0.0}] and rep["warn_points"] == 10
 
 
-# --- Phase 16 item 127: the GGUF quantization is chosen per run ---------------------------------
+# --- The GGUF quantization is chosen per run ---------------------------------
 
 
 @respx.mock
@@ -362,7 +362,7 @@ def test_the_chosen_quantization_goes_to_the_export(client, fake_env):
     assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["config"]["quant"] == "q8_0"
 
 
-# --- Phase 16 item 129: locked evaluation sets, data snapshots, near duplicates ------------------
+# --- Locked evaluation sets, data snapshots, near duplicates ------------------
 
 
 def test_a_locked_set_cannot_change_and_a_new_version_copies_it(client):
@@ -420,7 +420,7 @@ def test_near_duplicate_questions_between_train_and_test_are_reported():
     assert out["checked"] and out["count"] == 1 and out["examples"][0]["train"] == "ປູກເຂົ້າໜຽວແນວໃດ?"
 
 
-# --- Phase 16 item 130: the example bank ---------------------------------------------------------
+# --- The example bank ---------------------------------------------------------
 
 
 @respx.mock
@@ -467,7 +467,7 @@ def test_a_chat_of_my_ai_gets_similar_reviewed_examples_but_never_test_questions
     assert "examples of good answers" not in json.loads(route.calls[-1].request.content)["messages"][0]["content"]
 
 
-# --- Phase 16 item 131: general data mix ("replay") ---------------------------------------------
+# --- General data mix ("replay") ---------------------------------------------
 
 
 def _conv(q, a="answer"):

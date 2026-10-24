@@ -1,4 +1,4 @@
-"""Agent browser (Phase 14 item 116, threat model T-22)."""
+"""Agent browser (threat model T-22)."""
 
 import asyncio
 import os

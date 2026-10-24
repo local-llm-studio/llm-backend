@@ -1,4 +1,4 @@
-"""run_python: the model runs code in the browser sandbox (PHASE12.md item 97; threat model T-17)."""
+"""run_python: the model runs code in the browser sandbox (threat model T-17)."""
 
 import asyncio
 

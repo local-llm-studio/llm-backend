@@ -274,7 +274,7 @@ def test_segments_rated_as_no_speech_are_dropped(tmp_path):
     assert svc.transcribe("a.webm", "lo")["text"] == "ສະບາຍດີ"
 
 
-# --- Phase 17 item 136: the Lao model (BuzzASR/lao) through transformers -----------------------
+# --- The Lao model (BuzzASR/lao) through transformers -----------------------
 
 
 def test_the_lao_model_is_pinned_and_downloaded_from_its_own_repo():

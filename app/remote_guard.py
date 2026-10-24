@@ -1,4 +1,4 @@
-"""The phone listener's gate (Phase 14 item 115, threat model T-21).
+"""The phone listener's gate (threat model T-21).
 
 Requests that arrive on the phone listener (its port, on the PC's network address) must:
 - name that address in Host (and in Origin, when present): no DNS rebinding, no other sites;

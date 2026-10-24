@@ -16,7 +16,7 @@ config.json (written by hand or by the app later; see docs/TRAINING_EXPERIMENT.m
 With init_adapter the run starts from that finished run's LoRA adapter (same base model) and
 trains it further, instead of new adapters on the base model. The optimizer starts fresh.
 
-Best checkpoint (Phase 15): with a validation split, the trainer keeps the checkpoint with the
+Best checkpoint: with a validation split, the trainer keeps the checkpoint with the
 lowest eval_loss and loads it at the end, so the saved adapter is the best one, not simply the
 last (later steps can be worse when the model starts to learn its data by heart). result.json
 records which step that was.
@@ -61,9 +61,9 @@ class Config:
     logging_steps: int = 1
     seed: int = 3407
     responses_only: dict[str, str] | None = None
-    quant: str = "q4_k_m"  # read by the export step (Phase 16)
-    general_mix: float = 0.0  # share of general "replay" data mixed in by prepare (Phase 16)
-    # the data files this run trains on (name -> sha256, rows), written by the app (Phase 16)
+    quant: str = "q4_k_m"  # read by the export step
+    general_mix: float = 0.0  # share of general "replay" data mixed in by prepare
+    # the data files this run trains on (name -> sha256, rows), written by the app
     data_snapshot: dict[str, Any] | None = None
     init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
     from_run: str | None = None

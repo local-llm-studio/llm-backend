@@ -1,4 +1,4 @@
-"""The skills and plugins that come with the app (PHASE13.md; Customize › Discover).
+"""The skills and plugins that come with the app (Customize › Discover).
 
 Written for this app (they are not copies of anyone's skills). Each skill is plain instructions
 in English; the model answers in the user's language. A plugin bundles some of these skills with

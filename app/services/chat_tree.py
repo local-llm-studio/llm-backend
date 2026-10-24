@@ -101,7 +101,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
             d["attachments"] = _attachments(session, m.id)
         if m.role == "assistant":
             d["tool_calls"] = _tool_calls(session, m.id)
-            pictures = _attachments(session, m.id)  # Phase 12: drawn pictures
+            pictures = _attachments(session, m.id)  # drawn pictures
             if pictures:
                 d["attachments"] = pictures
             c = session.exec(select(Correction).where(Correction.message_id == m.id)).first()

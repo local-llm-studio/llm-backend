@@ -1,4 +1,4 @@
-"""CER test routes (Phase 17 item 137). The work is in services/cer.py."""
+"""CER test routes. The work is in services/cer.py."""
 
 from typing import Literal
 

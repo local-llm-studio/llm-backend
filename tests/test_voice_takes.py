@@ -1,4 +1,4 @@
-"""Voice Studio V3: recording sessions and takes (quality checks, originals never overwritten)."""
+"""Voice Studio: recording sessions and takes (quality checks, originals never overwritten)."""
 
 import io
 import json

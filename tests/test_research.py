@@ -1,4 +1,4 @@
-"""Deep research in a chat (PHASE11.md item 84)."""
+"""Deep research in a chat."""
 
 import json
 

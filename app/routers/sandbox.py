@@ -1,4 +1,4 @@
-"""The sandbox page for previews of HTML/SVG answers (PHASE11.md items 82 and 85, "Sandbox").
+"""The sandbox page for previews of HTML/SVG answers.
 
 The app shows it in <iframe sandbox="allow-scripts"> (no allow-same-origin): its origin is opaque,
 so it cannot read the app, its storage or the API (OriginGuard refuses "Origin: null"). Its own
@@ -52,7 +52,7 @@ def preview_frame() -> HTMLResponse:
     return HTMLResponse(PREVIEW_PAGE, headers=_headers(PREVIEW_CSP))
 
 
-# --- Python (item 85): Pyodide in a worker inside the same kind of sandboxed frame -----------
+# --- Python: Pyodide in a worker inside the same kind of sandboxed frame --------------------
 
 # {app}: this server's own address, named as well as 'self' (the frame's origin is opaque).
 # 'unsafe-eval' and 'wasm-unsafe-eval' are what Pyodide needs; the frame can reach nothing else.

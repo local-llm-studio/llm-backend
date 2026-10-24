@@ -1,4 +1,4 @@
-"""Voice Studio V5-V7: reference voice models, the blind listening session, reading with a voice."""
+"""Voice Studio: reference voice models, the blind listening session, reading with a voice."""
 
 import json
 import math
