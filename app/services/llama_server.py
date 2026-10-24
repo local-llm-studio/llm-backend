@@ -34,6 +34,7 @@ MAX_ZIP_TOTAL = 500_000_000
 LOAD_SECONDS = 300  # a large GGUF on a slow disk takes a while to load
 IDLE_SECONDS = 15 * 60
 LOG_TAIL = 2000
+REPEAT_PENALTY = "1.1"
 
 
 def root(data_dir: Path) -> Path:
@@ -76,10 +77,13 @@ def free_port() -> int:
 def server_args(exe: Path, gguf: Path, alias: str, port: int, device: str, context: int) -> list[str]:
     """llama-server's command line (an argument list: no shell). --jinja applies the model's own
     chat template, which tool calls need; the web page is off (only the API is used). The API key
-    is not on the command line, which other programs can read: see server_env."""
+    is not on the command line, which other programs can read: see server_env. llama-server does
+    not penalize repeats by default (1.0), and small models then loop on one phrase: 1.1 over the
+    last 64 tokens, as chat apps usually do."""
     return [
         str(exe), "-m", str(gguf), "--alias", alias, "--host", "127.0.0.1", "--port", str(port),
         "-c", str(context), "-ngl", "999" if device == "gpu" else "0", "--jinja", "--no-webui",
+        "--repeat-penalty", REPEAT_PENALTY,
     ]  # fmt: skip
 
 

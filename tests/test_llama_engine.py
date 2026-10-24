@@ -68,6 +68,7 @@ def test_server_listens_on_this_pc_only_with_a_key_and_no_web_page(tmp_path):
     assert args[args.index("--host") + 1] == "127.0.0.1" and "--api-key" not in args  # others can read the line
     assert llama_server.server_env("k")["LLAMA_API_KEY"] == "k"
     assert args[args.index("-ngl") + 1] == "0" and "--no-webui" in args and "--jinja" in args
+    assert args[args.index("--repeat-penalty") + 1] == "1.1"  # off by default: small models loop
     gpu = llama_server.server_args(tmp_path / "x.exe", tmp_path / "m.gguf", "m", 5000, "gpu", 8192)
     assert gpu[gpu.index("-ngl") + 1] == "999" and gpu[gpu.index("-c") + 1] == "8192"
 
