@@ -1,6 +1,7 @@
 """Phone over home Wi-Fi (threat model T-21)."""
 
 import socket
+import ssl
 import time
 
 import httpx
@@ -143,7 +144,7 @@ def test_a_real_https_listener_starts_pairs_and_stops(cfg, monkeypatch):
         ca = str(remote.ca_path(cfg.data_dir))
         pairing = pc.post("/api/remote/pairing").json()
         assert pairing["qr_svg"].lstrip().startswith("<?xml") and "/pair?c=" in pairing["url"]
-        with httpx.Client(verify=ca, base_url=status["url"], timeout=10) as phone:
+        with httpx.Client(verify=ssl.create_default_context(cafile=ca), base_url=status["url"], timeout=10) as phone:
             assert phone.get("/api/chats").status_code == 401
             r = phone.get(pairing["url"].replace(status["url"], ""), follow_redirects=False)
             assert r.status_code == 303

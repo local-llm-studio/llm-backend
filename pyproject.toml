@@ -88,3 +88,8 @@ select = ["E", "F", "I", "B", "UP"]
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+filterwarnings = [
+    # Starlette's test client still runs on httpx; the warning is about Starlette's own next
+    # release, not this code, and repeats once per test worker
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated:UserWarning",
+]
