@@ -217,7 +217,8 @@ class LlamaEngine:
     async def _wait_ready(self, log_path: Path) -> None:
         """/health answers 503 while the model loads and 200 once it can answer."""
         deadline = time.monotonic() + LOAD_SECONDS
-        async with httpx.AsyncClient(base_url=self.base_url, timeout=5.0) as client:
+        auth = {"Authorization": f"Bearer {self.api_key}"}  # accepted whether /health needs the key or not
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=5.0, headers=auth) as client:
             while time.monotonic() < deadline:
                 if self._proc is None or self._proc.poll() is not None:
                     raise AppError("LLAMA_START_FAILED", 502, detail=self._log_tail(log_path))
