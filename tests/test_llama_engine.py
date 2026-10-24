@@ -162,3 +162,23 @@ def test_settings_my_ai_routes_are_pc_only_and_report_status(client):
     s = client.get("/api/llama/status").json()
     assert s["installed"] is False and s["running"] is False and s["version"] == llama_server.ENGINE["tag"]
     assert client.post("/api/llama/stop").json()["running"] is False
+
+
+def test_neighbouring_messages_of_one_role_are_joined_for_strict_chat_templates():
+    from app.providers.llamacpp import alternate_roles
+
+    sent = alternate_roles(
+        [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "Example question"},
+            {"role": "user", "content": "Real question"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "content": "result"},
+            {"role": "assistant", "content": "a"},
+            {"role": "assistant", "content": "b"},
+            {"role": "system", "content": "Later rule."},
+        ]
+    )
+    assert [m["role"] for m in sent] == ["system", "user", "assistant", "tool", "assistant"]
+    assert sent[0]["content"].endswith("Later rule.")
+    assert sent[1]["content"] == "Example question\n\nReal question" and sent[4]["content"] == "a\n\nb"

@@ -16,6 +16,34 @@ from .base import QUICK_TIMEOUT, Capabilities, ChatEvent, ChatParams, ModelInfo
 from .lmstudio import LMStudioProvider
 
 
+def alternate_roles(messages: list[dict]) -> list[dict]:
+    """Join neighbouring user (or assistant) messages into one, and any later system message into
+    the first one. With --jinja the model's own chat template is applied, and many templates refuse
+    anything but one system message, then user/assistant/user/... (a question whose answer failed
+    leaves two user messages in a row); LM Studio is more lenient. Messages with tool calls, tool
+    results and images are kept as they are."""
+    out: list[dict] = []
+    for m in messages:
+        prev = out[-1] if out else None
+        if m.get("role") == "system" and out and out[0].get("role") == "system" and isinstance(m.get("content"), str):
+            out[0] = {**out[0], "content": out[0]["content"] + "\n\n" + m["content"]}
+            continue
+        joinable = (
+            prev is not None
+            and m.get("role") in ("user", "assistant")
+            and prev.get("role") == m.get("role")
+            and isinstance(prev.get("content"), str)
+            and isinstance(m.get("content"), str)
+            and not prev.get("tool_calls")
+            and not m.get("tool_calls")
+        )
+        if joinable:
+            out[-1] = {**prev, "content": prev["content"] + "\n\n" + m["content"]}
+        else:
+            out.append(dict(m))
+    return out
+
+
 class LlamaCppProvider(LMStudioProvider):
     name = "llamacpp"
 
@@ -68,5 +96,5 @@ class LlamaCppProvider(LMStudioProvider):
         self, model: str, messages: list[dict], params: ChatParams, tools: list[dict] | None = None
     ) -> AsyncIterator[ChatEvent]:
         await self._ready()
-        async for ev in super().stream_chat(self.alias, messages, params, tools):
+        async for ev in super().stream_chat(self.alias, alternate_roles(messages), params, tools):
             yield ev
