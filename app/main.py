@@ -324,12 +324,16 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
     if (dist / "assets").exists():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
+    # the page is asked for again each time (a new install brings new asset names); the assets
+    # themselves have a hash in their names
+    fresh = {"Cache-Control": "no-cache"}
+
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str):
         file = (dist / path).resolve()
-        if path and file.is_file() and file.is_relative_to(dist.resolve()):
+        if path and file.is_file() and file.is_relative_to(dist.resolve()) and file != index.resolve():
             return FileResponse(file)
-        return FileResponse(index)
+        return FileResponse(index, headers=fresh)
 
 
 SHUTDOWN_SECONDS = 5  # longest wait for open connections when the app stops

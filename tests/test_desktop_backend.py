@@ -73,6 +73,25 @@ def test_install_runs_the_fixed_list_once_at_a_time(client):
     assert calls == [["sqlite-vec>=0.1.6", "pypdf>=5.0", "defusedxml>=0.7"]]
 
 
+def test_the_page_is_never_kept_in_the_cache_but_assets_may_be(tmp_path):
+    # a new install brings new asset names: an old cached page would load the old app
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.main import _mount_frontend
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>", encoding="utf-8")
+    (tmp_path / "assets" / "index-abc.js").write_text("x", encoding="utf-8")
+    app = FastAPI()
+    _mount_frontend(app, tmp_path)
+    web = TestClient(app)
+    for path in ("/", "/index.html", "/chat/123"):
+        r = web.get(path)
+        assert r.text == "<html>app</html>" and r.headers["cache-control"] == "no-cache", path
+    assert "cache-control" not in web.get("/assets/index-abc.js").headers
+
+
 def test_desktop_extras_go_to_the_data_folder_so_a_new_install_keeps_them(tmp_path, monkeypatch):
     # The desktop shell sets EXTRAS_DIR (DATA_DIR/python-extras/cp311); a developer's venv has none
     monkeypatch.delenv("EXTRAS_DIR", raising=False)
