@@ -42,6 +42,7 @@ from .routers import (
     images,
     io,
     knowledge,
+    llama,
     memories,
     myai,
     prompts,
@@ -96,6 +97,7 @@ async def unload_idle_voice(app: FastAPI, every: float = 60.0) -> None:
 
 
 def _unload_idle_once(app: FastAPI) -> None:
+    app.state.llama.unload_if_idle()  # the built-in engine for My AI: its own fixed idle time
     minutes = _setting("voice.idle_unload_minutes")
     if minutes:
         services = (app.state.whisper, app.state.wake_whisper, app.state.tts, app.state.translator,
@@ -182,7 +184,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         state = app.state
         stops = (state.approvals.cancel, state.pulls.shutdown, state.training.shutdown, state.setup.shutdown,
                  state.indexer.shutdown, state.evals.shutdown, state.bench.shutdown, state.tasks.shutdown,
-                 state.voice_engines.shutdown)  # fmt: skip
+                 state.voice_engines.shutdown, state.llama.shutdown)  # fmt: skip
         for stop in stops:
             try:
                 stop()
@@ -209,6 +211,9 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     from .services.images import ImageSetup
 
     app.state.images = ImageSetup(cfg.data_dir)
+    from .services.llama_server import LlamaEngine
+
+    app.state.llama = LlamaEngine(cfg.data_dir)
     from .agent import builtin as agent_builtin
     from .agent.client_exec import ClientExec
     from .services import pyodide as pyodide_service
@@ -284,6 +289,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(agent.router)
     app.include_router(canvas.router)
     app.include_router(images.router)
+    app.include_router(llama.router)
     app.include_router(prompts.router)
     app.include_router(skills.router)
     app.include_router(sandbox.router)

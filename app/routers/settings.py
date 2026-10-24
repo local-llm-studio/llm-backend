@@ -77,6 +77,10 @@ DEFAULTS: dict[str, Any] = {
     "memory.propose": False,
     # My AI: where each AI's folder goes ("" = LM Studio's models folder/my-ai, else DATA_DIR/ais)
     "myai.folder": "",
+    # how a chat with a My AI answers: through LM Studio or Ollama, or the built-in llama-server
+    "myai.engine": "provider",
+    "myai.engine_device": "gpu",
+    "myai.engine_context": 4096,
     # Python of the training environment ("" = DATA_DIR/.venv-train)
     "training.python": "",
     # Training risks (heuristics, cautious defaults): fewer conversations than this is high risk;
@@ -154,6 +158,9 @@ CHOICES = {
     "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.device": {"auto", "gpu", "cpu"},
+    "myai.engine": {"provider", "builtin"},
+    "myai.engine_device": {"gpu", "cpu"},
+    "myai.engine_context": {2048, 4096, 8192, 16384, 32768},
     "voice.wake_language": {"auto", "lo", "th", "en"},
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},

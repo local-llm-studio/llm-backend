@@ -420,9 +420,30 @@ async def _agent_state(session: Session, chat: Chat, provider, model: str) -> di
     return {"available": reason is None, "reason": reason, "enabled": cfg.enabled}
 
 
+def _builtin(request: Request, session: Session, chat: Chat):
+    """The built-in engine's provider when this chat uses a My AI and Settings › My AI chooses the
+    engine in the app, else None."""
+    from ..services import myai as myai_service
+
+    return myai_service.builtin_provider(session, request.app.state.llama, chat)
+
+
+def _chat_provider(request: Request, session: Session, chat: Chat, name: str | None):
+    """The provider that answers in this chat: the built-in engine for a My AI that uses it."""
+    builtin = _builtin(request, session, chat) if name in (None, "llamacpp") else None
+    if builtin is not None:
+        return builtin
+    if name not in PROVIDERS:
+        raise AppError("NO_MODEL_SELECTED")
+    return get_provider(name, session)
+
+
 @router.get("/api/chats/{chat_id}/agent")
-async def agent_state(chat_id: str, session: SessionDep) -> dict:
+async def agent_state(chat_id: str, request: Request, session: SessionDep) -> dict:
     chat = chat_tree.get_chat(session, chat_id)
+    builtin = _builtin(request, session, chat)
+    if builtin is not None:
+        return await _agent_state(session, chat, builtin, builtin.alias)
     if not chat.provider or not chat.model:
         cfg = agent_config.read(session)
         return {"available": False, "reason": "NO_MODEL_SELECTED", "enabled": cfg.enabled}
@@ -496,14 +517,19 @@ def _start_reply(
 
     `target` (provider, model) overrides the chat's own choice; Compare uses it.
     """
+    builtin = None
     if target is None:
         from ..services import myai as myai_service
 
         myai_service.require_trained(session, chat)
-    provider_name, model = target or (chat.provider, chat.model)
-    if not provider_name or not model:
-        raise AppError("NO_MODEL_SELECTED")
-    provider = get_provider(provider_name, session)
+        builtin = _builtin(request, session, chat)
+    if builtin is not None:
+        provider_name, model, provider = builtin.name, builtin.alias, builtin
+    else:
+        provider_name, model = target or (chat.provider, chat.model)
+        if not provider_name or not model:
+            raise AppError("NO_MODEL_SELECTED")
+        provider = get_provider(provider_name, session)
     settings = settings_router.read_all(session)
     path = chat_tree.path_to(session, parent.id)
     # Plain copies: the database session is closed while the reply streams.
@@ -896,7 +922,7 @@ async def _summarize_after(request: Request, engine, provider, model: str, param
 @router.post("/api/chats/{chat_id}/messages")
 def send_message(chat_id: str, body: NewMessage, request: Request, session: SessionDep) -> StreamingResponse:
     chat = chat_tree.get_chat(session, chat_id)
-    if not chat.provider or not chat.model:
+    if not chat.model or not (chat.provider or _builtin(request, session, chat)):
         raise AppError("NO_MODEL_SELECTED")
     from ..services import myai as myai_service
 
@@ -945,6 +971,8 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
         raise refuse("agent_or_pivot")
     if not msg.provider or not msg.model:
         raise refuse("no_model")
+    if msg.provider not in PROVIDERS:
+        raise refuse("provider")  # the built-in engine does not continue a stopped answer
     provider = get_provider(msg.provider, session)
     if not provider.capabilities().continue_reply:
         raise refuse("provider")
@@ -1016,7 +1044,7 @@ def edit_and_resend(message_id: str, body: EditBody, request: Request, session: 
     if original.role != "user":
         raise AppError("CANNOT_EDIT", message_id=message_id)
     chat = chat_tree.get_chat(session, original.chat_id)
-    if not chat.provider or not chat.model:
+    if not chat.model or not (chat.provider or _builtin(request, session, chat)):
         raise AppError("NO_MODEL_SELECTED")
     edited = Message(chat_id=chat.id, parent_id=original.parent_id, role="user", content=body.content)
     session.add(edited)
@@ -1038,7 +1066,7 @@ def activate(message_id: str, request: Request, session: SessionDep) -> dict:
 
 
 @router.post("/api/messages/{message_id}/followups")
-async def followups(message_id: str, session: SessionDep) -> dict:
+async def followups(message_id: str, request: Request, session: SessionDep) -> dict:
     """Suggested next questions for a finished answer (made once, then kept)."""
     msg = chat_tree.get_message(session, message_id)
     chat = chat_tree.get_chat(session, msg.chat_id)
@@ -1053,7 +1081,7 @@ async def followups(message_id: str, session: SessionDep) -> dict:
     ):
         return {"followups": []}
     question = chat_tree.get_message(session, msg.parent_id).content
-    provider = get_provider(msg.provider or chat.provider, session)
+    provider = _chat_provider(request, session, chat, msg.provider or chat.provider)
     found = await followups_service.make(provider, msg.model or chat.model or "", question, msg.content)
     msg.followups_json = json.dumps(found, ensure_ascii=False)
     session.add(msg)
@@ -1137,13 +1165,13 @@ BRANCH_COPY_FIELDS = (
 async def summarize(chat_id: str, request: Request, session: SessionDep) -> dict:
     """Fold older messages into the summary now (the button next to the context meter)."""
     chat = chat_tree.get_chat(session, chat_id)
-    if not chat.provider or not chat.model:
+    if not chat.model:
         raise AppError("NO_MODEL_SELECTED")
     path = chat_tree.path_to(session, chat.active_leaf_id)
     upto = summaries.fold_point(path)
     if upto is None or upto.id == chat.summary_upto_id:
         raise AppError("NOTHING_TO_SUMMARIZE")
-    provider = get_provider(chat.provider, session)
+    provider = _chat_provider(request, session, chat, chat.provider)
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
     limit = await summaries.context_limit(provider, chat.model, params)
     text = await summaries.make_summary(provider, chat.model, chat, path, upto, limit)

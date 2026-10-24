@@ -176,6 +176,44 @@ def require_trained(session: Session, chat: Chat) -> None:
         raise AppError("AI_NOT_TRAINED", 409, name=profile.name if profile else "")
 
 
+def version_gguf(session: Session, version: AIVersion) -> Path:
+    """The GGUF file of a trained version, from its run's version.json (inside the AI's folder)."""
+    profile = session.get(AIProfile, version.ai_id)
+    run = str(json.loads(version.config_json or "{}").get("run") or "")
+    try:
+        if profile is None:
+            raise AppError("AI_NOT_FOUND", 404)
+        record = json.loads(file_in(profile, f"versions/{run}/version.json").read_text(encoding="utf-8"))
+        path = file_in(profile, str(record.get("file") or ""))
+    except (OSError, ValueError, AppError) as e:
+        raise AppError("MYAI_FILE_MISSING", 409, file=version.artifact_path or run) from e
+    if path.suffix.lower() != ".gguf" or not path.is_file():
+        raise AppError("MYAI_FILE_MISSING", 409, file=version.artifact_path or path.name)
+    return path
+
+
+def builtin_engine_on(session: Session) -> bool:
+    from ..routers import settings as settings_router
+
+    return settings_router.read_all(session)["myai.engine"] == "builtin"
+
+
+def builtin_provider(session: Session, engine: Any, chat: Chat) -> Any:
+    """The built-in llama-server provider for a chat with a My AI when Settings › My AI chooses
+    the built-in engine, else None (the chat uses LM Studio or Ollama as before)."""
+    from ..providers.llamacpp import LlamaCppProvider
+    from ..routers import settings as settings_router
+
+    values = settings_router.read_all(session)
+    if not chat.ai_id or not chat.ai_version_id or values["myai.engine"] != "builtin":
+        return None
+    version = session.get(AIVersion, chat.ai_version_id)
+    if version is None or version.kind not in TRAINED_KINDS:
+        return None
+    gguf = version_gguf(session, version)
+    return LlamaCppProvider(engine, gguf, gguf.stem, values["myai.engine_device"], values["myai.engine_context"])
+
+
 def agent_blocked(session: Session) -> str | None:
     return agent_policy.gate(agent_config.read(session), True, agent_admin.is_elevated())
 
@@ -191,10 +229,14 @@ def apply_to_chat(session: Session, chat: Chat, profile: AIProfile) -> None:
     version = latest_trained(session, profile.id)
     assert version is not None
     deployed = json.loads(version.config_json)
-    if not (deployed.get("deploy_provider") and deployed.get("deploy_model")):
+    if deployed.get("deploy_provider") and deployed.get("deploy_model"):
+        chat.provider, chat.model = deployed["deploy_provider"], deployed["deploy_model"]
+    elif builtin_engine_on(session):
+        # not in LM Studio or Ollama: the built-in engine runs the file itself
+        chat.provider, chat.model = None, version_gguf(session, version).stem
+    else:
         raise AppError("AI_NOT_TRAINED", 409, name=profile.name)
     chat.ai_id, chat.ai_version_id = profile.id, version.id
-    chat.provider, chat.model = deployed["deploy_provider"], deployed["deploy_model"]
     chat.system_prompt = profile.system_prompt
     chat.params_json = profile.params_json
     chat.use_knowledge, chat.use_memory, chat.pivot_lang = profile.use_knowledge, profile.use_memory, profile.pivot_lang

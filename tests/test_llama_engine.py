@@ -1,0 +1,164 @@
+"""The built-in engine for My AI (llama.cpp's llama-server): settings, download checks, the
+server's command line and life cycle, and chats that answer through it without LM Studio or
+Ollama. The real program is never started here: Popen and the server's HTTP are faked."""
+
+import io
+import json
+import zipfile
+
+import httpx
+import pytest
+import respx
+
+from app.errors import AppError
+from app.services import llama_server
+from tests.test_myai import _create, _export
+
+SSE = (
+    'data: {"choices":[{"delta":{"content":"Sabaidee"}}]}\n\n'
+    'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":2}}\n\n'
+    "data: [DONE]\n\n"
+)
+
+
+class FakeProc:
+    def __init__(self, args, **kw):
+        self.args, self.killed = args, False
+        FakeProc.started.append(self)
+
+    def poll(self):
+        return 0 if self.killed else None
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+FakeProc.started = []
+
+
+@pytest.fixture
+def fake_server(client, monkeypatch, tmp_path):
+    """The program counts as installed; Popen is faked and /health answers at once."""
+    FakeProc.started = []
+    exe = llama_server.engine_dir(client.app.state.llama.data_dir) / "llama-server.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(llama_server.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(llama_server, "free_port", lambda: 18555)
+    respx.get("http://127.0.0.1:18555/health").respond(json={"status": "ok"})
+    return client.app.state.llama
+
+
+def test_engine_settings_default_to_lm_studio_or_ollama(client):
+    values = client.get("/api/settings").json()["values"]
+    assert (values["myai.engine"], values["myai.engine_device"], values["myai.engine_context"]) == (
+        "provider",
+        "gpu",
+        4096,
+    )
+    assert client.patch("/api/settings", json={"myai.engine": "cloud"}).json()["error"]["code"] == "INVALID_SETTING"
+    assert client.patch("/api/settings", json={"myai.engine_context": 1000}).status_code == 400
+
+
+def test_server_listens_on_this_pc_only_with_a_key_and_no_web_page(tmp_path):
+    args = llama_server.server_args(tmp_path / "llama-server.exe", tmp_path / "m.gguf", "m", 5000, "k", "cpu", 4096)
+    assert args[args.index("--host") + 1] == "127.0.0.1" and args[args.index("--api-key") + 1] == "k"
+    assert args[args.index("-ngl") + 1] == "0" and "--no-webui" in args and "--jinja" in args
+    gpu = llama_server.server_args(tmp_path / "x.exe", tmp_path / "m.gguf", "m", 5000, "k", "gpu", 8192)
+    assert gpu[gpu.index("-ngl") + 1] == "999" and gpu[gpu.index("-c") + 1] == "8192"
+
+
+def test_zip_names_that_leave_the_folder_are_refused(tmp_path):
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("../evil.exe", b"x")
+    with pytest.raises(AppError) as e:
+        llama_server.safe_extract(bad, tmp_path / "out")
+    assert e.value.params["reason"] == "unsafe_name" and not (tmp_path / "evil.exe").exists()
+
+
+@respx.mock
+async def test_a_download_with_the_wrong_checksum_is_not_kept(tmp_path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("llama-server.exe", b"MZ")
+    respx.get(llama_server.ENGINE["url"]).respond(content=buf.getvalue())
+    engine = llama_server.LlamaEngine(tmp_path)
+    engine.start_download()
+    await engine.wait()
+    assert engine.progress["state"] == "failed" and engine.progress["error"]["params"]["reason"] == "checksum"
+    assert not llama_server.installed(tmp_path) and not list((tmp_path / "llama" / "engine").glob("*.zip*"))
+
+
+async def test_the_server_needs_the_program_and_the_file(tmp_path):
+    engine = llama_server.LlamaEngine(tmp_path)
+    with pytest.raises(AppError) as e:
+        await engine.ensure(tmp_path / "m.gguf", "m", "gpu", 4096)
+    assert e.value.code == "LLAMA_NOT_INSTALLED"
+    exe = llama_server.engine_dir(tmp_path) / "llama-server.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    with pytest.raises(AppError) as e:
+        await engine.ensure(tmp_path / "missing.gguf", "m", "gpu", 4096)
+    assert e.value.code == "MYAI_FILE_MISSING"
+
+
+@respx.mock
+async def test_one_server_is_reused_restarted_for_another_model_and_stopped_when_idle(client, fake_server, tmp_path):
+    a, b = tmp_path / "a.gguf", tmp_path / "b.gguf"
+    a.write_bytes(b"GGUF")
+    b.write_bytes(b"GGUF")
+    url, key = await fake_server.ensure(a, "a", "gpu", 4096)
+    assert url == "http://127.0.0.1:18555" and len(key) >= 24
+    assert (await fake_server.ensure(a, "a", "gpu", 4096))[1] == key and len(FakeProc.started) == 1
+    _, key_b = await fake_server.ensure(b, "b", "gpu", 4096)
+    assert len(FakeProc.started) == 2 and FakeProc.started[0].killed and key_b != key  # a new key each start
+    assert fake_server.status()["model"] == "b"
+    assert not fake_server.unload_if_idle(idle_seconds=60)
+    assert fake_server.unload_if_idle(idle_seconds=0) and FakeProc.started[1].killed
+    assert fake_server.status()["running"] is False
+
+
+@respx.mock
+def test_a_chat_with_my_ai_answers_through_the_built_in_engine(client, fake_server):
+    ai = _create(client)
+    record = _export(ai)
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)  # LM Studio not running
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})  # nor in Ollama
+    # LM Studio / Ollama mode: the AI cannot be used without them
+    assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["error"]["code"] == (
+        "AI_DEPLOY_MISSING"
+    )
+    client.patch("/api/settings", json={"myai.engine": "builtin", "myai.engine_device": "cpu"})
+    assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["trained"] is True
+    chat = client.post("/api/chats").json()["id"]
+    used = client.patch(f"/api/chats/{chat}", json={"ai_id": ai["id"]}).json()
+    stem = record["file"].removesuffix(".gguf")
+    assert (used["provider"], used["model"]) == (None, stem)
+
+    route = respx.post("http://127.0.0.1:18555/v1/chat/completions").mock(
+        return_value=httpx.Response(200, text=SSE, headers={"content-type": "text/event-stream"})
+    )
+    respx.post("http://127.0.0.1:18555/v1/chat/completions").mock(return_value=httpx.Response(200, text=SSE))
+    text = client.post(f"/api/chats/{chat}/messages", json={"content": "Hello"}).text
+    assert "Sabaidee" in text
+    sent = route.calls[-1].request
+    assert sent.headers["authorization"].startswith("Bearer ") and json.loads(sent.content)["model"] == stem
+    answer = client.get(f"/api/chats/{chat}").json()["messages"][-1]
+    assert (answer["provider"], answer["content"]) == ("llamacpp", "Sabaidee")
+    args = FakeProc.started[0].args
+    assert args[args.index("-m") + 1].endswith(record["file"]) and args[args.index("-ngl") + 1] == "0"
+
+    # back to LM Studio / Ollama mode: the chat cannot answer until the AI is there
+    client.patch("/api/settings", json={"myai.engine": "provider"})
+    r = client.post(f"/api/chats/{chat}/messages", json={"content": "Hello"})
+    assert r.json()["error"]["code"] == "NO_MODEL_SELECTED"
+
+
+def test_settings_my_ai_routes_are_pc_only_and_report_status(client):
+    s = client.get("/api/llama/status").json()
+    assert s["installed"] is False and s["running"] is False and s["version"] == llama_server.ENGINE["tag"]
+    assert client.post("/api/llama/stop").json()["running"] is False

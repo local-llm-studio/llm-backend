@@ -466,9 +466,10 @@ async def register_run(session: Session, profile: AIProfile, run: str, provider:
                 session.add(chat)
             session.commit()
         return to_dict(session, profile, with_versions=True)
-    if deployed is None:
+    if deployed is None and not service.builtin_engine_on(session):
         raise AppError("AI_DEPLOY_MISSING", 409, model=f"my-ai/{Path(profile.folder).name}/{gguf.name}")
-    deploy_provider, model = deployed
+    # with the built-in engine the file itself is enough; LM Studio or Ollama may list it later
+    deploy_provider, model = deployed or (None, None)
     top = max((v.version for v in service.versions(session, profile.id)), default=0)
     config = {
         "deploy_provider": deploy_provider,
