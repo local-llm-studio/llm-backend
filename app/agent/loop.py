@@ -24,7 +24,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from ..errors import AppError
-from ..models import Chat, now
+from ..models import Chat, ChatFolder, now
 from ..providers.base import ChatEvent, ChatParams, Provider, ToolCallRequest
 from ..services.streaming import Thinking, _finish, _next_or_stop, _save, _Stopped, _stops, request_stop, sse
 from ..services.think_split import ThinkSplitter
@@ -124,6 +124,28 @@ class AgentRun:
     compact: bool = False
     # Phase 12: where tools that run in the open app wait for it (None: no app, e.g. in tasks)
     client_exec: "ClientExec | None" = None
+    # T-20b: a project folder's chat with Agent mode off (FOLDER_TOOLS in extra_roots[0] only)
+    folder_mode: bool = False
+
+
+# T-20b: the tools of a project folder's chat with Agent mode off (no delete, no apps, no web)
+FOLDER_TOOLS = frozenset(
+    {"list_dir", "find_files", "read_text_file", "grep_files"}  # T0
+    | {"create_file", "write_file", "edit_file", "copy", "move", "rename"}  # T2: ask
+)
+
+
+def folder_live(session: Session, chat: Chat | None) -> bool:
+    """T-20b: the chat is in a project that links a folder on this PC."""
+    if chat is None or chat.kind != "chat" or not chat.folder_id:
+        return False
+    folder = session.get(ChatFolder, chat.folder_id)
+    return bool(folder and folder.root_path)
+
+
+def folder_only(cfg: agent_config.AgentConfig, root: str) -> agent_config.AgentConfig:
+    """T-20b: the settings with the project's folder as the only folder and no apps; never saved."""
+    return replace(cfg, roots=[root], apps=[])
 
 
 class _EndTurn(Exception):
@@ -137,9 +159,14 @@ def _load(run: AgentRun) -> tuple[agent_config.AgentConfig, bool, policy.Grants]
         cfg = agent_config.read(s)
         if run.config_override is not None:
             cfg = replace(run.config_override, enabled=cfg.enabled)
-        cfg = with_roots(cfg, run.extra_roots)
         chat = s.get(Chat, run.chat_id)
-        mode = bool(chat and chat.agent_mode)
+        if run.folder_mode:
+            # still in the project, and the folder still linked: else every tool stops
+            cfg = folder_only(cfg, run.extra_roots[0])
+            mode = folder_live(s, chat)
+        else:
+            cfg = with_roots(cfg, run.extra_roots)
+            mode = bool(chat and chat.agent_mode)
         grants = policy.Grants.from_json(chat.agent_grants_json if chat else None)
     return cfg, mode, grants
 

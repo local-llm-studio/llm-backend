@@ -128,7 +128,9 @@ def _check_still_allowed(session, call_id: str) -> ToolCall:
     if row is None or row.status != "pending":
         raise AppError("APPROVAL_NOT_FOUND", 404, call_id=call_id)
     chat = session.get(Chat, row.chat_id)
-    blocked = policy.gate(agent_config.read(session), bool(chat and chat.agent_mode), admin.is_elevated())
+    # T-20b: a project folder's chat asks for its file changes with Agent mode off too
+    mode = bool(chat and chat.agent_mode) or loop.folder_live(session, chat)
+    blocked = policy.gate(agent_config.read(session), mode, admin.is_elevated())
     if blocked:
         raise AppError(blocked, 403)
     return row

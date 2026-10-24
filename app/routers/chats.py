@@ -621,7 +621,9 @@ def _start_reply(
     top_k = settings["rag.top_k"]
     sources: dict = {"items": [], "error": None}
     # T-21: a message from a paired phone runs without agent tools (approvals are made at the PC)
-    want_agent = is_chat and chat.agent_mode and not is_remote(request)
+    # T-20b: in a project that links a folder, the file tools work there with Agent mode off too
+    folder_mode = is_chat and not chat.agent_mode and project is not None and bool(project.root_path)
+    want_agent = is_chat and (chat.agent_mode or folder_mode) and not is_remote(request)
     agent: dict = {"available": False, "reason": None}
     # Phase 13: the skills this chat may use (name, description, body) and the one chosen
     skill_rows = [(x.name, x.description, x.body) for x in skills_router.enabled_skills(session)] if is_chat else []
@@ -776,8 +778,8 @@ def _start_reply(
                     s.commit()
                     yield sse("done", {"message": chat_tree.message_dict(msg, s)})
             return
+        project_roots: list[str] = []
         if agent["available"]:
-            project_roots: list[str] = []
             with Session(engine) as s:
                 cfg = agent_config.read(s)
                 if project is not None and project.root_path:
@@ -786,7 +788,13 @@ def _start_reply(
                         project_roots = [folders_router.check_project_root(request, s, project.root_path)]
                     except AppError:
                         project_roots = []
-            cfg = agent_loop.with_roots(cfg, project_roots)
+        if agent["available"] and (project_roots or not folder_mode):
+            if folder_mode:
+                cfg = agent_loop.folder_only(cfg, project_roots[0])
+                tools = {k: v for k, v in agent_tools.available(cfg).items() if k in agent_loop.FOLDER_TOOLS}
+            else:
+                cfg = agent_loop.with_roots(cfg, project_roots)
+                tools = agent_tools.available(cfg)
             run = agent_loop.AgentRun(
                 engine=engine,
                 provider=provider,
@@ -794,7 +802,7 @@ def _start_reply(
                 params=params,
                 chat_id=chat_id,
                 reply_id=reply_id,
-                tools=agent_tools.available(cfg),
+                tools=tools,
                 approvals=request.app.state.approvals,
                 protected=request.app.state.agent_protected,
                 voice=voice,
@@ -803,6 +811,7 @@ def _start_reply(
                 snapshot_dir=request.app.state.cfg.data_dir / "agent" / "snapshots",
                 client_exec=request.app.state.client_exec,
                 extra_roots=project_roots,
+                folder_mode=folder_mode,
             )
             project_folder = project_roots[0] if project_roots else None
             built = build_history()

@@ -133,15 +133,15 @@ def test_project_folder_is_checked_like_an_agent_folder(client, tmp_path, cfg):
     assert client.patch(url, json={"root_path": ""}).json()["root_path"] is None
 
 
-def _agent_turn(client, monkeypatch, folder_id, rounds):
+def _agent_turn(client, monkeypatch, folder_id, rounds, agent_mode=True, settings=None):
     from app.routers import chats as chats_router
     from tests.test_agent_core import FakeProvider
 
     provider = FakeProvider(rounds)
     monkeypatch.setattr(chats_router, "get_provider", lambda name, session: provider)
-    client.put("/api/agent/settings", json={"enabled": True, "policy": {"T0": "auto"}})
+    client.put("/api/agent/settings", json=settings or {"enabled": True, "policy": {"T0": "auto"}})
     chat = client.post("/api/chats").json()
-    body = {"provider": "ollama", "model": "m", "agent_mode": True, "folder_id": folder_id}
+    body = {"provider": "ollama", "model": "m", "agent_mode": agent_mode, "folder_id": folder_id}
     client.patch(f"/api/chats/{chat['id']}", json=body)
     client.post(f"/api/chats/{chat['id']}/messages", json={"content": "what is in my notes?"})
     return provider
@@ -180,6 +180,78 @@ def test_a_chat_outside_the_project_cannot_read_the_folder(client, tmp_path, mon
     assert "project folder" not in provider.sent[0]["messages"][0]["content"]
     tool_result = provider.sent[1]["messages"][-1]["content"]
     assert "secret" not in tool_result
+
+
+def _tool_names(sent):
+    return {t.get("function", t).get("name") for t in sent.get("tools") or []}
+
+
+def _farm(client, tmp_path):
+    _allow_tmp(client, tmp_path)
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "notes.txt").write_text("Plant rice in May.", encoding="utf-8")
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "secret.txt").write_text("secret", encoding="utf-8")
+    folder = client.post("/api/folders", json={"name": "Farm"}).json()
+    client.patch(f"/api/folders/{folder['id']}", json={"root_path": str(work)})
+    return work, other, folder
+
+
+def test_t20b_a_project_folder_works_without_agent_mode_with_file_tools_only(client, tmp_path, monkeypatch):
+    from app.agent import loop
+    from tests.test_agent_core import call
+
+    work, other, folder = _farm(client, tmp_path)
+    # an Agent folder in the settings is not given in folder mode, and no app may be opened
+    settings = {"enabled": True, "policy": {"T0": "auto"}, "roots": [str(other)]}
+    rounds = [
+        call("read_text_file", {"path": str(work / "notes.txt")}),
+        call("read_text_file", {"path": str(other / "secret.txt")}),
+    ]
+    provider = _agent_turn(client, monkeypatch, folder["id"], rounds, agent_mode=False, settings=settings)
+    names = _tool_names(provider.sent[0])
+    assert names and names <= loop.FOLDER_TOOLS
+    assert "delete" not in names and "run_command" not in names and "open_app" not in names
+    system = provider.sent[0]["messages"][0]["content"]
+    assert str(other) not in system and str(work) in system.split("Allowed folders:")[1]
+    assert "Plant rice in May." in provider.sent[1]["messages"][-1]["content"]
+    refused = provider.sent[2]["messages"][-1]["content"]
+    assert "Not run" in refused and "outside_roots" in refused
+
+
+def test_t20b_no_tools_with_the_master_switch_off_or_outside_a_project(client, tmp_path, monkeypatch):
+    work, _, folder = _farm(client, tmp_path)
+    off = _agent_turn(client, monkeypatch, folder["id"], [], agent_mode=False, settings={"enabled": False})
+    assert not off.sent[0]["tools"]
+    outside = _agent_turn(client, monkeypatch, None, [], agent_mode=False)
+    assert not outside.sent[0]["tools"]
+
+
+def test_t20b_approvals_and_every_call_need_the_chat_still_in_the_project(client, tmp_path):
+    from sqlmodel import Session
+
+    from app.agent import loop
+    from app.db import get_engine
+    from app.models import Chat, ToolCall
+    from app.routers import agent as agent_router
+
+    _, _, folder = _farm(client, tmp_path)
+    client.put("/api/agent/settings", json={"enabled": True})
+    chat = client.post("/api/chats").json()
+    client.patch(f"/api/chats/{chat['id']}", json={"folder_id": folder["id"]})
+    with Session(get_engine()) as s:
+        c = s.get(Chat, chat["id"])
+        assert loop.folder_live(s, c) and not c.agent_mode
+        row = ToolCall(chat_id=c.id, tool="write_file", tier="T2", status="pending")
+        s.add(row)
+        s.commit()
+        assert agent_router._check_still_allowed(s, row.id).id == row.id  # not AGENT_DISABLED
+        c.folder_id = None
+        s.add(c)
+        s.commit()
+        assert not loop.folder_live(s, c)
 
 
 def test_with_roots_adds_once_and_never_changes_the_settings():
