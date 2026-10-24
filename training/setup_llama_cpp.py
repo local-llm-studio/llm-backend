@@ -1,17 +1,18 @@
 """Set up llama.cpp for the GGUF export step (training/export.py --method llamacpp):
 
-1. the source (for convert_hf_to_gguf.py): `git clone --depth 1` into llm-backend/.llama.cpp
-2. llama-quantize with its DLLs in .llama.cpp/bin: copied from Unsloth's prebuilt files if a
-   training run already unpacked them, else the Windows CPU build from llama.cpp's latest
-   GitHub release.
+1. the source (for convert_hf_to_gguf.py): `git clone --depth 1` of the pinned release tag
+2. llama-quantize with its DLLs in <folder>/bin: copied from the built-in engine of Settings ›
+   My AI when it is downloaded (the same release), else the pinned release zip, checked by SHA-256.
 
-  python -m training.setup_llama_cpp [--folder .llama.cpp]
+Both come from app/llama_release.py, so the export step and the engine use one llama.cpp version.
+
+  python -m training.setup_llama_cpp [--folder .llama.cpp] [--engine-dir <data>/llama/engine/<tag>]
 
 Runs only when started (My AI setup button or by hand). Prints plain progress lines.
 """
 
 import argparse
-import json
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -20,11 +21,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-REPO = "https://github.com/ggml-org/llama.cpp"
-RELEASE_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-ASSET_HINT = "bin-win-cpu-x64"  # the Windows build without GPU libraries (quantizing needs no GPU)
-QUANTIZE = ("llama-quantize.exe", "llama-quantize")
+from app.llama_release import ENGINE, REPO
+
 TIMEOUT = 60
+QUANTIZE = ("llama-quantize.exe", "llama-quantize")
 
 
 def say(text: str) -> None:
@@ -43,19 +43,20 @@ def clone(folder: Path) -> None:
     if not git:
         say("ERROR: git is not installed (https://git-scm.com/download/win)")
         sys.exit(2)
-    say(f"Cloning {REPO} ...")
-    subprocess.run([git, "clone", "--depth", "1", REPO, str(folder)], check=True)
+    say(f"Cloning {REPO} at {ENGINE['tag']} ...")
+    subprocess.run([git, "clone", "--depth", "1", "--branch", ENGINE["tag"], REPO, str(folder)], check=True)
 
 
-def from_unsloth(bin_dir: Path) -> bool:
-    for exe in sorted(Path.home().glob(".unsloth/*/extracted/llama-quantize.exe")):
-        say(f"Copying the prebuilt llama.cpp files from {exe.parent}")
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        for f in exe.parent.iterdir():
-            if f.is_file():
-                shutil.copy2(f, bin_dir / f.name)
-        return True
-    return False
+def from_engine(engine_dir: Path | None, bin_dir: Path) -> bool:
+    """Copy the program files of the built-in engine (already checked when it was downloaded)."""
+    if engine_dir is None or not any((engine_dir / name).is_file() for name in QUANTIZE):
+        return False
+    say(f"Copying llama.cpp {ENGINE['tag']} from the built-in engine ({engine_dir})")
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for f in engine_dir.iterdir():
+        if f.is_file():
+            shutil.copy2(f, bin_dir / f.name)
+    return True
 
 
 def safe_extract(archive: zipfile.ZipFile, target: Path) -> None:
@@ -70,26 +71,17 @@ def safe_extract(archive: zipfile.ZipFile, target: Path) -> None:
 
 
 def from_release(bin_dir: Path) -> None:
-    say(f"Looking up the latest llama.cpp release ({RELEASE_API}) ...")
-    request = urllib.request.Request(
-        RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "local-llm-studio"}
-    )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as r:  # noqa: S310 - fixed https URL
-        release = json.load(r)
-    assets = [a for a in release.get("assets", []) if ASSET_HINT in a.get("name", "") and a["name"].endswith(".zip")]
-    if not assets:
-        say(f"ERROR: no {ASSET_HINT} zip in release {release.get('tag_name')}")
-        sys.exit(2)
-    asset = assets[0]
-    url = asset["browser_download_url"]
-    if not url.startswith("https://github.com/ggml-org/llama.cpp/releases/download/"):
-        say("ERROR: unexpected download address")
-        sys.exit(2)
-    say(f"Downloading {asset['name']} ({asset.get('size', 0) // 2**20} MB) ...")
+    say(f"Downloading llama.cpp {ENGINE['tag']} ({ENGINE['bytes'] // 2**20} MB) ...")
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = Path(tmp) / "llama.zip"
-        with urllib.request.urlopen(url, timeout=TIMEOUT) as r, zip_path.open("wb") as f:  # noqa: S310
-            shutil.copyfileobj(r, f)
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(ENGINE["url"], timeout=TIMEOUT) as r, zip_path.open("wb") as f:  # noqa: S310
+            while chunk := r.read(1 << 20):
+                digest.update(chunk)
+                f.write(chunk)
+        if digest.hexdigest() != ENGINE["sha256"]:
+            say("ERROR: the download is not the published file (SHA-256 differs); nothing was kept")
+            sys.exit(2)
         with zipfile.ZipFile(zip_path) as archive:
             safe_extract(archive, bin_dir)
 
@@ -97,12 +89,13 @@ def from_release(bin_dir: Path) -> None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folder", type=Path, default=Path(__file__).resolve().parents[1] / ".llama.cpp")
+    ap.add_argument("--engine-dir", type=Path, default=None)
     args = ap.parse_args(argv)
     folder = args.folder
     clone(folder)
     if has_quantize(folder):
         say("llama-quantize: already there")
-    elif not from_unsloth(folder / "bin"):
+    elif not from_engine(args.engine_dir, folder / "bin"):
         from_release(folder / "bin")
     if not has_quantize(folder):
         say("ERROR: llama-quantize was not found after setup")

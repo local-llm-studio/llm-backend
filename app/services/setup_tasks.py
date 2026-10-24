@@ -86,7 +86,13 @@ def command(task: str, cuda: str) -> list[str]:
             str(venv_dir()),
         ]
     if task == "llama_cpp":
-        return [sys.executable, "-m", "training.setup_llama_cpp", "--folder", str(llama_cpp_folder())]
+        from ..config import settings
+        from . import llama_server
+
+        # the built-in engine's files, when downloaded, are the same release: no second download
+        engine = llama_server.engine_dir(settings.data_dir)
+        folder = str(llama_cpp_folder())
+        return [sys.executable, "-m", "training.setup_llama_cpp", "--folder", folder, "--engine-dir", str(engine)]
     raise AppError("TRAINING_INVALID", field="task")
 
 

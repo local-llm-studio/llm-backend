@@ -394,3 +394,46 @@ def test_a_run_with_near_zero_loss_is_flagged_as_memorized(client, fake_env):
     run = client.get(f"/api/myai/{ai['id']}/runs").json()[0]
     assert run["memorized"] is True and run["evaluated"] in (False, None)
     assert client.get("/api/training").json()["memorized_loss"] == 0.05
+
+
+def test_llama_cpp_setup_uses_the_pinned_release_and_the_engine_files(tmp_path, monkeypatch):
+    from app.llama_release import ENGINE
+    from training import setup_llama_cpp as setup
+
+    # the built-in engine's files are copied: no download
+    engine = tmp_path / "engine"
+    engine.mkdir()
+    (engine / "llama-quantize.exe").write_bytes(b"exe")
+    (engine / "ggml.dll").write_bytes(b"dll")
+    assert setup.from_engine(engine, tmp_path / "a" / "bin") is True
+    assert sorted(p.name for p in (tmp_path / "a" / "bin").iterdir()) == ["ggml.dll", "llama-quantize.exe"]
+    assert setup.from_engine(None, tmp_path / "b" / "bin") is False
+
+    # a download that is not the published file is refused and nothing is kept
+    class Body:
+        def __init__(self):
+            self.chunks = [b"not the release"]
+
+        def read(self, n):
+            return self.chunks.pop() if self.chunks else b""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    seen = []
+    monkeypatch.setattr(setup.urllib.request, "urlopen", lambda url, timeout: seen.append(url) or Body())
+    import pytest
+
+    with pytest.raises(SystemExit):
+        setup.from_release(tmp_path / "c" / "bin")
+    assert seen == [ENGINE["url"]] and not (tmp_path / "c" / "bin").exists()
+
+    # the source is cloned at the same tag
+    runs = []
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "git")
+    monkeypatch.setattr(setup.subprocess, "run", lambda args, check: runs.append(args))
+    setup.clone(tmp_path / "src")
+    assert runs[0][runs[0].index("--branch") + 1] == ENGINE["tag"]

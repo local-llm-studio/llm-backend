@@ -25,16 +25,10 @@ from pathlib import Path, PurePosixPath
 import httpx
 
 from ..errors import AppError
+from ..llama_release import ENGINE
 
 log = logging.getLogger(__name__)
 
-ENGINE = {
-    "tag": "b11518",
-    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11518/llama-b11518-bin-win-vulkan-x64.zip",
-    "sha256": "376ce96c4dc99407b6518757b26c7a734f1482ffc47e5d29a5bfcacb4197d186",
-    "bytes": 33_445_979,
-    "exe": "llama-server.exe",
-}
 MAX_ZIP_ENTRY = 200_000_000
 MAX_ZIP_TOTAL = 500_000_000
 LOAD_SECONDS = 300  # a large GGUF on a slow disk takes a while to load
