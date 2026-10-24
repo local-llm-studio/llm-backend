@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import respx
 
 from app.services import followups
@@ -17,6 +18,7 @@ def test_lines_become_at_most_three_questions():
 
 @respx.mock
 def test_made_once_for_a_finished_answer_and_kept(client):
+    respx.post(f"{OLLAMA}/api/show").mock(return_value=httpx.Response(200, json={}))  # helper calls ask think off
     route = respx.post(f"{OLLAMA}/api/chat").mock(
         side_effect=[
             ollama_reply("A 5070 Ti is faster."),

@@ -50,6 +50,7 @@ async def edited_prompt(provider, model: str, before: str, change: str) -> str:
                 {"role": "user", "content": f"Picture: {before[:600]}\nChange: {change[:600]}"},
             ],
             max_tokens=PROMPT_TOKENS,
+            think="off",
         )
     except AppError:
         return f"{before}, {change}"
@@ -79,6 +80,7 @@ async def english_prompt(provider, model: str, text: str) -> str:
             model,
             [{"role": "system", "content": PROMPT_WRITER}, {"role": "user", "content": text[:1000]}],
             max_tokens=PROMPT_TOKENS,
+            think="off",
         )
     except AppError:
         log.warning("Could not write an English picture prompt; drawing the request as written")

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
+from starlette.background import BackgroundTask
 
 from ..agent import admin as agent_admin
 from ..agent import config as agent_config
@@ -42,6 +44,7 @@ from . import settings as settings_router
 from . import skills as skills_router
 from .deps import SessionDep
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 
 TITLE_LENGTH = 40
@@ -307,16 +310,15 @@ def _snapshot(m: Message) -> SimpleNamespace:
     return snap
 
 
-async def _summary_needed(provider, model, params, chat, path) -> SimpleNamespace | None:
-    """The message to fold up to, when the next request would fill most of the context."""
+async def _summary_needed(provider, model, params, chat, path, at: float) -> tuple[Message, int] | None:
+    """The message to fold up to and the context size, when the next request would fill `at` of it."""
     upto = summaries.fold_point(path)
     if upto is None or upto.id == chat.summary_upto_id:
         return None
     limit = await summaries.context_limit(provider, model, params)
-    if not limit or summaries.estimate_tokens(path) < limit * summaries.SUMMARY_AT:
+    if not limit or summaries.estimate_tokens(path) < limit * at:
         return None
-    upto.limit = limit
-    return upto
+    return upto, limit
 
 
 async def _research(provider, model, question: str, reply_id: str, sources: dict, state: dict, pages: int):
@@ -682,10 +684,13 @@ def _start_reply(
                         s.commit()
                 start["assistant_message"]["skills"] = [chosen]
         if want_summary:
-            upto = await _summary_needed(provider, model, params, snap_chat, snap_path)
-            if upto is not None:
+            # normally made after the previous answer (_summarize_after); here only when this
+            # request would not fit otherwise
+            fold = await _summary_needed(provider, model, params, snap_chat, snap_path, summaries.SUMMARY_BEFORE)
+            if fold is not None:
+                upto, limit = fold
                 yield sse("summarizing", {})
-                text = await summaries.make_summary(provider, model, snap_chat, snap_path, upto, upto.limit)
+                text = await summaries.make_summary(provider, model, snap_chat, snap_path, upto, limit)
                 if text:
                     with Session(engine) as s:
                         summaries.save_summary(s, chat_id, text, upto.id)
@@ -855,7 +860,37 @@ def _start_reply(
                 _sync_files(request, chat_id)
                 yield sse("title", {"title": title})
 
-    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    # runs once the stream has ended: the user reads the answer meanwhile
+    after = (
+        BackgroundTask(_summarize_after, request, engine, provider, model, params, chat_id) if want_summary else None
+    )
+    return StreamingResponse(
+        gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}, background=after
+    )
+
+
+async def _summarize_after(request: Request, engine, provider, model: str, params: ChatParams, chat_id: str) -> None:
+    """Fold older messages into the summary after an answer, when the next question would fill
+    most of the context: the next question then does not wait for it."""
+    try:
+        with Session(engine) as s:
+            chat = s.get(Chat, chat_id)
+            if chat is None or not chat.active_leaf_id:
+                return
+            path = chat_tree.path_to(s, chat.active_leaf_id)
+            if not path or path[-1].role != "assistant" or path[-1].status != "complete":
+                return
+            fold = await _summary_needed(provider, model, params, chat, path, summaries.SUMMARY_AT)
+            if fold is None:
+                return
+            upto, limit = fold
+            text = await summaries.make_summary(provider, model, chat, path, upto, limit)
+            if text:
+                summaries.save_summary(s, chat_id, text, upto.id)
+        if text:
+            _sync_files(request, chat_id)
+    except Exception:  # noqa: BLE001 - the next question makes it before answering if still needed
+        log.warning("Summary after the answer failed", exc_info=True)
 
 
 @router.post("/api/chats/{chat_id}/messages")

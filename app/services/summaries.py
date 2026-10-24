@@ -20,7 +20,8 @@ TITLE_MAX = 80
 # Reasoning models count their thinking against max_tokens; leave room for it.
 TITLE_TOKENS = 512
 SUMMARY_TOKENS = 1024
-SUMMARY_AT = 0.75  # share of the context window that triggers a summary
+SUMMARY_AT = 0.75  # share of the context window that triggers a summary (after an answer)
+SUMMARY_BEFORE = 0.95  # before an answer only when the request would not fit otherwise
 KEEP_RECENT = 6  # newest messages always sent in full
 CHARS_PER_TOKEN = 3  # rough; Lao and Thai often need more tokens per character than English
 
@@ -49,7 +50,7 @@ async def make_title(provider: Provider, model: str, question: str, answer: str)
         {"role": "user", "content": f"User: {question[:2000]}\n\nAssistant: {answer[:2000]}"},
     ]
     try:
-        title = clean_title(await provider.complete(model, messages, TITLE_TOKENS))
+        title = clean_title(await provider.complete(model, messages, TITLE_TOKENS, think="off"))
     except AppError as e:
         log.info("No title from %s: %s", provider.name, e.code)
         return None
@@ -124,7 +125,7 @@ async def make_summary(
     text = text[-budget:]
     messages = [{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": text}]
     try:
-        summary = await provider.complete(model, messages, SUMMARY_TOKENS)
+        summary = await provider.complete(model, messages, SUMMARY_TOKENS, think="off")
     except AppError as e:
         log.info("No summary from %s: %s", provider.name, e.code)
         return None

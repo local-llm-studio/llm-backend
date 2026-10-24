@@ -104,6 +104,7 @@ def test_a_thai_request_is_drawn_from_an_english_description(client, monkeypatch
         return_value=ollama_reply('<think>x</think>\n"a cute cat, soft light"')
     )
     respx.post(f"{OLLAMA}/api/generate").respond(json={})  # unloading the chat model
+    respx.post(f"{OLLAMA}/api/show").respond(json={})  # helper calls ask think off
     chat = client.post("/api/chats").json()
     client.patch(f"/api/chats/{chat['id']}", json={"provider": "ollama", "model": "a:1b"})
     out = client.post(f"/api/chats/{chat['id']}/images", json={"prompt": "สร้างรูปแมวน่ารัก", "seed": 3}).json()

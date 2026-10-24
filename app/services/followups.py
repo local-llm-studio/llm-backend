@@ -43,7 +43,7 @@ async def make(provider: Provider, model: str, question: str, answer: str) -> li
         ]
     )
     try:
-        return parse(await provider.complete(model, messages, TOKENS))
+        return parse(await provider.complete(model, messages, TOKENS, think="off"))
     except AppError as e:
         log.info("No follow-up questions from %s: %s", provider.name, e.code)
         return []

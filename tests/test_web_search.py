@@ -163,7 +163,7 @@ class Decider:
     def __init__(self, *answers, fail=False):
         self.answers, self.fail, self.calls = list(answers), fail, 0
 
-    async def complete(self, model, messages, max_tokens=None):
+    async def complete(self, model, messages, max_tokens=None, think=None):
         self.calls += 1
         if self.fail:
             raise RuntimeError("model gone")

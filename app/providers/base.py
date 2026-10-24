@@ -177,11 +177,15 @@ class Provider:
     def tool_result_message(self, call: ToolCallRequest, content: str) -> dict:
         return {"role": "tool", "tool_call_id": call.id, "content": content}
 
-    async def complete(self, model: str, messages: list[dict], max_tokens: int | None = None) -> str:
+    async def complete(
+        self, model: str, messages: list[dict], max_tokens: int | None = None, think: str | None = None
+    ) -> str:
         """Whole answer as text (for titles and summaries). Reasoning is dropped, including
-        <think>…</think> blocks some models write into the answer itself."""
+        <think>…</think> blocks some models write into the answer itself. think="off" for the short
+        helper calls before an answer: a thinking model would otherwise think first, and the user
+        waits for it."""
         text = ""
-        params = ChatParams(temperature=0.2, max_tokens=max_tokens)
+        params = ChatParams(temperature=0.2, max_tokens=max_tokens, think=think)
         async for ev in self.stream_chat(model, messages, params):
             text += ev.text
         return THINK_BLOCK.sub("", text).strip()

@@ -17,7 +17,7 @@ class Model:
     def __init__(self, plan="1. cat clinic Vientiane\n- spay price Laos\ncat clinic Vientiane"):
         self.plan, self.calls = plan, []
 
-    async def complete(self, model, messages, max_tokens=None):
+    async def complete(self, model, messages, max_tokens=None, think=None):
         self.calls.append(messages)
         if "plan a web research" in messages[0]["content"]:
             return self.plan

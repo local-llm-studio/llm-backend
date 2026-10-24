@@ -164,6 +164,7 @@ async def make_query(provider: Provider, model: str, question: str) -> str | Non
             model,
             [{"role": "system", "content": DECIDE_PROMPT}, {"role": "user", "content": question[:2000]}],
             max_tokens=QUERY_TOKENS,
+            think="off",
         )
     except Exception:  # noqa: BLE001 - no decision: answer without the web
         log.warning("Could not decide on a web search; answering without it", exc_info=True)
@@ -179,6 +180,7 @@ async def make_query(provider: Provider, model: str, question: str) -> str | Non
             model,
             [{"role": "system", "content": QUERY_PROMPT}, {"role": "user", "content": question[:2000]}],
             max_tokens=QUERY_TOKENS,
+            think="off",
         )
     except Exception:  # noqa: BLE001
         text = ""

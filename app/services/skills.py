@@ -261,6 +261,7 @@ async def choose(provider: Provider, model: str, question: str, skills: list[tup
                 {"role": "user", "content": question[:2000]},
             ],
             max_tokens=CHOOSE_TOKENS,
+            think="off",
         )
     except Exception:  # noqa: BLE001 - no choice: answer without a skill
         log.warning("Could not choose a skill; answering without one", exc_info=True)

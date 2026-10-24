@@ -136,7 +136,7 @@ class Teacher:
         self.replies = list(replies)
         self.prompts: list[str] = []
 
-    async def complete(self, model, messages, max_tokens=None):
+    async def complete(self, model, messages, max_tokens=None, think=None):
         self.prompts.append(messages[-1]["content"])
         return self.replies.pop(0) if self.replies else "[]"
 
@@ -505,7 +505,7 @@ class Base:
         self.answer = answer
         self.calls = 0
 
-    async def complete(self, model, messages, max_tokens=None):
+    async def complete(self, model, messages, max_tokens=None, think=None):
         self.calls += 1
         return self.answer
 

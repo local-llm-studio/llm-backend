@@ -18,7 +18,7 @@ class Summarizer:
     def __init__(self, text="did A, found B", fail=False):
         self.text, self.fail, self.calls = text, fail, []
 
-    async def complete(self, model, messages, max_tokens=None):
+    async def complete(self, model, messages, max_tokens=None, think=None):
         self.calls.append(messages)
         if self.fail:
             raise RuntimeError("model gone")

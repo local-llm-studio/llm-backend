@@ -127,7 +127,7 @@ async def test_choose_asks_the_model_and_survives_errors():
         def __init__(self, reply):
             self.reply, self.sent = reply, None
 
-        async def complete(self, model, messages, max_tokens=None):
+        async def complete(self, model, messages, max_tokens=None, think=None):
             if isinstance(self.reply, Exception):
                 raise self.reply
             self.sent = messages
