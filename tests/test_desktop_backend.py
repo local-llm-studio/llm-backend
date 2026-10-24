@@ -73,6 +73,34 @@ def test_install_runs_the_fixed_list_once_at_a_time(client):
     assert calls == [["sqlite-vec>=0.1.6", "pypdf>=5.0", "defusedxml>=0.7"]]
 
 
+def test_desktop_extras_go_to_the_data_folder_so_a_new_install_keeps_them(tmp_path, monkeypatch):
+    # The desktop shell sets EXTRAS_DIR (DATA_DIR/python-extras/cp311); a developer's venv has none
+    monkeypatch.delenv("EXTRAS_DIR", raising=False)
+    assert extras.pip_target() == []
+    target = tmp_path / "python-extras" / "cp311"
+    monkeypatch.setenv("EXTRAS_DIR", str(target))
+    assert extras.pip_target() == ["--upgrade", "--target", str(target)] and target.is_dir()
+    seen: list[list[str]] = []
+
+    class FakePopen:
+        def __init__(self, cmd, **kw):
+            seen.append(cmd)
+            self.stdout = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(extras.subprocess, "Popen", FakePopen)
+    assert extras.Installer()._pip(["send2trash>=1.8"], []) == 0
+    assert seen[0][-4:] == ["--upgrade", "--target", str(target), "send2trash>=1.8"]
+
+
 def test_a_hanging_thread_cannot_keep_the_backend_alive(tmp_path, monkeypatch):
     """After shutdown began, the watchdog writes every thread's stack and ends the process."""
     import threading

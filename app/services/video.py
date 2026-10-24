@@ -166,6 +166,8 @@ def _folder_bytes(folder: Path) -> int:
 def worker_env(data_dir: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME",)}
     env["PYTHONPATH"] = str(site_dir(data_dir))
+    # the desktop app's Python ignores PYTHONPATH (its ._pth file); its sitecustomize.py reads this
+    env["LLS_SITE_DIRS"] = str(site_dir(data_dir))
     env["PYTHONNOUSERSITE"] = "1"
     env["HF_HUB_DISABLE_TELEMETRY"] = "1"
     env["HF_HUB_CACHE"] = str(root(data_dir) / "hf-cache")

@@ -6,10 +6,13 @@ only after the user confirms in the UI.
 
 import importlib.util
 import logging
+import os
+import site
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .errors import AppError
 
@@ -47,6 +50,22 @@ EXTRAS: dict[str, dict] = {
     "browser": {"packages": ["playwright>=1.64"], "modules": ["playwright"], "approx_mb": 45},
 }
 LOG_LINES = 40
+
+
+def extras_dir() -> Path | None:
+    """The desktop app's folder for extras, in the data folder (EXTRAS_DIR, set by the shell), so a
+    new install or an update keeps them; None: into this Python (a developer's venv)."""
+    raw = os.environ.get("EXTRAS_DIR", "").strip()
+    return Path(raw) if raw else None
+
+
+def pip_target() -> list[str]:
+    """pip arguments that install into extras_dir(), made first; empty without one."""
+    target = extras_dir()
+    if target is None:
+        return []
+    target.mkdir(parents=True, exist_ok=True)
+    return ["--upgrade", "--target", str(target)]
 
 
 def installed(name: str) -> bool:
@@ -94,6 +113,10 @@ class Installer:
             log.exception("Installing %s failed", job.name)
             job.log.append(str(e)[:300])
             job.state = "error"
+        target = extras_dir()
+        if target is not None:
+            # on sys.path since start (sitecustomize.py); this reads the new .pth files too
+            site.addsitedir(str(target))
         importlib.invalidate_caches()
 
     def cancel(self) -> InstallJob | None:
@@ -106,7 +129,8 @@ class Installer:
         return job
 
     def _pip(self, packages: list[str], out: list[str]) -> int:
-        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", *packages]
+        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input"]
+        cmd += [*pip_target(), *packages]
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         with subprocess.Popen(
             cmd,
