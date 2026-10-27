@@ -4,6 +4,7 @@ again and again, or the wrong language. Not an evaluation (that is the AI's eval
 first look before the version is used in chats."""
 
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,10 @@ QUESTIONS = 5
 FROM_DATA = 3  # held-out questions (test, then validation split); the rest are general ones
 MAX_TOKENS = 256
 LOOP_CHECK_CHARS = 64
+# letters of other scripts that a Lao or Thai answer has no reason to hold: accented Latin
+# (é, ó, ñ…), Greek, Cyrillic, Chinese / Japanese. A few of them are a model making words up.
+FOREIGN = re.compile(r"[À-ɏͰ-ϿЀ-ӿ぀-ヿ一-鿿]")
+MIXED_LETTERS = 2
 # general questions, in Lao: does it still answer what it was not trained on?
 GENERAL = [
     "ສະບາຍດີ, ເຈົ້າແມ່ນໃຜ?",
@@ -100,6 +105,11 @@ async def answer(provider: Any, model: str, system: str, question: str) -> dict[
     if looping:
         problems.append("repeating")
     lang = language(text) if text else None
+    asked = language(question)
+    if lang and asked != "other" and lang != asked:
+        problems.append("wrong_language")  # answered in another language than it was asked in
+    elif lang in ("lo", "th") and len(FOREIGN.findall(text)) - len(FOREIGN.findall(question)) >= MIXED_LETTERS:
+        problems.append("mixed")
     return {
         "question": question,
         "answer": text[:2000],

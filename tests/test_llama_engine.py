@@ -310,3 +310,27 @@ def test_a_quick_test_asks_five_questions_and_flags_loops(client, monkeypatch):
     assert looped["answer"] == "ສະບາຍດີ! ມື້ນີ້ ດີ!}{"  # cut back to one copy
     runs = client.get(f"/api/myai/{ai['id']}/runs").json()
     assert runs[0]["quick_test"]["good"] == 4 and runs[0]["quick_test"]["total"] == 5
+
+
+async def test_quick_test_flags_another_language_and_made_up_words():
+    from app.providers.base import ChatEvent, Provider
+    from app.services import quick_test
+
+    class Says(Provider):
+        name = "fake"
+
+        def __init__(self, text):
+            super().__init__("http://localhost:1")
+            self.text = text
+
+        async def stream_chat(self, model, messages, params):
+            yield ChatEvent(text=self.text)
+            yield ChatEvent(done=True)
+
+    ask = lambda text, q="ສະບາຍດີ": quick_test.answer(Says(text), "m", "", q)  # noqa: E731
+    assert (await ask("ສະບາຍດີ! ມີຫຍັງໃຫ້ຊ່ວຍບໍ່"))["problems"] == []
+    assert (await ask("สวัสดีครับ"))["problems"] == ["wrong_language"]
+    assert (await ask("Hello, who are you?"))["problems"] == ["wrong_language"]
+    assert (await ask("ຂ້າພະເຈົ້າເປັນຜູ້ຊ່ວຍ Educación ແລະ Autónoma ສຳລັບທຸກຄົນ"))["problems"] == ["mixed"]
+    assert (await ask("ຮັກສາ 保存 ສຸຂະພາບ"))["problems"] == ["mixed"]
+    assert (await ask("ใช้การเรียนรู้เชิงลึก (Deep Learning)", q="ทำไม AI จึงเก่ง"))["problems"] == []  # asked in Thai, English terms are fine
