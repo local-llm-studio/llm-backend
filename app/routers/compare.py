@@ -75,7 +75,7 @@ def _detail(session, chat: Chat) -> dict:
 def create_compare(body: CompareBody, session: SessionDep) -> dict:
     targets = []
     for t in body.targets:
-        if t.provider not in PROVIDERS:
+        if t.provider not in PROVIDERS and t.provider != "llamacpp":  # llamacpp: a My AI file in the app
             raise AppError("UNKNOWN_PROVIDER", provider=t.provider)
         targets.append({"provider": t.provider, "model": check_model_name(t.model)})
     chat = Chat(

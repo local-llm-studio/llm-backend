@@ -214,6 +214,44 @@ def builtin_provider(session: Session, engine: Any, chat: Chat) -> Any:
     return LlamaCppProvider(engine, gguf, gguf.stem, values["myai.engine_device"], values["myai.engine_context"])
 
 
+BUILTIN = "llamacpp"  # the provider name of the built-in engine in Compare and Evaluate
+
+
+def builtin_models(session: Session) -> list[dict[str, Any]]:
+    """Every trained model file the built-in engine can run (smaller copies too): its name is the
+    file name without .gguf, as the engine calls it."""
+    out = []
+    for v in session.exec(select(AIVersion).where(col(AIVersion.kind).in_(TRAINED_KINDS))):
+        try:
+            gguf = version_gguf(session, v)
+        except AppError:
+            continue
+        profile = session.get(AIProfile, v.ai_id)
+        out.append(
+            {"name": gguf.stem, "ai_id": v.ai_id, "ai_name": profile.name if profile else "", "version": v.version,
+             "bytes": gguf.stat().st_size}
+        )  # fmt: skip
+    return out
+
+
+def builtin_by_name(session: Session, engine: Any, name: str) -> Any:
+    """The built-in engine's provider for a trained model file, by its name (Compare, Evaluate)."""
+    from ..providers.llamacpp import LlamaCppProvider
+    from ..routers import settings as settings_router
+
+    values = settings_router.read_all(session)
+    for v in session.exec(select(AIVersion).where(col(AIVersion.kind).in_(TRAINED_KINDS))):
+        try:
+            gguf = version_gguf(session, v)
+        except AppError:
+            continue
+        if gguf.stem == name:
+            return LlamaCppProvider(
+                engine, gguf, gguf.stem, values["myai.engine_device"], values["myai.engine_context"]
+            )
+    raise AppError("MODEL_NOT_FOUND", 404, provider=BUILTIN, model=name)
+
+
 def agent_blocked(session: Session) -> str | None:
     return agent_policy.gate(agent_config.read(session), True, agent_admin.is_elevated())
 

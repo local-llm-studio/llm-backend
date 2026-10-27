@@ -83,9 +83,10 @@ def parse_judge(reply: str) -> float | None:
 class EvalRunner:
     """One asyncio task per run. Progress is kept in memory."""
 
-    def __init__(self, engine_fn, translator_fn=None):
+    def __init__(self, engine_fn, translator_fn=None, llama_fn=None):
         self._engine = engine_fn
         self._translator = translator_fn  # Lao pivot runs
+        self._llama = llama_fn  # the built-in engine, for targets "llamacpp" (a My AI file)
         self.progress: dict[str, dict] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 
@@ -153,13 +154,14 @@ class EvalRunner:
                         await self._unload(*last)
                     last = key
                     self.progress[run_id]["model"] = target["model"]
-                with Session(self._engine()) as s:
-                    provider = get_provider(target["provider"], s)
                 label = f"{target['model']} · pivot {pivot}" if pivot else target["model"]
                 result = EvalResult(
                     run_id=run_id, item_id=item_id, model=label, provider=target["provider"], prompt=prompt
                 )
                 try:
+                    # inside: a model that is gone (e.g. a My AI file deleted) is that answer's error
+                    with Session(self._engine()) as s:
+                        provider = self._provider(s, target["provider"], target["model"])
                     if pivot and is_lao(prompt):
                         result.output, result.latency_ms, tps = await self._pivot_answer(
                             provider, target["model"], prompt, pivot
@@ -202,8 +204,17 @@ class EvalRunner:
         lao = await asyncio.to_thread(translator.translate, answer, "lo") if answer else ""
         return lao, int((time.monotonic() - started) * 1000), tps
 
+    def _provider(self, session: Session, name: str, model: str):
+        if name == "llamacpp":
+            from . import myai as myai_service
+
+            return myai_service.builtin_by_name(session, self._llama() if self._llama else None, model)
+        return get_provider(name, session)
+
     async def _unload(self, provider_name: str, model: str) -> None:
         """Free VRAM before the next model. Best effort: some providers cannot unload."""
+        if provider_name == "llamacpp":
+            return  # one model at a time: the engine changes the model itself
         try:
             with Session(self._engine()) as s:
                 provider = get_provider(provider_name, s)
@@ -214,7 +225,7 @@ class EvalRunner:
 
     async def _judge(self, run_id: str, judge: dict) -> None:
         with Session(self._engine()) as s:
-            provider = get_provider(judge["provider"], s)
+            provider = self._provider(s, judge["provider"], judge["model"])
             rows = list(
                 s.exec(
                     select(EvalResult, EvalItem)

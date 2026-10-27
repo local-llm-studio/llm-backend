@@ -206,3 +206,48 @@ async def test_a_template_that_cannot_take_tools_answers_without_them(client, fa
     first, retry = (json.loads(c.request.content) for c in route.calls)
     assert "tools" in first and "tools" not in retry
     assert await provider.supports_tools("eco") is False  # Agent mode answers without tools from now on
+
+
+@respx.mock
+def test_compare_and_evaluate_can_use_a_my_ai_file_on_the_built_in_engine(client, fake_server):
+    import time
+
+    ai = _create(client)
+    record = _export(ai)
+    stem = record["file"].removesuffix(".gguf")
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    client.patch("/api/settings", json={"myai.engine": "builtin"})
+    assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["trained"] is True
+    models = client.get("/api/llama/models").json()
+    assert [(m["name"], m["ai_id"]) for m in models] == [(stem, ai["id"])]
+    respx.post("http://127.0.0.1:18555/v1/chat/completions").mock(return_value=httpx.Response(200, text=SSE))
+
+    # Evaluate: the run answers through the engine
+    eval_set = client.post("/api/evals/sets", json={"name": "Lao", "items": [{"prompt": "Hello"}]}).json()
+    run = client.post(
+        "/api/evals/runs", json={"set_id": eval_set["id"], "targets": [{"provider": "llamacpp", "model": stem}]}
+    ).json()
+    for _ in range(100):
+        got = client.get(f"/api/evals/runs/{run['id']}").json()
+        if got["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert got["status"] == "done" and got["results"][0]["output"] == "Sabaidee"
+    assert got["results"][0]["provider"] == "llamacpp"
+
+    # Compare: a column on the engine (Compare takes two or three)
+    targets = [{"provider": "llamacpp", "model": stem}, {"provider": "llamacpp", "model": stem}]
+    cmp = client.post("/api/compare", json={"prompt": "Hello", "targets": targets}).json()
+    text = client.post(f"/api/compare/{cmp['id']}/run", json={"index": 0}).text
+    assert "Sabaidee" in text
+    # an unknown file is refused clearly
+    run = client.post(
+        "/api/evals/runs", json={"set_id": eval_set["id"], "targets": [{"provider": "llamacpp", "model": "nope"}]}
+    ).json()
+    for _ in range(100):
+        got = client.get(f"/api/evals/runs/{run['id']}").json()
+        if got["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert got["results"][0]["error_code"] == "MODEL_NOT_FOUND"

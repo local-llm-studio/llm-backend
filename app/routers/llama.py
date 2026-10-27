@@ -2,12 +2,21 @@
 
 from fastapi import APIRouter, Request
 
+from ..services import myai as myai_service
+from .deps import SessionDep
+
 router = APIRouter()
 
 
 @router.get("/api/llama/status")
 def llama_status(request: Request) -> dict:
     return request.app.state.llama.status()
+
+
+@router.get("/api/llama/models")
+def llama_models(session: SessionDep) -> list[dict]:
+    """The trained My AI files the built-in engine can run (Compare and Evaluate offer them)."""
+    return myai_service.builtin_models(session)
 
 
 @router.post("/api/llama/download")

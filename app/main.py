@@ -201,7 +201,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.state.training = TrainingManager()
     app.state.setup = SetupRunner()
     app.state.approvals = Approvals()
-    app.state.evals = EvalRunner(get_engine, lambda: app.state.translator)
+    app.state.evals = EvalRunner(get_engine, lambda: app.state.translator, lambda: app.state.llama)
     app.state.agent_protected = protected_folders(cfg.data_dir)
     from .agent.bench import BenchRunner
 

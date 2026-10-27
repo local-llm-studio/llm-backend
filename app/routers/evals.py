@@ -201,7 +201,7 @@ def _run_dict(run: EvalRun, progress: dict | None) -> dict:
 async def start_run(body: RunBody, request: Request, session: SessionDep) -> dict:
     _get_set(session, body.set_id)
     for t in [*body.targets, *([body.judge] if body.judge else [])]:
-        if t.provider not in PROVIDERS:
+        if t.provider not in PROVIDERS and t.provider != "llamacpp":  # llamacpp: a My AI file in the app
             raise AppError("UNKNOWN_PROVIDER", provider=t.provider)
     if not session.exec(select(EvalItem.id).where(EvalItem.set_id == body.set_id)).first():
         raise AppError("EVAL_SET_EMPTY")

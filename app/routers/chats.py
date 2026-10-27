@@ -529,7 +529,12 @@ def _start_reply(
         provider_name, model = target or (chat.provider, chat.model)
         if not provider_name or not model:
             raise AppError("NO_MODEL_SELECTED")
-        provider = get_provider(provider_name, session)
+        if provider_name == "llamacpp":  # Compare: a My AI file on the built-in engine
+            from ..services import myai as myai_service
+
+            provider = myai_service.builtin_by_name(session, request.app.state.llama, model)
+        else:
+            provider = get_provider(provider_name, session)
     settings = settings_router.read_all(session)
     path = chat_tree.path_to(session, parent.id)
     # Plain copies: the database session is closed while the reply streams.
