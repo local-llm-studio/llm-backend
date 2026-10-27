@@ -521,6 +521,9 @@ class TrainingManager:
                 job.status = "stopped"
                 return
             job.stage = "export"
+            if p.unload_models:
+                # merging needs the whole 16-bit model on the GPU: free what was loaded while it trained
+                await unload()
             # the quantization chosen for this run (a resumed run keeps the one it was started with)
             quant = (_read_json(run_dir / "config.json") or {}).get("quant") or "q4_k_m"
             args = ["training.export", "--ai", str(folder), "--run", job.run, "--quant", quant]

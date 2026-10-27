@@ -176,6 +176,7 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
     async def unload() -> None:
         # the app's own GPU users too: a voice engine (Voices) and Whisper; they start again when used
         request.app.state.voice_engines.shutdown()
+        request.app.state.llama.stop()  # the built-in engine for My AI (llama-server)
         await asyncio.to_thread(request.app.state.whisper.unload)
         await asyncio.to_thread(request.app.state.wake_whisper.unload)
         for provider in providers:

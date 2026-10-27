@@ -293,3 +293,15 @@ def test_originals_are_looked_up_only_on_request_and_then_offered(client, tmp_pa
     assert mini["params_b"] == 1.1 and mini["params_estimated"] is True  # from 2.16 GB at 2 bytes each
     assert after["google/gemma-4-E2B-it"]["gated"] is True
     assert "someone/only-gguf" not in after
+
+
+def test_export_retries_on_the_cpu_only_when_the_gpu_is_too_small():
+    from training.export import memory_short
+
+    offload = ValueError(
+        "We need an `offload_dir` to dispatch this model according to this `device_map`, the following "
+        "submodules need to be offloaded: base_model.model.model.layers.21"
+    )
+    assert memory_short(offload)
+    assert memory_short(RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB"))
+    assert not memory_short(ValueError("Unrecognized model in unsloth/x"))

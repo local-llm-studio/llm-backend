@@ -370,9 +370,11 @@ def test_unloading_before_training_also_stops_the_apps_voice_engine_and_whisper(
     stopped = []
     client.app.state.voice_engines.shutdown = lambda: stopped.append("voice")
     client.app.state.whisper.unload = lambda: stopped.append("whisper")
+    client.app.state.llama.stop = lambda: stopped.append("llama")
     client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "unload_models": True})
     _wait(client)
-    assert stopped == ["voice", "whisper"]
+    # before training, and again before the export (it needs the whole model on the GPU)
+    assert stopped == ["voice", "llama", "whisper"] * 2
 
 
 def test_risks_are_shown_and_must_be_confirmed(client, fake_env):
