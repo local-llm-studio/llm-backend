@@ -117,3 +117,29 @@ def test_language():
     assert dataset_import.language("ສະບາຍດີ hello") == "lo"
     assert dataset_import.language("ສະບາຍດີ") == "lo" and dataset_import.language("สวัสดีครับ") == "th"
     assert dataset_import.language("Hello") == "en" and dataset_import.language("123 !") == "other"
+
+
+def test_new_data_since_a_run(client):
+    ai = _create(client)
+    folder = Path(ai["folder"])
+    run_dir = folder / "training/run-001"
+    run_dir.mkdir(parents=True)
+    train = folder / "datasets/train.jsonl"
+    pair = lambda q: {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": "a"}]}  # noqa: E731
+    train.write_text("\n".join(json.dumps(pair(q)) for q in ("one", "two")) + "\n", encoding="utf-8")
+    dataset_import.write_seen(folder, run_dir)
+    for q in ("One ", "two", "three"):
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json=pair(q))
+    url = f"/api/myai/{ai['id']}/runs/run-001/new-data"
+    assert client.get(url).json() == {"known": True, "total": 3, "new": 1, "seen": 2}
+    assert client.get(f"/api/myai/{ai['id']}/runs/..%5Cx/new-data").status_code == 404
+
+    # an older run without seen.json: known only while datasets/train.jsonl is the file it used
+    (run_dir / "seen.json").unlink()
+    import hashlib
+
+    sha = hashlib.sha256(train.read_bytes()).hexdigest()
+    (run_dir / "config.json").write_text(json.dumps({"data_snapshot": {"train.jsonl": {"sha256": sha}}}))
+    assert client.get(url).json()["new"] == 1
+    train.write_text(json.dumps(pair("other")) + "\n", encoding="utf-8")
+    assert client.get(url).json() == {"known": False, "total": 3}

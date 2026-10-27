@@ -202,3 +202,65 @@ def safe_name(filename: str) -> str:
     """import-<stem>.jsonl, with only the characters a source file name may have."""
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "-", PurePath(filename).stem).strip("-.")[:60] or "file"
     return f"import-{stem}.jsonl"
+
+
+# --- What a run was trained on, for "continue training" ----------------------------------------
+
+SEEN_FILE = "seen.json"  # in training/<run>/: hashes of the questions of its train split
+
+
+def question_key(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha1(_norm(text).encode("utf-8")).hexdigest()[:16]
+
+
+def split_keys(path: Path) -> list[str]:
+    """The question hashes of a prepared split (datasets/train.jsonl)."""
+    keys = []
+    if path.is_file():
+        with path.open(encoding="utf-8-sig") as f:
+            for line in f:
+                try:
+                    q = _question(json.loads(line).get("messages") or [])
+                except (ValueError, AttributeError):
+                    continue
+                if q:
+                    keys.append(question_key(q))
+    return keys
+
+
+def write_seen(folder: Path, run_dir: Path) -> None:
+    """Kept with each SFT run: which questions it trains on (hashes only, not the text)."""
+    keys = sorted(set(split_keys(folder / "datasets" / "train.jsonl")))
+    (run_dir / SEEN_FILE).write_text(json.dumps({"questions": keys}), encoding="utf-8")
+
+
+def seen_by_run(folder: Path, run: str) -> set[str] | None:
+    """The questions a run trained on; for a run older than seen.json, the current train split
+    when it is still the very file the run used (same SHA-256). None: not known."""
+    import hashlib
+
+    run_dir = folder / "training" / run
+    try:
+        return set(json.loads((run_dir / SEEN_FILE).read_text(encoding="utf-8"))["questions"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+        want = (config.get("data_snapshot") or {})["train.jsonl"]["sha256"]
+        train = folder / "datasets" / "train.jsonl"
+        if hashlib.sha256(train.read_bytes()).hexdigest() == want:
+            return set(split_keys(train))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def new_since(profile: AIProfile, run: str) -> dict[str, Any]:
+    """How many questions of the AI's data the run has not trained on yet."""
+    seen = seen_by_run(Path(profile.folder), run)
+    now = {question_key(q) for q in existing_questions(profile)}
+    if seen is None:
+        return {"known": False, "total": len(now)}
+    return {"known": True, "total": len(now), "new": len(now - seen), "seen": len(now & seen)}

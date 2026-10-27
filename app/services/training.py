@@ -497,6 +497,10 @@ class TrainingManager:
                     config["early_stop_patience"] = EARLY_STOP_PATIENCE
                 # exactly which data this run trains on (files, rows, SHA-256)
                 config["data_snapshot"] = data_snapshot(folder, p.method)
+                if p.method == "sft":
+                    from .dataset_import import write_seen
+
+                    write_seen(folder, run_dir)  # "continue training" counts what is new since
                 if p.from_run:
                     # train further from that run's adapter (same base model, same LoRA rank)
                     config.update(from_run_adapter(folder, p.from_run, p.base_model))

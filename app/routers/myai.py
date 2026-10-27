@@ -449,6 +449,14 @@ async def quantize_run(ai_id: str, run: str, body: QuantizeBody, request: Reques
     return request.app.state.quantize.start(profile, run, body.quant, register)
 
 
+@router.get("/api/myai/{ai_id}/runs/{run}/new-data")
+def run_new_data(ai_id: str, run: str, session: SessionDep) -> dict:
+    """For "continue training": the questions in the AI's data now that the run has not seen."""
+    if not RUN.fullmatch(run):
+        raise AppError("MYAI_VERSION_INVALID", 404, run=run)
+    return dataset_import.new_since(_get(session, ai_id), run)
+
+
 @router.get("/api/quantize/status")
 def quantize_status(request: Request) -> dict:
     return request.app.state.quantize.status()
