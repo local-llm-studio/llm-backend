@@ -2,6 +2,7 @@
 
 import json
 
+from sqlalchemy import literal_column
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
@@ -38,7 +39,8 @@ def siblings(session: Session, msg: Message) -> list[Message]:
     query = (
         query.where(Message.parent_id == msg.parent_id) if msg.parent_id else query.where(Message.parent_id.is_(None))
     )  # type: ignore[union-attr]
-    return list(session.exec(query.order_by(Message.created_at)))
+    # rowid breaks a tie of equal timestamps: the order the versions were written in
+    return list(session.exec(query.order_by(Message.created_at, literal_column("messages.rowid"))))
 
 
 def latest_leaf(session: Session, msg: Message) -> Message:
@@ -46,7 +48,9 @@ def latest_leaf(session: Session, msg: Message) -> Message:
     current = msg
     while True:
         child = session.exec(
-            select(Message).where(Message.parent_id == current.id).order_by(col(Message.created_at).desc())
+            select(Message)
+            .where(Message.parent_id == current.id)
+            .order_by(col(Message.created_at).desc(), literal_column("messages.rowid").desc())
         ).first()
         if child is None:
             return current
