@@ -95,3 +95,42 @@ def test_a_run_without_its_job_file_shows_the_trainers_own_log(client):
         {"step": 6, "loss": 1.0, "grad_norm": 0.9},
         {"step": 6, "eval_loss": 1.39},
     ]
+
+
+def test_each_run_shows_its_newest_evaluation(client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import AIProfile, AIVersion, EvalResult, EvalRun, EvalSet, now
+
+    eco = _create(client, name="Eco")
+    _run(eco, "run-001", [])
+    _run(eco, "run-002", [])
+    with Session(get_engine()) as s:
+        eval_set = EvalSet(name="Lao questions")
+        s.add(eval_set)
+        s.commit()
+        profile = s.get(AIProfile, eco["id"])
+        profile.eval_set_id = eval_set.id
+        s.add(profile)
+        s.add(
+            AIVersion(
+                ai_id=eco["id"],
+                version=2,
+                kind="merged",
+                config_json=json.dumps({"run": "run-001", "deploy_model": "my-ai/eco-1"}),
+            )
+        )
+        old = EvalRun(set_id=eval_set.id, status="done", finished_at=now().replace(year=2020))
+        new = EvalRun(set_id=eval_set.id, status="done", finished_at=now())
+        s.add_all([old, new])
+        s.commit()
+        s.add(EvalResult(run_id=old.id, model="my-ai/eco-1", manual_rating="bad"))
+        for rating, auto in (("good", 0.8), ("good", 0.6), ("bad", None)):
+            s.add(EvalResult(run_id=new.id, model="my-ai/eco-1", manual_rating=rating, auto_score=auto))
+        s.add(EvalResult(run_id=new.id, model="someone-else", manual_rating="good"))
+        s.commit()
+    runs = {r["run"]: r for r in client.get("/api/board/runs").json()}
+    ev = runs["run-001"]["eval"]
+    assert (ev["answers"], ev["good"], ev["ok"], ev["bad"]) == (3, 2, 0, 1) and abs(ev["auto"] - 0.7) < 1e-9
+    assert runs["run-002"]["eval"] is None
