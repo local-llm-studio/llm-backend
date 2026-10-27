@@ -1,0 +1,119 @@
+"""Training data typed in by hand or imported from Excel / CSV / JSONL, and its checks."""
+
+import json
+from pathlib import Path
+
+from app.services import dataset_import
+from tests.test_myai import _create
+from tests.test_office_files import SS_NS, office
+
+
+def _import(client, ai, data: bytes, filename: str, **params):
+    r = client.post(f"/api/myai/{ai['id']}/dataset/import", params={"filename": filename, **params}, content=data)
+    return r.json()
+
+
+def test_csv_preview_guesses_columns_then_saves_rows_that_pass(client):
+    ai = _create(client)
+    text = (
+        "id;Question;Answer\n"
+        "1;ສະບາຍດີ;ສະບາຍດີ ມີຫຍັງໃຫ້ຊ່ວຍບໍ່\n"
+        "2;สวัสดี;สวัสดีครับ\n"
+        "3;Hello;Hi there\n"
+        "4;  ສະບາຍດີ ;ຊ້ຳ\n"  # the same question (spaces and case do not count)
+        "5;ບໍ່ມີຄຳຕອບ;\n"
+    )
+    preview = _import(client, ai, text.encode("utf-8"), "faq.csv")
+    assert preview["kind"] == "table" and preview["columns"] == ["id", "Question", "Answer"]
+    assert preview["guess"] == {"question": 1, "answer": 2} and preview["total"] == 5
+    assert len(preview["sample"]) == 5 and "report" not in preview
+
+    checked = _import(client, ai, text.encode("utf-8"), "faq.csv", question=1, answer=2)
+    report = checked["report"]
+    assert report["ok"] == 3 and report["languages"] == {"lo": 1, "th": 1, "en": 1, "other": 0}
+    assert report["counts"]["duplicate_file"] == 1 and report["counts"]["empty"] == 1
+    assert {"row": 4, "problem": "duplicate_file", "of": 1} in report["problems"]
+    assert "saved" not in checked
+    assert not (Path(ai["folder"]) / "datasets/source/import-faq.jsonl").exists()
+
+    saved = _import(client, ai, text.encode("utf-8"), "faq.csv", question=1, answer=2, save=True)
+    assert saved["saved"] == 3 and saved["file"] == "import-faq.jsonl"
+    assert saved["summary"]["files"][0]["records"] == 3
+    line = json.loads(
+        (Path(ai["folder"]) / "datasets/source/import-faq.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert line["messages"] == [
+        {"role": "user", "content": "ສະບາຍດີ"},
+        {"role": "assistant", "content": "ສະບາຍດີ ມີຫຍັງໃຫ້ຊ່ວຍບໍ່"},
+    ]
+    assert line["meta"]["source_file"] == "faq.csv"
+    # the same file again: every question is already in the data
+    again = _import(client, ai, text.encode("utf-8"), "faq.csv", question=1, answer=2, save=True)
+    assert again["report"]["ok"] == 0 and again["report"]["counts"]["duplicate_data"] == 4 and "saved" not in again
+
+
+def test_xlsx_first_sheet_and_long_answers(client):
+    ai = _create(client)
+    long = "ກ" * 1200  # about 600 tokens: over a 512 training length
+    data = office(
+        {
+            "xl/workbook.xml": f"<workbook {SS_NS}><sheets><sheet name='S' sheetId='1'/></sheets></workbook>",
+            "xl/worksheets/sheet1.xml": f"<worksheet {SS_NS}><sheetData>"
+            '<row r="1"><c r="A1" t="inlineStr"><is><t>q</t></is></c>'
+            '<c r="B1" t="inlineStr"><is><t>a</t></is></c></row>'
+            '<row r="2"><c r="A2" t="inlineStr"><is><t>ຖາມ</t></is></c>'
+            f'<c r="B2" t="inlineStr"><is><t>{long}</t></is></c></row>'
+            "</sheetData></worksheet>",
+        }
+    )
+    out = _import(client, ai, data, "data.xlsx", question=0, answer=1)
+    assert out["columns"] == ["q", "a"] and out["report"]["ok"] == 1
+    assert out["report"]["counts"]["long"] == 1
+    assert (
+        _import(client, ai, data, "data.xlsx", question=0, answer=1, max_seq_length=1024)["report"]["counts"]["long"]
+        == 0
+    )
+
+
+def test_jsonl_conversations_and_flat_objects(client):
+    ai = _create(client)
+    convo = {"messages": [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]}
+    bad = {"messages": [{"role": "user", "content": "only a question"}]}
+    data = (json.dumps(convo) + "\n" + json.dumps(bad) + "\n").encode()
+    out = _import(client, ai, data, "chat.jsonl")
+    assert out["kind"] == "messages" and out["report"]["ok"] == 1 and out["report"]["counts"]["invalid"] == 1
+
+    flat = (json.dumps({"instruction": "x", "output": "y"}) + "\n").encode()
+    preview = _import(client, ai, flat, "flat.jsonl")
+    assert preview["columns"] == ["instruction", "output"] and preview["guess"] == {"question": 0, "answer": 1}
+    assert _import(client, ai, b"not json\n", "x.jsonl")["error"]["code"] == "DATASET_INVALID"
+
+
+def test_import_refuses_other_files_names_and_same_columns(client):
+    ai = _create(client)
+    assert _import(client, ai, b"x", "a.exe")["error"]["code"] == "FILE_TYPE_NOT_SUPPORTED"
+    assert _import(client, ai, b"a,b\n1,2\n", "a.csv", question=0, answer=0)["error"]["code"] == "INVALID_PARAM"
+    assert dataset_import.safe_name("../../ຂໍ້ມູນ ລາວ.csv") == "import-file.jsonl"
+    assert dataset_import.safe_name("my data (1).xlsx") == "import-my-data-1.jsonl"
+
+
+def test_manual_records_and_check(client):
+    ai = _create(client)
+    record = {
+        "messages": [{"role": "user", "content": "ລາຄາເທົ່າໃດ"}, {"role": "assistant", "content": "100 ກີບ"}],
+        "file": "manual.jsonl",
+    }
+    check = client.post(f"/api/myai/{ai['id']}/dataset/check", json={"messages": record["messages"]}).json()
+    assert check["ok"] == 1 and check["languages"]["lo"] == 1 and "keep" not in check
+    summary = client.post(f"/api/myai/{ai['id']}/dataset/records", json=record).json()
+    assert summary["files"][0]["name"] == "manual.jsonl"
+    again = client.post(f"/api/myai/{ai['id']}/dataset/check", json={"messages": record["messages"]}).json()
+    assert again["ok"] == 0 and again["counts"]["duplicate_data"] == 1
+    other = {**record, "file": "../ai.json"}
+    assert client.post(f"/api/myai/{ai['id']}/dataset/records", json=other).status_code == 422
+
+
+def test_language():
+    assert dataset_import.language("ສະບາຍດີ hello") == "lo"
+    assert dataset_import.language("ສະບາຍດີ") == "lo" and dataset_import.language("สวัสดีครับ") == "th"
+    assert dataset_import.language("Hello") == "en" and dataset_import.language("123 !") == "other"

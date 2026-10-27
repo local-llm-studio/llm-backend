@@ -151,7 +151,9 @@ def _csv_cell(v: str) -> str:
     return f'"{v.replace(chr(34), chr(34) * 2)}"' if any(c in v for c in ',"\n\r') else v
 
 
-def _xlsx(data: bytes) -> str:
+def xlsx_sheets(data: bytes, max_rows: int = MAX_ROWS):
+    """(sheet name, rows of cell texts, more rows left out) for each sheet, at most MAX_SHEETS
+    (then a last (None, [], True)); rows without any text are skipped."""
     parts = _Parts(data)
     shared: list[str] = []
     ss = parts.xml("xl/sharedStrings.xml", required=False)
@@ -165,19 +167,19 @@ def _xlsx(data: bytes) -> str:
         for r in rels.iter(f"{REL}Relationship"):
             target = r.get("Target", "").lstrip("/")
             targets[r.get("Id")] = target if target.startswith("xl/") else f"xl/{target}"
-    out = []
     for i, sheet in enumerate(book.iter(f"{SS}sheet")):
         if i == MAX_SHEETS:
-            out.append(f"[{MAX_SHEETS} sheets shown; the file has more]")
-            break
+            yield None, [], True  # the file has more sheets
+            return
         path = targets.get(sheet.get(f"{OREL}id")) or f"xl/worksheets/sheet{i + 1}.xml"
         root = parts.xml(path, required=False)
         if root is None:
             continue
-        rows = []
-        for r, row in enumerate(root.iter(f"{SS}row")):
-            if r == MAX_ROWS:
-                rows.append(f"[first {MAX_ROWS} rows shown]")
+        rows: list[list[str]] = []
+        more = False
+        for row in root.iter(f"{SS}row"):
+            if len(rows) == max_rows:
+                more = True
                 break
             cells: dict[int, str] = {}
             for c in row.iter(f"{SS}c"):
@@ -196,9 +198,20 @@ def _xlsx(data: bytes) -> str:
                     value = v.text or "" if v is not None else ""
                 cells[col] = value.strip()
             if any(cells.values()):
-                width = max(cells) + 1
-                rows.append(",".join(_csv_cell(cells.get(k, "")) for k in range(width)))
-        out.append(f"## Sheet: {sheet.get('name') or i + 1}\n" + "\n".join(rows))
+                rows.append([cells.get(k, "") for k in range(max(cells) + 1)])
+        yield sheet.get("name") or str(i + 1), rows, more
+
+
+def _xlsx(data: bytes) -> str:
+    out = []
+    for name, rows, more in xlsx_sheets(data):
+        if name is None:
+            out.append(f"[{MAX_SHEETS} sheets shown; the file has more]")
+            break
+        lines = [",".join(_csv_cell(v) for v in row) for row in rows]
+        if more:
+            lines.append(f"[first {MAX_ROWS} rows shown]")
+        out.append(f"## Sheet: {name}\n" + "\n".join(lines))
     return "\n\n".join(out)
 
 

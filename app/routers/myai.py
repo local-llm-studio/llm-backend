@@ -20,7 +20,7 @@ from ..db import get_engine
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, Chat, EvalSet, new_id, now
 from ..providers import get_provider
-from ..services import ai_package, corrections, dataset_view
+from ..services import ai_package, corrections, dataset_import, dataset_view
 from ..services import myai as service
 from ..services.training import HF_REPO
 from . import settings as settings_router
@@ -643,6 +643,13 @@ class RecordBody(BaseModel):
     # where the answer came from; a model's answer is marked so its license can be checked
     source_kind: Literal["human", "compare", "teacher"] = "human"
     source_model: str | None = Field(default=None, max_length=300)
+    # typed in by hand on the Data page: kept in a file of its own
+    file: Literal["collected.jsonl", "manual.jsonl"] = "collected.jsonl"
+
+
+class CheckBody(BaseModel):
+    messages: list[Message] = Field(min_length=1, max_length=50)
+    max_seq_length: int = Field(default=512, ge=64, le=32768)
 
 
 class FromReviewBody(BaseModel):
@@ -681,8 +688,72 @@ def add_record(ai_id: str, body: RecordBody, session: SessionDep) -> dict:
     messages = [m.model_dump() for m in body.messages]
     service.check_messages(messages)
     meta = {"source_kind": body.source_kind, "source_model": body.source_model, "added_at": now().isoformat()}
-    service.append_records(profile, "collected.jsonl", [{"messages": messages, "meta": meta}])
+    service.append_records(profile, body.file, [{"messages": messages, "meta": meta}])
     return service.dataset_summary(profile)
+
+
+@router.post("/api/myai/{ai_id}/dataset/check")
+def check_record(ai_id: str, body: CheckBody, session: SessionDep) -> dict:
+    """The checks of an import for one conversation typed in by hand, before it is saved."""
+    report = dataset_import.check(_get(session, ai_id), [[m.model_dump() for m in body.messages]], body.max_seq_length)
+    report.pop("keep")
+    return report
+
+
+@router.post("/api/myai/{ai_id}/dataset/import")
+async def import_dataset(
+    ai_id: str,
+    request: Request,
+    session: SessionDep,
+    filename: str = Query(min_length=1, max_length=200),
+    question: int = Query(-1, ge=-1, le=1000),
+    answer: int = Query(-1, ge=-1, le=1000),
+    system: int = Query(-1, ge=-1, le=1000),
+    header: bool = True,
+    max_seq_length: int = Query(512, ge=64, le=32768),
+    save: bool = False,
+) -> dict:
+    """An Excel, CSV or JSONL file (the raw body). Without the question and answer columns: its
+    columns, first rows and a guess of the columns. With them (or for JSONL of conversations): the
+    checks, and with save the rows that pass go to datasets/source/import-<name>.jsonl (empty rows
+    and questions already in the data are left out)."""
+    profile = _get(session, ai_id)
+    dataset_import.file_kind(filename)
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > dataset_import.MAX_BYTES:
+            raise AppError("FILE_TOO_LARGE", limit=dataset_import.MAX_BYTES)
+    rows, conversations = await asyncio.to_thread(dataset_import.read_table, filename, bytes(data))
+    out: dict[str, Any] = {"kind": "messages" if conversations is not None else "table"}
+    if conversations is None:
+        columns = rows[0] if header and rows else [f"{i + 1}" for i in range(max((len(r) for r in rows), default=0))]
+        body = rows[1:] if header else rows
+        out |= {
+            "columns": columns,
+            "sample": body[: dataset_import.SAMPLE_ROWS],
+            "guess": dataset_import.guess_columns(columns) if header else {},
+        }
+        if question < 0 or answer < 0:
+            out["total"] = min(len(body), dataset_import.MAX_ROWS)
+            return out
+        if question == answer:
+            raise AppError("INVALID_PARAM", key="answer")
+        conversations = dataset_import.to_conversations(
+            body[: dataset_import.MAX_ROWS], question, answer, system if system >= 0 else None
+        )
+    else:
+        out["sample"] = conversations[: dataset_import.SAMPLE_ROWS]
+        conversations = conversations[: dataset_import.MAX_ROWS]
+    report = dataset_import.check(profile, conversations, max_seq_length)
+    keep = report.pop("keep")
+    out |= {"total": len(conversations), "report": report}
+    if save and keep:
+        name = dataset_import.safe_name(filename)
+        meta = {"source_kind": "human", "source_file": filename[:200], "added_at": now().isoformat()}
+        service.append_records(profile, name, [{"messages": conversations[i], "meta": meta} for i in keep])
+        out |= {"saved": len(keep), "file": name, "summary": service.dataset_summary(profile)}
+    return out
 
 
 @router.post("/api/myai/{ai_id}/dataset/from-review")
