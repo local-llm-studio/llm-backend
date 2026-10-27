@@ -684,9 +684,11 @@ def view_rows(
     offset: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=dataset_view.MAX_LIMIT),
     problems: bool = False,
+    lang: Literal["", "lo", "th", "en", "other"] = "",
 ) -> dict:
-    """One page of a dataset file, read only: search, problems flagged as prepare would."""
-    return dataset_view.rows(_get(session, ai_id), file, q, offset, limit, problems)
+    """One page of a dataset file: search, problems flagged as prepare would, and the language of
+    the answers (to find the rows to translate)."""
+    return dataset_view.rows(_get(session, ai_id), file, q, offset, limit, problems, lang)
 
 
 class RowBody(BaseModel):

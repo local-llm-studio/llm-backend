@@ -178,3 +178,14 @@ def test_long_rows_are_judged_against_the_last_training_length(client):
     run.mkdir(parents=True)
     (run / "config.json").write_text(json.dumps({"max_seq_length": 1024}), encoding="utf-8")
     assert check()["max_seq_length"] == 1024 and check()["counts"]["long"] == 0
+
+
+def test_the_data_viewer_filters_rows_by_the_language_of_the_answer(client):
+    ai = _create(client)
+    for q, a in (("q1", "ສະບາຍດີ"), ("q2", "สวัสดีครับ"), ("q3", "Hello"), ("q4", "ຂອບໃຈ")):
+        msgs = [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json={"messages": msgs, "file": "manual.jsonl"})
+    url = f"/api/myai/{ai['id']}/dataset/view/manual.jsonl"
+    lines = lambda lang: [r["line"] for r in client.get(url, params={"lang": lang}).json()["rows"]]  # noqa: E731
+    assert lines("lo") == [1, 4] and lines("th") == [2] and lines("en") == [3] and len(lines("")) == 4
+    assert client.get(url, params={"lang": "xx"}).status_code == 422

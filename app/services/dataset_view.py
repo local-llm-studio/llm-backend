@@ -56,9 +56,24 @@ def _cut(messages: list[Any]) -> tuple[list[dict[str, Any]], bool]:
     return out, cut
 
 
+def _answer_language(messages: list[Any] | None) -> str | None:
+    """lo / th / en / other: the language of the last answer (dataset_import.language)."""
+    from .dataset_import import language
+
+    answers = [m.get("content") for m in messages or [] if isinstance(m, dict) and m.get("role") == "assistant"]
+    return language(answers[-1]) if answers and isinstance(answers[-1], str) else None
+
+
 def rows(
-    profile: AIProfile, file: str, query: str = "", offset: int = 0, limit: int = 25, problems_only: bool = False
+    profile: AIProfile,
+    file: str,
+    query: str = "",
+    offset: int = 0,
+    limit: int = 25,
+    problems_only: bool = False,
+    answer_lang: str = "",
 ) -> dict[str, Any]:
+    """`answer_lang` (lo / th / en / other) keeps only rows whose last answer is in that language."""
     path = resolve(profile, file)
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
@@ -93,6 +108,8 @@ def rows(
             if problem:
                 counts[problem] = counts.get(problem, 0) + 1
             if problems_only and not problem:
+                continue
+            if answer_lang and _answer_language(messages) != answer_lang:
                 continue
             if needle:
                 text = (
