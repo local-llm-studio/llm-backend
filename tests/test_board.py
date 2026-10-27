@@ -1,0 +1,79 @@
+"""Training board: every run of every AI in one list, each run's chart history (saved, or live
+while it trains), and the time and graphics-card readings kept with each training point."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from app.services import training as service
+from tests.test_myai import _create
+
+
+def _run(ai: dict, run: str, history: list[dict], result: dict | None = None) -> None:
+    folder = Path(ai["folder"]) / "training" / run
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(json.dumps({"base_model": "unsloth/gemma-3-1b-it", "epochs": 2}), "utf-8")
+    (folder / "job.json").write_text(json.dumps({"status": "finished", "history": history}), "utf-8")
+    if result:
+        (folder / "result.json").write_text(json.dumps(result), "utf-8")
+
+
+def test_the_board_lists_every_run_of_every_ai(client):
+    eco, lao = _create(client, name="Eco"), _create(client, name="Lao helper")
+    _run(eco, "run-001", [], {"status": "finished", "metrics": {"train_loss": 1.2}})
+    _run(eco, "run-002", [])
+    _run(lao, "run-001", [])
+    runs = client.get("/api/board/runs").json()
+    assert sorted((r["ai_name"], r["run"]) for r in runs) == [
+        ("Eco", "run-001"),
+        ("Eco", "run-002"),
+        ("Lao helper", "run-001"),
+    ]
+    first = next(r for r in runs if r["ai_name"] == "Eco" and r["run"] == "run-001")
+    assert first["ai_id"] == eco["id"] and first["metrics"] == {"train_loss": 1.2} and first["base_model"]
+
+
+def test_a_runs_history_comes_from_its_job_file_or_live_from_the_job(client):
+    eco = _create(client, name="Eco")
+    points = [{"step": 1, "loss": 2.0, "t": 3.5, "vram_used": 2.1e9}, {"step": 1, "eval_loss": 2.2}]
+    _run(eco, "run-001", points)
+    saved = client.get(f"/api/board/runs/{eco['id']}/run-001/history").json()
+    assert saved == {"history": points, "live": False}
+    client.app.state.training.job = SimpleNamespace(
+        ai_id=eco["id"], run="run-001", status="running", history=[{"step": 9, "loss": 1.0}]
+    )
+    try:
+        live = client.get(f"/api/board/runs/{eco['id']}/run-001/history").json()
+    finally:
+        client.app.state.training.job = None
+    assert live == {"history": [{"step": 9, "loss": 1.0}], "live": True}
+    assert client.get(f"/api/board/runs/{eco['id']}/..%2Fx/history").status_code in (400, 404)
+    assert client.get(f"/api/board/runs/{eco['id']}/run-009/history").json() == {"history": [], "live": False}
+
+
+def test_training_points_keep_the_time_and_the_graphics_card(monkeypatch):
+    gpu = {"vram_used": 3.2e9, "gpu_util": 97, "gpu_temp": 71}
+    h = service.add_point([], {"step": 4, "loss": 1.5, "elapsed": 12.5, "learning_rate": 2e-4}, gpu)
+    assert h == [
+        {
+            "step": 4,
+            "loss": 1.5,
+            "learning_rate": 2e-4,
+            "t": 12.5,
+            "vram_used": 3.2e9,
+            "gpu_util": 97.0,
+            "gpu_temp": 71.0,
+        }
+    ]
+    # an evaluation point carries only its loss
+    assert service.add_point([], {"step": 5, "eval_loss": 1.4, "elapsed": 13.0}, gpu) == [{"step": 5, "eval_loss": 1.4}]
+    from app import system
+
+    monkeypatch.setattr(
+        system,
+        "gpu_info",
+        lambda: {"status": "ok", "vram_used_bytes": 1, "utilization_percent": 50, "temperature_c": 60},
+    )
+    assert service.gpu_sample() == {"vram_used": 1, "gpu_util": 50, "gpu_temp": 60}
+    monkeypatch.setattr(system, "gpu_info", lambda: {"status": "unavailable"})
+    assert service.gpu_sample() is None

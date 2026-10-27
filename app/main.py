@@ -30,6 +30,7 @@ from .routers import (
     attachments,
     backup,
     blind,
+    board,
     canvas,
     catalog,
     cer,
@@ -293,6 +294,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(canvas.router)
     app.include_router(images.router)
     app.include_router(llama.router)
+    app.include_router(board.router)
     app.include_router(prompts.router)
     app.include_router(skills.router)
     app.include_router(sandbox.router)

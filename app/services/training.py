@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-
 LOG_TAIL = 40
 REGISTER_RETRY_SECONDS = 5  # LM Studio lists a new model file after a moment: wait between tries
 HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
+GPU_SAMPLE_SECONDS = 5.0  # the graphics card is read with a training point at most this often
 STAGES = ("doctor", "prepare", "train", "export", "register")
 QUANTS = ("q4_k_m", "q5_k_m", "q8_0", "f16")  # as training/export.py offers them
 
@@ -571,6 +573,7 @@ class TrainingManager:
         )
         wanted: dict[str, Any] | None = None
         error: dict[str, Any] | None = None
+        gpu_read = 0.0
         assert self._proc.stdout is not None
         async for raw in self._proc.stdout:
             line = raw.decode("utf-8", "replace").rstrip()
@@ -592,7 +595,11 @@ class TrainingManager:
                     job.loss = event["loss"]
                 if "eval_loss" in event:
                     job.eval_loss = event["eval_loss"]
-                job.history = add_point(job.history, event)
+                gpu = None
+                if "loss" in event and time.monotonic() - gpu_read >= GPU_SAMPLE_SECONDS:
+                    gpu_read = time.monotonic()
+                    gpu = await asyncio.to_thread(gpu_sample)  # NVML: a few ms, off the event loop
+                job.history = add_point(job.history, event, gpu)
             elif kind == "checkpoint" and isinstance(event.get("step"), int):
                 job.checkpoints = sorted({*job.checkpoints, event["step"]})
                 best = event.get("best")
@@ -615,11 +622,14 @@ class TrainingManager:
         return wanted
 
 
-def add_point(history: list[dict[str, float]], event: dict[str, Any]) -> list[dict[str, float]]:
+def add_point(
+    history: list[dict[str, float]], event: dict[str, Any], gpu: dict[str, float] | None = None
+) -> list[dict[str, float]]:
     """Add a log event's measured numbers to the chart history: losses, and with a training loss
-    its learning rate, gradient norm and epoch. Only numbers the trainer reported are kept (no
-    smoothing, no guesses). Past HISTORY_MAX points every other train point is
-    dropped; evaluation points are rare and always kept."""
+    its learning rate, gradient norm, epoch, seconds since the start (t) and, when the graphics
+    card was read, its memory in use, load and temperature. Only measured numbers are kept (no
+    smoothing, no guesses). Past HISTORY_MAX points every other train point is dropped;
+    evaluation points are rare and always kept."""
     step = event.get("step")
     point: dict[str, float] = {}
 
@@ -638,12 +648,29 @@ def add_point(history: list[dict[str, float]], event: dict[str, Any]) -> list[di
         for key in ("learning_rate", "grad_norm", "epoch"):
             if (value := number(key)) is not None:
                 point[key] = value
+        if (value := number("elapsed")) is not None:
+            point["t"] = value
+        for key, value in (gpu or {}).items():
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                point[key] = float(value)
     if "loss" in point:  # a run resumed from a checkpoint repeats steps: its new numbers replace the old
         history = [p for p in history if p.get("step", 0) < step]
     out = [*history, {"step": step, **point}]
     if len(out) > HISTORY_MAX:
         out = [p for i, p in enumerate(out) if i % 2 == 0 or "eval_loss" in p or i == len(out) - 1]
     return out
+
+
+def gpu_sample() -> dict[str, float] | None:
+    """The NVIDIA card's memory in use (bytes), load (%) and temperature (°C), for the chart;
+    None without NVML (other GPUs, or the reading failed)."""
+    from .. import system
+
+    info = system.gpu_info()
+    if info.get("status") != "ok":
+        return None
+    keys = {"vram_used_bytes": "vram_used", "utilization_percent": "gpu_util", "temperature_c": "gpu_temp"}
+    return {short: info[key] for key, short in keys.items() if isinstance(info.get(key), (int, float))}
 
 
 def _event(line: str) -> dict[str, Any] | None:
