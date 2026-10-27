@@ -143,3 +143,27 @@ def test_new_data_since_a_run(client):
     assert client.get(url).json()["new"] == 1
     train.write_text(json.dumps(pair("other")) + "\n", encoding="utf-8")
     assert client.get(url).json() == {"known": False, "total": 3}
+
+
+def test_a_source_row_is_edited_or_deleted_in_place(client):
+    ai = _create(client)
+    rec = lambda q, a: {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}]}  # noqa: E731
+    for q in ("one", "two", "three"):
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json={**rec(q, "a"), "file": "manual.jsonl"})
+    url = f"/api/myai/{ai['id']}/dataset/view/manual.jsonl"
+    fixed = rec("two", "ສອງ")["messages"]
+    body = {"original": rec("two", "a")["messages"], "messages": fixed}
+    assert client.put(f"{url}/2", json=body).json()["records"] == 3
+    rows = client.get(url).json()["rows"]
+    assert rows[1]["messages"] == fixed and rows[1]["meta"]["source_kind"] == "human" and rows[1]["meta"]["edited_at"]
+    # the row changed meanwhile (or another line): refused, nothing written
+    assert client.put(f"{url}/2", json=body).json()["error"]["code"] == "DATASET_ROW_CHANGED"
+    assert client.put(f"{url}/9", json=body).json()["error"]["code"] == "DATASET_ROW_CHANGED"
+    out = client.post(f"{url}/1/delete", json={"original": rec("one", "a")["messages"]}).json()
+    assert out["records"] == 2
+    assert [r["messages"][0]["content"] for r in client.get(url).json()["rows"]] == ["two", "three"]
+    # the prepared split is never changed here
+    split = Path(ai["folder"]) / "datasets/train.jsonl"
+    split.write_text(json.dumps(rec("x", "y")) + "\n", encoding="utf-8")
+    view = f"/api/myai/{ai['id']}/dataset/view/train/1/delete"
+    assert client.post(view, json={"original": rec("x", "y")["messages"]}).json()["error"]["code"] == "DATASET_INVALID"

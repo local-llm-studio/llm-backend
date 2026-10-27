@@ -144,3 +144,42 @@ def files(profile: AIProfile) -> list[dict[str, Any]]:
         if SOURCE_FILE.fullmatch(p.name):
             out.append({"name": p.name, "kind": "source", "bytes": p.stat().st_size})
     return out
+
+
+# --- Changing one row of a source file (the split is made again by prepare) --------------------
+
+
+def change_row(
+    profile: AIProfile, file: str, line: int, original: list[dict[str, Any]], messages: list[dict[str, Any]] | None
+) -> None:
+    """Replace (messages) or delete (None) the conversation on `line` of a source file. The row
+    must still hold `original` (as the viewer showed it), so a file changed meanwhile is not
+    edited in the wrong place; its "meta" is kept, with the time it was edited."""
+    from .myai import NL, check_messages
+
+    if not SOURCE_FILE.fullmatch(file):
+        raise AppError("DATASET_INVALID")  # the split is made by prepare: change the sources
+    path = resolve(profile, file)
+    lines = path.read_text(encoding="utf-8-sig").split(NL)
+    if not 1 <= line <= len(lines) or not lines[line - 1].strip():
+        raise AppError("DATASET_ROW_CHANGED", 409, line=line)
+    try:
+        record = json.loads(lines[line - 1])
+    except ValueError as e:
+        raise AppError("DATASET_ROW_CHANGED", 409, line=line) from e
+    shown, _ = _cut(prepare.to_messages(record) or [])
+    if shown != [{"role": m.get("role"), "content": m.get("content")} for m in original]:
+        raise AppError("DATASET_ROW_CHANGED", 409, line=line)
+    if messages is None:
+        del lines[line - 1]
+    else:
+        check_messages(messages)
+        meta = record.get("meta") if isinstance(record, dict) and isinstance(record.get("meta"), dict) else {}
+        from ..models import now
+
+        lines[line - 1] = json.dumps(
+            {"messages": messages, "meta": {**meta, "edited_at": now().isoformat()}}, ensure_ascii=False
+        )
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(NL.join(lines), encoding="utf-8", newline=NL)
+    tmp.replace(path)

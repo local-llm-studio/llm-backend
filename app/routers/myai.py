@@ -689,6 +689,31 @@ def view_rows(
     return dataset_view.rows(_get(session, ai_id), file, q, offset, limit, problems)
 
 
+class RowBody(BaseModel):
+    original: list[Message] = Field(min_length=1, max_length=50)  # the row as the viewer showed it
+    messages: list[Message] | None = Field(default=None, min_length=2, max_length=50)
+
+
+@router.put("/api/myai/{ai_id}/dataset/view/{file}/{line}")
+def edit_row(ai_id: str, file: str, line: int, body: RowBody, session: SessionDep) -> dict:
+    """One conversation of a source file, corrected in the data viewer."""
+    if body.messages is None:
+        raise AppError("DATASET_INVALID")
+    profile = _get(session, ai_id)
+    dataset_view.change_row(
+        profile, file, line, [m.model_dump() for m in body.original], [m.model_dump() for m in body.messages]
+    )
+    return service.dataset_summary(profile)
+
+
+@router.post("/api/myai/{ai_id}/dataset/view/{file}/{line}/delete")
+def delete_row(ai_id: str, file: str, line: int, body: RowBody, session: SessionDep) -> dict:
+    """One conversation of a source file, removed in the data viewer."""
+    profile = _get(session, ai_id)
+    dataset_view.change_row(profile, file, line, [m.model_dump() for m in body.original], None)
+    return service.dataset_summary(profile)
+
+
 @router.post("/api/myai/{ai_id}/dataset/records")
 def add_record(ai_id: str, body: RecordBody, session: SessionDep) -> dict:
     """One conversation (question + chosen or corrected answer) into datasets/source/collected.jsonl."""
