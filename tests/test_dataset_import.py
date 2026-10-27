@@ -167,3 +167,14 @@ def test_a_source_row_is_edited_or_deleted_in_place(client):
     split.write_text(json.dumps(rec("x", "y")) + "\n", encoding="utf-8")
     view = f"/api/myai/{ai['id']}/dataset/view/train/1/delete"
     assert client.post(view, json={"original": rec("x", "y")["messages"]}).json()["error"]["code"] == "DATASET_INVALID"
+
+
+def test_long_rows_are_judged_against_the_last_training_length(client):
+    ai = _create(client)
+    msgs = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "ກ" * 1500}]  # about 750 tokens
+    check = lambda: client.post(f"/api/myai/{ai['id']}/dataset/check", json={"messages": msgs}).json()  # noqa: E731
+    assert check()["max_seq_length"] == 512 and check()["counts"]["long"] == 1
+    run = Path(ai["folder"]) / "training/run-001"
+    run.mkdir(parents=True)
+    (run / "config.json").write_text(json.dumps({"max_seq_length": 1024}), encoding="utf-8")
+    assert check()["max_seq_length"] == 1024 and check()["counts"]["long"] == 0

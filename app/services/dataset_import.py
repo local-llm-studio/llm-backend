@@ -23,6 +23,7 @@ MAX_ROWS = 20_000
 SAMPLE_ROWS = 5
 MAX_CELL = 50_000  # characters of one question or answer, as the record form allows
 EXTENSIONS = {".xlsx", ".csv", ".jsonl"}
+DEFAULT_LENGTH = 512  # tokens: the training form's default
 TOKEN_CHARS = 2  # rough characters per token for Lao and Thai (English is about 4): errs on the long side
 LAO = re.compile(r"[຀-໿]")
 THAI = re.compile(r"[฀-๿]")
@@ -156,8 +157,27 @@ def existing_questions(profile: AIProfile) -> set[str]:
     return seen
 
 
-def check(profile: AIProfile, conversations: list[list[dict[str, Any]]], max_seq_length: int) -> dict[str, Any]:
-    """What would be saved and what would be left out, with a reason per row (1-based)."""
+def training_length(profile: AIProfile) -> int:
+    """The training length (tokens) of the AI's newest run, as the user last set it; else the
+    training form's default."""
+    runs = sorted((Path(profile.folder) / "training").glob("run-*/config.json"), reverse=True)
+    for path in runs:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8")).get("max_seq_length")
+        except (OSError, ValueError):
+            continue
+        if isinstance(value, int) and value > 0:
+            return value
+    return DEFAULT_LENGTH
+
+
+def check(
+    profile: AIProfile, conversations: list[list[dict[str, Any]]], max_seq_length: int | None = None
+) -> dict[str, Any]:
+    """What would be saved and what would be left out, with a reason per row (1-based). Long rows
+    are judged against `max_seq_length`, by default the AI's last training length."""
+    if max_seq_length is None:
+        max_seq_length = training_length(profile)
     seen = existing_questions(profile)
     in_file: dict[str, int] = {}
     keep: list[int] = []
@@ -195,6 +215,7 @@ def check(profile: AIProfile, conversations: list[list[dict[str, Any]]], max_seq
         "languages": languages,
         "problems": rows[:200],
         "keep": keep,
+        "max_seq_length": max_seq_length,
     }
 
 

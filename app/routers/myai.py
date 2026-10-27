@@ -657,7 +657,7 @@ class RecordBody(BaseModel):
 
 class CheckBody(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=50)
-    max_seq_length: int = Field(default=512, ge=64, le=32768)
+    max_seq_length: int | None = Field(default=None, ge=64, le=32768)  # None: the AI's last run
 
 
 class FromReviewBody(BaseModel):
@@ -743,7 +743,7 @@ async def import_dataset(
     answer: int = Query(-1, ge=-1, le=1000),
     system: int = Query(-1, ge=-1, le=1000),
     header: bool = True,
-    max_seq_length: int = Query(512, ge=64, le=32768),
+    max_seq_length: int | None = Query(None, ge=64, le=32768),
     save: bool = False,
 ) -> dict:
     """An Excel, CSV or JSONL file (the raw body). Without the question and answer columns: its
