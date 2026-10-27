@@ -47,6 +47,8 @@ class TrainBody(BaseModel):
     quant: str = Field(default="q4_k_m", pattern="^(q4_k_m|q5_k_m|q8_0|f16)$")
     # Share of general "replay" rows in the train split (0, 10% or 20%; SFT only)
     general_mix: float = Field(default=0.0, ge=0, le=0.2)
+    # stop when the validation loss stops improving (3 evaluations in a row)
+    early_stop: bool = True
 
 
 def _manager(request: Request) -> service.TrainingManager:

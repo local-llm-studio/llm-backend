@@ -68,6 +68,9 @@ class Config:
     init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
     from_run: str | None = None
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
+    # stop when the validation loss has not improved for this many evaluations in a row (0: off);
+    # needs validation data, and keeps the best checkpoint as before
+    early_stop_patience: int = 0
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -96,6 +99,7 @@ class Config:
             (self.batch_size >= 1 and self.grad_accum >= 1, "batch_size"),
             (self.epochs > 0 or self.max_steps > 0, "epochs"),
             (self.save_steps >= 1 and self.eval_steps >= 1, "save_steps"),
+            (0 <= self.early_stop_patience <= 20, "early_stop_patience"),
         ]
         for ok, name in rules:
             if not ok:
@@ -185,7 +189,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     from unsloth import FastLanguageModel
     import torch
     from datasets import load_dataset
-    from transformers import TrainerCallback
+    from transformers import EarlyStoppingCallback, TrainerCallback
     from trl import SFTConfig, SFTTrainer
     # isort: on
 
@@ -266,6 +270,12 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
                 control.should_training_stop = True
                 emit("stopping", step=state.global_step)
 
+    # validation loss worse N evaluations in a row: the run stops (it would only learn by heart)
+    early_stop = (
+        EarlyStoppingCallback(early_stopping_patience=cfg.early_stop_patience)
+        if best_on and cfg.early_stop_patience
+        else None
+    )
     trainer = SFTTrainer(
         model=model,
         processing_class=tokenizer,
@@ -299,7 +309,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             metric_for_best_model="eval_loss" if best_on else None,
             greater_is_better=False if best_on else None,
         ),
-        callbacks=[Progress()],
+        callbacks=[Progress(), *([early_stop] if early_stop else [])],
     )
     responses_only = cfg.responses_only
     if responses_only is None:
@@ -324,6 +334,11 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             hint="lower max_seq_length or lora_r, keep batch_size 1, unload chat models",
         )
     stopped = paths["stop"].exists()
+    early_stopped = bool(
+        early_stop and not stopped and early_stop.early_stopping_patience_counter >= cfg.early_stop_patience
+    )
+    if early_stopped:
+        emit("early_stopped", step=trainer.state.global_step, patience=cfg.early_stop_patience)
     model.save_pretrained(str(paths["adapter"]))
     tokenizer.save_pretrained(str(paths["adapter"]))
     metrics = dict(stats.metrics)
@@ -353,6 +368,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         "versions": versions(),
         "adapter": str(paths["adapter"].relative_to(paths["folder"])),
         "best": best,  # {"step", "eval_loss"}: the checkpoint the adapter came from
+        "early_stopped": early_stopped,  # the validation loss stopped improving before the planned end
     }
     write_json(paths["result"], result)
     emit("done", **{k: result[k] for k in ("run", "status", "measured", "metrics")})

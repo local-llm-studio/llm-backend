@@ -574,6 +574,7 @@ def test_the_real_training_scripts_accept_every_key_the_app_writes(client, fake_
     train_sft.Config.load(path)
     cfg = json.loads(path.read_text())
     cfg.update(method="dpo", beta=0.1)
+    cfg.pop("early_stop_patience")  # the app writes it for SFT runs only
     path.write_text(json.dumps(cfg))
     train_dpo.DPOConfigFile.load(path)
 

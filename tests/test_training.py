@@ -121,6 +121,8 @@ def test_training_config_is_checked(tmp_path):
         json.dumps({**good, "init_adapter": "training/run-001/adapter", "from_run": "run-001"}), encoding="utf-8"
     )
     assert Config.load(path).init_adapter == "training/run-001/adapter"
+    path.write_text(json.dumps({**good, "early_stop_patience": 3}), encoding="utf-8")
+    assert Config.load(path).early_stop_patience == 3
     for bad in (
         {"run": "../x"},
         {"lora_r": 0},
@@ -128,6 +130,7 @@ def test_training_config_is_checked(tmp_path):
         {"responses_only": {"a": "b"}},
         {"init_adapter": "../other-ai/training/run-001/adapter"},
         {"init_adapter": "C:/x/adapter"},
+        {"early_stop_patience": -1},
     ):
         path.write_text(json.dumps({**good, **bad}), encoding="utf-8")
         with pytest.raises(SystemExit):

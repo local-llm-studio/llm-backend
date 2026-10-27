@@ -119,6 +119,11 @@ def test_a_job_runs_every_step_and_registers_the_result(client, fake_env):
     assert "Unsloth: a line that is not JSON" in done["log"]
     cfg = json.loads((Path(ai["folder"]) / "training/run-001/config.json").read_text())
     assert cfg["base_model"] == BODY["base_model"] and cfg["max_steps"] == 3
+    # stops when the validation loss stops improving (on unless switched off), and the trainer accepts it
+    from training.train_sft import Config
+
+    assert cfg["early_stop_patience"] == 3
+    assert Config.load(Path(ai["folder"]) / "training/run-001/config.json").early_stop_patience == 3
     # a known model family: only the answers are learned (its chat markers)
     assert cfg["responses_only"]["response_part"] == "<|im_start|>assistant" + chr(10)
     runs = client.get(f"/api/myai/{ai['id']}/runs").json()

@@ -37,6 +37,7 @@ HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-
 LOG_TAIL = 40
 REGISTER_RETRY_SECONDS = 5  # LM Studio lists a new model file after a moment: wait between tries
 HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
+EARLY_STOP_PATIENCE = 3  # evaluations in a row without a lower validation loss
 GPU_SAMPLE_SECONDS = 5.0  # the graphics card is read with a training point at most this often
 STAGES = ("doctor", "prepare", "train", "export", "register")
 QUANTS = ("q4_k_m", "q5_k_m", "q8_0", "f16")  # as training/export.py offers them
@@ -127,6 +128,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "error": (job or {}).get("error"),
                 # experiment log: what to compare between runs, and the user's note
                 "best": (result or {}).get("best"),
+                "early_stopped": bool((result or {}).get("early_stopped")),
                 "method": config.get("method", "sft"),
                 "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
                 "data": _data_counts((result or {}).get("dataset_card")),
@@ -271,6 +273,8 @@ class TrainParams:
     general_mix: float = 0.0
     # one written form for Lao spellings when the data is prepared (a setting)
     lao_normalize: bool = True
+    # stop when the validation loss has not improved for 3 evaluations in a row (SFT only)
+    early_stop: bool = True
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
@@ -327,6 +331,8 @@ class TrainJob:
     warning_params: dict[str, Any] = field(default_factory=dict)
     error: dict[str, Any] | None = None
     log: list[str] = field(default_factory=list)
+    # the validation loss stopped improving and the run ended early (EARLY_STOP_PATIENCE)
+    early_stopped: bool = False
     history: list[dict[str, float]] = field(default_factory=list)  # {step, loss?, eval_loss?} for the chart
     started_at: str = field(default_factory=lambda: now().isoformat())
     finished_at: str | None = None
@@ -487,6 +493,8 @@ class TrainingManager:
                     config.update(method="dpo", beta=p.beta)
                 config["quant"] = p.quant
                 config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
+                if p.method == "sft" and p.early_stop:
+                    config["early_stop_patience"] = EARLY_STOP_PATIENCE
                 # exactly which data this run trains on (files, rows, SHA-256)
                 config["data_snapshot"] = data_snapshot(folder, p.method)
                 if p.from_run:
@@ -605,6 +613,8 @@ class TrainingManager:
                 best = event.get("best")
                 if isinstance(best, dict) and isinstance(best.get("step"), int):
                     job.best_step = best["step"]
+            elif kind == "early_stopped":
+                job.early_stopped = True
             elif kind == "error":
                 error = event
             if kind == want:
