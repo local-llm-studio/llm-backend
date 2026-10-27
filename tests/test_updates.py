@@ -97,6 +97,11 @@ def test_download_is_verified_and_install_needs_a_backup_first(client, cfg):
     d = wait(client)
     assert d["state"] == "verified" and d["done_bytes"] == len(INSTALLER)
     assert open(d["path"], "rb").read() == INSTALLER
+    # not while a model is training: installing closes the app and the run with it
+    training = client.app.state.training
+    busy, training.busy = training.busy, lambda: True
+    assert client.post("/api/updates/prepare").json()["error"]["code"] == "UPDATE_TRAINING_RUNNING"
+    training.busy = busy
     r = client.post("/api/updates/prepare").json()
     assert r["installer"] == d["path"] and r["backup"].endswith("-before-update.zip")
 

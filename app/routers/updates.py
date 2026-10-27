@@ -65,6 +65,9 @@ def prepare(request: Request, session: SessionDep) -> dict:
     installer = request.app.state.updater.verified_installer()
     if installer is None:
         raise AppError("UPDATE_NOT_READY")
+    if request.app.state.training.busy():
+        # installing closes the app: a run that has not saved a checkpoint would be lost
+        raise AppError("UPDATE_TRAINING_RUNNING", 409)
     cfg = request.app.state.cfg
     before = backup_service.create(cfg.data_dir, cfg.backups_dir, list(backup_service.FOLDERS), "before-update")
     return {"installer": str(installer), "backup": before["path"]}
