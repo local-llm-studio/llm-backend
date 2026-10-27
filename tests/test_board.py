@@ -77,3 +77,21 @@ def test_training_points_keep_the_time_and_the_graphics_card(monkeypatch):
     assert service.gpu_sample() == {"vram_used": 1, "gpu_util": 50, "gpu_temp": 60}
     monkeypatch.setattr(system, "gpu_info", lambda: {"status": "unavailable"})
     assert service.gpu_sample() is None
+
+
+def test_a_run_without_its_job_file_shows_the_trainers_own_log(client):
+    eco = _create(client, name="Eco")
+    folder = Path(eco["folder"]) / "training" / "run-003"
+    for step, log in (
+        (3, [{"step": 1, "loss": 1.4, "epoch": 0.5}]),
+        (6, [{"step": 1, "loss": 1.4}, {"step": 6, "loss": 1.0, "grad_norm": 0.9}, {"step": 6, "eval_loss": 1.39}]),
+    ):
+        cp = folder / "checkpoints" / f"checkpoint-{step}"
+        cp.mkdir(parents=True)
+        (cp / "trainer_state.json").write_text(json.dumps({"log_history": log}), "utf-8")
+    history = client.get(f"/api/board/runs/{eco['id']}/run-003/history").json()["history"]
+    assert history == [
+        {"step": 1, "loss": 1.4},
+        {"step": 6, "loss": 1.0, "grad_norm": 0.9},
+        {"step": 6, "eval_loss": 1.39},
+    ]

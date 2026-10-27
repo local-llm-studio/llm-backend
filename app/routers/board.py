@@ -44,5 +44,29 @@ def board_history(ai_id: str, run: str, request: Request, session: SessionDep) -
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         saved = {}
-    history = saved.get("history") if isinstance(saved, dict) else None
-    return {"history": [p for p in history or [] if isinstance(p, dict)], "live": False}
+    history = [p for p in (saved.get("history") if isinstance(saved, dict) else None) or [] if isinstance(p, dict)]
+    if not history:
+        history = _from_checkpoint(path.parent / "checkpoints")
+    return {"history": history, "live": False}
+
+
+def _from_checkpoint(folder: Path) -> list[dict]:
+    """A run without the app's job file (e.g. one stopped before it was written): the trainer's
+    own log in its newest checkpoint (trainer_state.json, written by the Hugging Face trainer)."""
+
+    def step_of(p: Path) -> int:
+        tail = p.name.rsplit("-", 1)[-1]
+        return int(tail) if tail.isdigit() else -1
+
+    newest = max(folder.glob("checkpoint-*"), key=step_of, default=None) if folder.is_dir() else None
+    if newest is None:
+        return []
+    try:
+        state = json.loads((newest / "trainer_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    history: list[dict] = []
+    for event in state.get("log_history") or [] if isinstance(state, dict) else []:
+        if isinstance(event, dict):
+            history = service.add_point(history, event)
+    return history
