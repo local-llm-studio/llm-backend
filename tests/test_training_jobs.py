@@ -444,3 +444,29 @@ def test_llama_cpp_setup_uses_the_pinned_release_and_the_engine_files(tmp_path, 
     monkeypatch.setattr(setup.subprocess, "run", lambda args, check: runs.append(args))
     setup.clone(tmp_path / "src")
     assert runs[0][runs[0].index("--branch") + 1] == ENGINE["tag"]
+
+
+@respx.mock
+def test_a_run_whose_export_failed_is_exported_again_without_training(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    assert _wait(client)["status"] == "finished"
+    folder = Path(ai["folder"])
+    url = f"/api/myai/{ai['id']}/runs/run-001/export"
+    assert client.post(url).json()["error"]["code"] == "TRAINING_EXPORT_NOT_NEEDED"  # already exported
+    # as if the export had failed: no version, and training must not run again
+    import shutil
+
+    shutil.rmtree(folder / "versions" / "run-001")
+    (folder / "training/run-001/adapter/adapter_config.json").write_text('{"r": 16, "lora_alpha": 16}')
+    trained_at = (folder / "training/run-001/result.json").stat().st_mtime_ns
+    respx.get("http://localhost:11434/api/ps").respond(json={"models": []})  # the GPU is freed first
+    job = client.post(url).json()
+    assert job["run"] == "run-001" and len(job["history"]) == 3  # the run's loss history is kept
+    done = _wait(client)
+    assert done["status"] == "finished" and done["registered"] is True, done
+    assert (folder / "training/run-001/result.json").stat().st_mtime_ns == trained_at
+    runs = client.get(f"/api/myai/{ai['id']}/runs").json()
+    assert runs[0]["exported"] and runs[0]["status"] == "finished"
+    assert client.post(f"/api/myai/{ai['id']}/runs/..%5Cx/export").status_code in (400, 404)

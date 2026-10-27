@@ -171,6 +171,41 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
         if not rows:
             raise AppError("DPO_NO_PAIRS", 409)
         dpo_data.write(folder, rows)
+    unload, register = _hooks(request, session, ai_id)
+    params = service.TrainParams(
+        **body.model_dump(exclude={"confirm_risks"}),
+        responses_only=training_catalog.responses_only(body.base_model),
+        lao_normalize=bool(values["training.lao_normalize"]),
+    )
+    job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
+    return job.to_dict()
+
+
+@router.post("/api/myai/{ai_id}/runs/{run}/export")
+async def export_again(ai_id: str, run: str, request: Request, session: SessionDep) -> dict:
+    """Export (GGUF) and register a run again, without training: for a run whose training
+    finished but whose export failed, e.g. the GPU was too small to merge it."""
+    profile = _profile(session, ai_id)
+    if not service.RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="export_run")
+    config = service._read_json(Path(profile.folder) / "training" / run / "config.json") or {}
+    base = str(config.get("base_model") or "")
+    if not service.HF_REPO.fullmatch(base):
+        raise AppError("TRAINING_EXPORT_NOT_NEEDED", 409, run=run)
+    params = service.TrainParams(
+        base_model=base,
+        method=str(config.get("method") or "sft"),
+        quant=str(config.get("quant") or "q4_k_m"),
+        export_run=run,
+    )
+    unload, register = _hooks(request, session, ai_id)
+    values = settings_router.read_all(session)
+    job = _manager(request).start(profile, service.train_python(values), params, [], None, unload, register)
+    return job.to_dict()
+
+
+def _hooks(request: Request, session: Session, ai_id: str):  # noqa: ANN202
+    """What a job calls: free the GPU before training and exporting, and register a run."""
     providers = [get_provider(name, session) for name in ("lmstudio", "ollama")]
 
     async def unload() -> None:
@@ -192,13 +227,7 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
         with Session(get_engine()) as s:
             return await register_run(s, _profile(s, ai_id), run)
 
-    params = service.TrainParams(
-        **body.model_dump(exclude={"confirm_risks"}),
-        responses_only=training_catalog.responses_only(body.base_model),
-        lao_normalize=bool(values["training.lao_normalize"]),
-    )
-    job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
-    return job.to_dict()
+    return unload, register
 
 
 class ForgetBody(BaseModel):

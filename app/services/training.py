@@ -275,6 +275,8 @@ class TrainParams:
     lao_normalize: bool = True
     # stop when the validation loss has not improved for 3 evaluations in a row (SFT only)
     early_stop: bool = True
+    # only export (and register) this finished run again: its training ended but the export failed
+    export_run: str | None = None
 
     def check(self) -> None:
         if not HF_REPO.fullmatch(self.base_model):
@@ -289,6 +291,19 @@ class TrainParams:
             raise AppError("TRAINING_INVALID", field="resume_run")
         if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
             raise AppError("TRAINING_INVALID", field="from_run")
+        if self.export_run is not None and (not RUN.fullmatch(self.export_run) or self.resume_run or self.from_run):
+            raise AppError("TRAINING_INVALID", field="export_run")
+
+
+def can_export_again(folder: Path, run: str) -> bool:
+    """A run whose training finished (adapter saved) but which has no exported version: its
+    export failed or was cut off."""
+    run_dir = folder / "training" / run
+    return (
+        (_read_json(run_dir / "result.json") or {}).get("status") == "finished"
+        and (run_dir / "adapter" / "adapter_config.json").is_file()
+        and not (folder / "versions" / run / "version.json").is_file()
+    )
 
 
 def from_run_adapter(folder: Path, run: str, base_model: str) -> dict[str, Any]:
@@ -375,7 +390,12 @@ class TrainingManager:
         if not python.is_file():
             raise AppError("TRAINING_ENV_MISSING", 409, path=str(python))
         folder = Path(profile.folder)
-        if params.resume_run:
+        if params.export_run:
+            run = params.export_run
+            if not can_export_again(folder, run):
+                raise AppError("TRAINING_EXPORT_NOT_NEEDED", 409, run=run)
+            earlier = (_read_json(folder / "training" / run / "job.json") or {}).get("history")
+        elif params.resume_run:
             if not (folder / "training" / params.resume_run / "config.json").is_file():
                 raise AppError("TRAINING_INVALID", field="resume_run")
             run = params.resume_run
@@ -454,76 +474,77 @@ class TrainingManager:
             if not report or not report.get("ready"):
                 fails = [i for i in (report or {}).get("issues", []) if i.get("level") == "fail"]
                 raise JobFailed("TRAINING_PREFLIGHT_FAILED", issues=fails)
-            if not p.resume_run:
-                if p.method == "sft":  # DPO pairs were written by the app before the job
-                    job.stage = "prepare"
-                    args = ["training.prepare", "--ai", str(folder)]
-                    for path in inputs:
-                        args += ["--input", str(path)]
-                    if exclude:
-                        args += ["--exclude", str(exclude)]
-                    if not p.lao_normalize:
-                        args.append("--no-lao-normalize")
-                    if p.general_mix:
-                        from .general_mix import mix_path
+            if not p.export_run:  # export again: the run is already trained
+                if not p.resume_run:
+                    if p.method == "sft":  # DPO pairs were written by the app before the job
+                        job.stage = "prepare"
+                        args = ["training.prepare", "--ai", str(folder)]
+                        for path in inputs:
+                            args += ["--input", str(path)]
+                        if exclude:
+                            args += ["--exclude", str(exclude)]
+                        if not p.lao_normalize:
+                            args.append("--no-lao-normalize")
+                        if p.general_mix:
+                            from .general_mix import mix_path
 
-                        args += ["--mix", str(mix_path(folder)), "--mix-share", str(p.general_mix)]
-                    await self._script(job, python, args, want="prepared")
-                run_dir.mkdir(parents=True, exist_ok=True)
-                config = {
-                    "ai_folder": str(folder),
-                    "run": job.run,
-                    "base_model": p.base_model,
-                    "max_seq_length": p.max_seq_length,
-                    "load_in_4bit": True,
-                    "lora_r": p.lora_r,
-                    "lora_alpha": p.lora_r,
-                    "learning_rate": p.learning_rate,
-                    "epochs": p.epochs,
-                    "max_steps": p.max_steps,
-                    "batch_size": 1,
-                    "grad_accum": 4,
-                    "warmup_steps": 3,
-                    "eval_steps": 25,
-                    "save_steps": 25,
-                    "seed": 3407,
-                    "responses_only": p.responses_only,
-                }
-                if p.method == "dpo":
-                    config.update(method="dpo", beta=p.beta)
-                config["quant"] = p.quant
-                config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
-                if p.method == "sft" and p.early_stop:
-                    config["early_stop_patience"] = EARLY_STOP_PATIENCE
-                # exactly which data this run trains on (files, rows, SHA-256)
-                config["data_snapshot"] = data_snapshot(folder, p.method)
-                if p.method == "sft":
-                    from .dataset_import import write_seen
+                            args += ["--mix", str(mix_path(folder)), "--mix-share", str(p.general_mix)]
+                        await self._script(job, python, args, want="prepared")
+                    run_dir.mkdir(parents=True, exist_ok=True)
+                    config = {
+                        "ai_folder": str(folder),
+                        "run": job.run,
+                        "base_model": p.base_model,
+                        "max_seq_length": p.max_seq_length,
+                        "load_in_4bit": True,
+                        "lora_r": p.lora_r,
+                        "lora_alpha": p.lora_r,
+                        "learning_rate": p.learning_rate,
+                        "epochs": p.epochs,
+                        "max_steps": p.max_steps,
+                        "batch_size": 1,
+                        "grad_accum": 4,
+                        "warmup_steps": 3,
+                        "eval_steps": 25,
+                        "save_steps": 25,
+                        "seed": 3407,
+                        "responses_only": p.responses_only,
+                    }
+                    if p.method == "dpo":
+                        config.update(method="dpo", beta=p.beta)
+                    config["quant"] = p.quant
+                    config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
+                    if p.method == "sft" and p.early_stop:
+                        config["early_stop_patience"] = EARLY_STOP_PATIENCE
+                    # exactly which data this run trains on (files, rows, SHA-256)
+                    config["data_snapshot"] = data_snapshot(folder, p.method)
+                    if p.method == "sft":
+                        from .dataset_import import write_seen
 
-                    write_seen(folder, run_dir)  # "continue training" counts what is new since
-                if p.from_run:
-                    # train further from that run's adapter (same base model, same LoRA rank)
-                    config.update(from_run_adapter(folder, p.from_run, p.base_model))
-                    config["init_adapter"] = f"training/{p.from_run}/adapter"
-                    config["from_run"] = p.from_run
-                (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
-            if p.unload_models:
-                await unload()  # training needs the VRAM the chat models hold
-            job.stage = "train"
-            self._stop_file = run_dir / "STOP"
-            script = (
-                "training.train_dpo"
-                if (_read_json(run_dir / "config.json") or {}).get("method") == "dpo"
-                else "training.train_sft"
-            )
-            args = [script, "--config", str(run_dir / "config.json")]
-            if p.resume_run:
-                args.append("--resume")
-            done = await self._script(job, python, args, want="done")
-            self._stop_file = None
-            if job.status == "stopping" or (done or {}).get("status") == "stopped":
-                job.status = "stopped"
-                return
+                        write_seen(folder, run_dir)  # "continue training" counts what is new since
+                    if p.from_run:
+                        # train further from that run's adapter (same base model, same LoRA rank)
+                        config.update(from_run_adapter(folder, p.from_run, p.base_model))
+                        config["init_adapter"] = f"training/{p.from_run}/adapter"
+                        config["from_run"] = p.from_run
+                    (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+                if p.unload_models:
+                    await unload()  # training needs the VRAM the chat models hold
+                job.stage = "train"
+                self._stop_file = run_dir / "STOP"
+                script = (
+                    "training.train_dpo"
+                    if (_read_json(run_dir / "config.json") or {}).get("method") == "dpo"
+                    else "training.train_sft"
+                )
+                args = [script, "--config", str(run_dir / "config.json")]
+                if p.resume_run:
+                    args.append("--resume")
+                done = await self._script(job, python, args, want="done")
+                self._stop_file = None
+                if job.status == "stopping" or (done or {}).get("status") == "stopped":
+                    job.status = "stopped"
+                    return
             job.stage = "export"
             if p.unload_models:
                 # merging needs the whole 16-bit model on the GPU: free what was loaded while it trained
