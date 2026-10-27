@@ -243,14 +243,24 @@ async def forgetting_check(ai_id: str, run: str, body: ForgetBody, request: Requ
     from ..services import forgetting
 
     _profile(session, ai_id)
+    builtin = myai_service.builtin_engine_on(session)
     trained = None
     for v in session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id)):
         cfg = json.loads(v.config_json or "{}")
-        if cfg.get("run") == run and cfg.get("deploy_model"):
+        if cfg.get("run") != run:
+            continue
+        if cfg.get("deploy_model") and not builtin:
             trained = {"provider": cfg.get("deploy_provider") or "lmstudio", "model": cfg["deploy_model"]}
+        else:
+            # the engine in the app runs the run's GGUF by its file name
+            try:
+                trained = {"provider": "llamacpp", "model": myai_service.version_gguf(session, v).stem}
+            except AppError:
+                if cfg.get("deploy_model"):
+                    trained = {"provider": cfg.get("deploy_provider") or "lmstudio", "model": cfg["deploy_model"]}
     if trained is None:
         raise AppError("FORGET_NOT_DEPLOYED", 409, run=run)
-    if body.provider not in PROVIDERS:
+    if body.provider not in PROVIDERS and body.provider != "llamacpp":
         raise AppError("UNKNOWN_PROVIDER", provider=body.provider)
     general = forgetting.ensure_set(session)
     eval_run = EvalRun(set_id=general.id, models_json=json.dumps([body.model_dump(), trained]))

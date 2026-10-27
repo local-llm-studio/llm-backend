@@ -251,3 +251,20 @@ def test_compare_and_evaluate_can_use_a_my_ai_file_on_the_built_in_engine(client
             break
         time.sleep(0.05)
     assert got["results"][0]["error_code"] == "MODEL_NOT_FOUND"
+
+
+@respx.mock
+def test_the_forgetting_check_can_run_on_the_built_in_engine(client, monkeypatch):
+    ai = _create(client)
+    _export(ai)
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    client.patch("/api/settings", json={"myai.engine": "builtin"})
+    assert client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"}).json()["trained"] is True
+    started = []
+    monkeypatch.setattr(client.app.state.evals, "start", started.append)
+    name = client.get("/api/llama/models").json()[0]["name"]
+    body = {"provider": "llamacpp", "model": name}
+    out = client.post(f"/api/myai/{ai['id']}/runs/run-001/forgetting", json=body).json()
+    # the trained run runs in the app too (its GGUF by file name), and so can what it is compared with
+    assert out["targets"] == [body, {"provider": "llamacpp", "model": name}] and started == [out["eval_run_id"]]
