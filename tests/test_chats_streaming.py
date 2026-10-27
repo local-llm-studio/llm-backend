@@ -400,3 +400,11 @@ async def test_a_reply_stuck_in_a_loop_is_stopped_and_cut_back_to_one_copy(clien
     assert repeating_tail("That is funny, " + "ha" * 30) is None
     assert repeating_tail("\n" * 500) is None
     assert repeating_tail("".join(f"{i}. item number {i}\n" for i in range(50))) is None
+
+
+async def test_an_evaluation_answer_stuck_in_a_loop_is_cut_too():
+    from app.services.evals import EvalRunner
+
+    piece = "ດີ! ດີ! ສະບາຍດີ}{"
+    text, _ms, _tps = await EvalRunner._answer(None, SlowProvider(["ແມ່ນ. "] + [piece] * 300), "m", "q")
+    assert text == "ແມ່ນ. " + piece.strip()

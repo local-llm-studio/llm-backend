@@ -119,12 +119,22 @@ class EvalRunner:
                 s.commit()
 
     async def _answer(self, provider, model: str, prompt: str) -> tuple[str, int, float | None]:
+        from .repetition import repeating_tail, trimmed
+
         started = time.monotonic()
-        out, tps = "", None
+        out, tps, unchecked = "", None, 0
         async for ev in provider.stream_chat(
             model, [{"role": "user", "content": prompt}], ChatParams(max_tokens=MAX_TOKENS)
         ):
             out += ev.text
+            unchecked += len(ev.text)
+            if unchecked >= 64:
+                # a model stuck in a loop: stop it there (the answer keeps one copy)
+                unchecked = 0
+                period = repeating_tail(out)
+                if period:
+                    out = trimmed(out, period)
+                    break
             if ev.done:
                 tps = ev.tokens_per_sec
                 if tps is None and ev.completion_tokens:

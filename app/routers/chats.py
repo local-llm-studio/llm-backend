@@ -46,6 +46,7 @@ from .deps import SessionDep
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+MY_AI_MAX_TOKENS = 1024  # answer length for chats with a My AI that set none
 
 TITLE_LENGTH = 40
 # What a chat gets from its AI (My AI) and cannot change while the AI is set
@@ -687,6 +688,10 @@ def _start_reply(
         "assistant_message": chat_tree.message_dict(reply, session),
     }
     params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
+    if chat.ai_id and params.max_tokens is None:
+        # a small trained model may not end its turn: a long answer is cut here (the chat's own
+        # "max tokens" setting replaces this)
+        params.max_tokens = MY_AI_MAX_TOKENS
     if not provider.capabilities().context_per_request:
         params.num_ctx = None
     # Think "auto" decides for this question (no extra model call)

@@ -150,6 +150,7 @@ def test_a_chat_with_my_ai_answers_through_the_built_in_engine(client, fake_serv
     assert "Sabaidee" in text
     sent = route.calls[-1].request
     assert sent.headers["authorization"].startswith("Bearer ") and json.loads(sent.content)["model"] == stem
+    assert json.loads(sent.content)["max_tokens"] == 1024  # a My AI chat without its own limit
     answer = client.get(f"/api/chats/{chat}").json()["messages"][-1]
     assert (answer["provider"], answer["content"]) == ("llamacpp", "Sabaidee")
     args = FakeProc.started[0].args
