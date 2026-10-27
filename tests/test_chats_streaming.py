@@ -380,3 +380,23 @@ def _thinking(text):
     t = streaming.Thinking()
     t.add(text)
     return t
+
+
+async def test_a_reply_stuck_in_a_loop_is_stopped_and_cut_back_to_one_copy(client):
+    from app.db import get_engine
+    from app.services.repetition import repeating_tail
+
+    engine = get_engine()
+    mid = _setup_rows(engine)
+    piece = "ສະບາຍດີ! ມື້ນີ້ ດີ!}{ແລ້ວ"
+    chunks = ["ສະບາຍດີທ່ານ. "] + [piece] * 200  # never ends by itself
+    out = [c async for c in streaming.stream_reply(engine, SlowProvider(chunks), "m", [], ChatParams(), mid, {})]
+    row = _row(engine, mid)
+    assert row.status == "stopped" and row.error_code == "REPLY_REPEATING"
+    assert row.content == "ສະບາຍດີທ່ານ. " + piece  # the loop cut back to one copy
+    assert parse_sse(out[-1])[0][0] == "done"  # a stopped answer, not an error
+    assert sum(c.startswith("event: delta") for c in out) < 40  # stopped early, not after 200 pieces
+    # ordinary text, lists and short repeats are left alone
+    assert repeating_tail("That is funny, " + "ha" * 30) is None
+    assert repeating_tail("\n" * 500) is None
+    assert repeating_tail("".join(f"{i}. item number {i}\n" for i in range(50))) is None

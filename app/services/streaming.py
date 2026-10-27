@@ -17,12 +17,14 @@ from sqlmodel import Session
 from ..errors import AppError
 from ..models import Chat, Message, now
 from ..providers.base import ChatEvent, ChatParams, Provider
+from .repetition import repeating_tail, trimmed
 from .think_split import ThinkSplitter
 
 log = logging.getLogger(__name__)
 
 FLUSH_CHARS = 200
 FLUSH_SECONDS = 0.25
+LOOP_CHECK_CHARS = 64  # the answer is checked for a loop after this many new characters
 
 # assistant message id -> event set by POST /api/messages/{id}/stop
 _stops: dict[str, asyncio.Event] = {}
@@ -41,6 +43,14 @@ def sse(event: str, data: dict) -> str:
 
 class _Stopped(Exception):
     pass
+
+
+class _Looping(Exception):
+    """The answer repeats the same piece at its end (repetition.py): stop the model there."""
+
+    def __init__(self, period: int):
+        super().__init__(period)
+        self.period = period
 
 
 class Thinking:
@@ -119,6 +129,7 @@ async def stream_reply(
     thinking = Thinking()
     content = prefix
     unsaved = 0
+    unchecked = 0  # answer characters since the last loop check
     last_flush = started
     status, error, usage = "complete", None, ChatEvent()
     # <think>…</think> written into the answer itself goes to the thinking (not when continuing)
@@ -126,11 +137,17 @@ async def stream_reply(
 
     def take(kind: str, piece: str) -> str:
         """Add a piece of thinking or answer; save now and then. Returns the SSE event."""
-        nonlocal content, unsaved, last_flush
+        nonlocal content, unsaved, last_flush, unchecked
         if kind == "reasoning":
             thinking.add(piece)
         else:
             content += piece
+            unchecked += len(piece)
+            if unchecked >= LOOP_CHECK_CHARS:
+                unchecked = 0
+                period = repeating_tail(content)
+                if period:
+                    raise _Looping(period)
         unsaved += len(piece)
         if unsaved >= FLUSH_CHARS or time.monotonic() - last_flush >= FLUSH_SECONDS:
             _save(engine, assistant_id, content=content, **thinking.fields())
@@ -159,6 +176,10 @@ async def stream_reply(
                 yield take(kind, piece)
     except _Stopped:
         status = "stopped"
+    except _Looping as e:
+        # kept: the answer up to the loop and one copy of the repeated piece; shown as stopped
+        content = trimmed(content, e.period)
+        status, error = "stopped", AppError("REPLY_REPEATING", period=e.period)
     except AppError as e:
         status, error = "error", e
     except asyncio.CancelledError:
@@ -174,7 +195,7 @@ async def stream_reply(
         await agen.aclose()
 
     result = _finish(engine, assistant_id, content, status, error, usage, started, first_token_at, on_finish, thinking)
-    if error:
+    if error and status == "error":
         yield sse("error", {**error.body()["error"], "message": result})
     else:
         yield sse("done", {"message": result})
