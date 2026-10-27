@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 from .. import system
 from ..db import get_engine
 from ..errors import AppError
-from ..models import AIProfile, AIVersion, Chat
+from ..models import AIProfile, AIVersion, Chat, now
 from ..providers import get_provider
 from ..services import dpo_data, setup_tasks, teacher_data, training_catalog, training_machine, training_risks
 from ..services import myai as myai_service
@@ -230,6 +230,25 @@ def _hooks(request: Request, session: Session, ai_id: str):  # noqa: ANN202
     return unload, register
 
 
+@router.post("/api/myai/{ai_id}/runs/{run}/quick-test")
+async def quick_test(ai_id: str, run: str, request: Request, session: SessionDep) -> dict:
+    """Five questions to a trained run's model, each answer checked (no answer, a loop, the
+    language); kept in the run's folder as quick-test.json."""
+    from ..services import quick_test as service_quick
+
+    if not service.RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    if _manager(request).busy():
+        raise AppError("TRAINING_BUSY", 409)  # the GPU is training
+    profile = _profile(session, ai_id)
+    result = await service_quick.run(session, profile, run, request.app.state.llama)
+    result["at"] = now().isoformat()
+    path = Path(profile.folder) / "training" / run
+    if path.is_dir():
+        (path / "quick-test.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    return result
+
+
 class ForgetBody(BaseModel):
     provider: str = Field(max_length=20)
     model: str = Field(min_length=1, max_length=300)
@@ -241,23 +260,10 @@ async def forgetting_check(ai_id: str, run: str, body: ForgetBody, request: Requ
     from ..models import EvalRun
     from ..providers import PROVIDERS
     from ..services import forgetting
+    from ..services.quick_test import run_target
 
     _profile(session, ai_id)
-    builtin = myai_service.builtin_engine_on(session)
-    trained = None
-    for v in session.exec(select(AIVersion).where(AIVersion.ai_id == ai_id)):
-        cfg = json.loads(v.config_json or "{}")
-        if cfg.get("run") != run:
-            continue
-        if cfg.get("deploy_model") and not builtin:
-            trained = {"provider": cfg.get("deploy_provider") or "lmstudio", "model": cfg["deploy_model"]}
-        else:
-            # the engine in the app runs the run's GGUF by its file name
-            try:
-                trained = {"provider": "llamacpp", "model": myai_service.version_gguf(session, v).stem}
-            except AppError:
-                if cfg.get("deploy_model"):
-                    trained = {"provider": cfg.get("deploy_provider") or "lmstudio", "model": cfg["deploy_model"]}
+    trained = run_target(session, ai_id, run)
     if trained is None:
         raise AppError("FORGET_NOT_DEPLOYED", 409, run=run)
     if body.provider not in PROVIDERS and body.provider != "llamacpp":

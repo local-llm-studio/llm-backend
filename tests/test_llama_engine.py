@@ -268,3 +268,44 @@ def test_the_forgetting_check_can_run_on_the_built_in_engine(client, monkeypatch
     out = client.post(f"/api/myai/{ai['id']}/runs/run-001/forgetting", json=body).json()
     # the trained run runs in the app too (its GGUF by file name), and so can what it is compared with
     assert out["targets"] == [body, {"provider": "llamacpp", "model": name}] and started == [out["eval_run_id"]]
+
+
+@respx.mock
+def test_a_quick_test_asks_five_questions_and_flags_loops(client, monkeypatch):
+    from app.providers.base import ChatEvent, Provider
+    from app.services import myai as myai_service
+
+    class Looping(Provider):
+        name = "fake"
+
+        def __init__(self):
+            super().__init__("http://localhost:1")
+            self.asked = []
+
+        async def stream_chat(self, model, messages, params):
+            self.asked.append(messages[-1]["content"])
+            if "ລາວ" in messages[-1]["content"]:
+                for _ in range(100):
+                    yield ChatEvent(text="ສະບາຍດີ! ມື້ນີ້ ດີ!}{")  # never ends
+            else:
+                yield ChatEvent(text="ຄຳຕອບ")
+            yield ChatEvent(done=True)
+
+    fake = Looping()
+    ai = _create(client)
+    _export(ai)
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    client.patch("/api/settings", json={"myai.engine": "builtin"})
+    client.post(f"/api/myai/{ai['id']}/register", json={"run": "run-001"})
+    monkeypatch.setattr(myai_service, "builtin_by_name", lambda session, engine, name: fake)
+    from pathlib import Path
+
+    (Path(ai["folder"]) / "training" / "run-001").mkdir(parents=True, exist_ok=True)
+    out = client.post(f"/api/myai/{ai['id']}/runs/run-001/quick-test").json()
+    assert len(out["answers"]) == 5 and out["target"]["provider"] == "llamacpp"
+    assert out["repeating"] == 1 and out["good"] == 4 and out["lao"] == 5
+    looped = next(a for a in out["answers"] if "repeating" in a["problems"])
+    assert looped["answer"] == "ສະບາຍດີ! ມື້ນີ້ ດີ!}{"  # cut back to one copy
+    runs = client.get(f"/api/myai/{ai['id']}/runs").json()
+    assert runs[0]["quick_test"]["good"] == 4 and runs[0]["quick_test"]["total"] == 5
