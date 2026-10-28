@@ -567,14 +567,19 @@ def test_the_real_training_scripts_accept_every_key_the_app_writes(client, fake_
 
     ai = _ai_with_data(client)
     respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
-    job = client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()
+    job = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "samples": True}).json()
     assert _wait(client)["status"] == "finished"
     path = Path(ai["folder"]) / f"training/{job['run']}/config.json"
-    assert json.loads(path.read_text())["data_snapshot"]
+    written = json.loads(path.read_text())
+    assert written["data_snapshot"] and 1 <= len(written["sample_prompts"]) <= 3
+    # as a run started from a checkpoint of another one writes it
+    path.write_text(json.dumps({**written, "from_run": "run-000", "from_step": 25,
+                                "init_adapter": "training/run-000/checkpoints/checkpoint-25"}))  # fmt: skip
     train_sft.Config.load(path)
     cfg = json.loads(path.read_text())
     cfg.update(method="dpo", beta=0.1)
     cfg.pop("early_stop_patience")  # the app writes it for SFT runs only
+    cfg.pop("sample_prompts")
     path.write_text(json.dumps(cfg))
     train_dpo.DPOConfigFile.load(path)
 

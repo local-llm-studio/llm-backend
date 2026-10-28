@@ -152,6 +152,21 @@ def _quick_summary(run_dir: Path) -> dict[str, Any] | None:
     return {k: result.get(k) for k in ("good", "repeating", "lao", "at")} | {"total": len(result["answers"])}
 
 
+def samples(folder: Path, run: str) -> list[dict[str, Any]]:
+    """The answers a run gave at each checkpoint (train_sft.sample_answers), oldest first."""
+    path = folder / "training" / run / "samples.jsonl"
+    out = []
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and isinstance(row.get("step"), int) and isinstance(row.get("answers"), list):
+                out.append({"step": row["step"], "answers": row["answers"]})
+    return out
+
+
 def checkpoints(folder: Path, run: str) -> list[dict[str, Any]]:
     """The checkpoints a run kept (training keeps the newest and the best): step, size on disk,
     validation loss at that step (from the run's history) and whether it is the best."""
@@ -316,6 +331,8 @@ class TrainParams:
     lao_normalize: bool = True
     # stop when the validation loss has not improved for 3 evaluations in a row (SFT only)
     early_stop: bool = True
+    # SFT: ask a few questions at every checkpoint (training/<run>/samples.jsonl); slower, off by default
+    samples: bool = False
     # only export (and register) this finished run again: its training ended but the export failed
     export_run: str | None = None
 
@@ -611,6 +628,11 @@ class TrainingManager:
                     config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
                     if p.method == "sft" and p.early_stop:
                         config["early_stop_patience"] = EARLY_STOP_PATIENCE
+                    if p.method == "sft" and p.samples:
+                        from .quick_test import GENERAL, questions
+
+                        # two held-out questions of the data and a general one, the same at each checkpoint
+                        config["sample_prompts"] = [*questions(folder)[:2], GENERAL[0]][:3]
                     # exactly which data this run trains on (files, rows, SHA-256)
                     config["data_snapshot"] = data_snapshot(folder, p.method)
                     if p.method == "sft":

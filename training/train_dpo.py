@@ -54,6 +54,7 @@ class DPOConfigFile:
     seed: int = 3407
     init_adapter: str | None = None
     from_run: str | None = None
+    from_step: int | None = None  # init_adapter is this checkpoint of from_run
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
     # written by the app for every run (used by train_sft or the export step)
     responses_only: dict[str, str] | None = None

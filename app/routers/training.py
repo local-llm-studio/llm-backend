@@ -39,6 +39,7 @@ class TrainBody(BaseModel):
     resume_run: str | None = None
     from_run: str | None = None  # start from this finished run's adapter (train it further)
     from_step: int | None = Field(default=None, ge=1)  # with from_run: one of its saved checkpoints
+    samples: bool = False  # SFT: ask a few questions at every checkpoint (slower)
     # the risks shown before training were read and accepted ("start anyway")
     confirm_risks: bool = False
     # "dpo" learns from the Review page's corrected answers (which answer is better)
@@ -247,6 +248,14 @@ def run_checkpoints(ai_id: str, run: str, session: SessionDep) -> list[dict]:
     if not service.RUN.fullmatch(run):
         raise AppError("TRAINING_INVALID", field="run")
     return service.checkpoints(Path(_profile(session, ai_id).folder), run)
+
+
+@router.get("/api/myai/{ai_id}/runs/{run}/samples")
+def run_samples(ai_id: str, run: str, session: SessionDep) -> list[dict]:
+    """The answers a run gave at each checkpoint to the same few questions."""
+    if not service.RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    return service.samples(Path(_profile(session, ai_id).folder), run)
 
 
 @router.post("/api/myai/{ai_id}/runs/{run}/quick-test")

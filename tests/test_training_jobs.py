@@ -559,3 +559,13 @@ def test_stop_at_the_next_checkpoint_lets_the_run_reach_it(client, fake_env):
     assert job["stop_at_checkpoint"] is True and job["status"] == "running"  # it goes on to the checkpoint
     done = _wait(client)
     assert done["status"] == "stopped" and done["checkpoints"] == [2]
+
+
+def test_a_runs_answers_at_each_checkpoint_are_listed(client, fake_env):
+    ai = _ai_with_data(client)
+    run_dir = Path(ai["folder"]) / "training/run-001"
+    run_dir.mkdir(parents=True)
+    rows = [{"step": 25, "answers": [{"prompt": "ສະບາຍດີ", "answer": "สวัสดี"}]}, {"step": 50, "answers": []}]
+    (run_dir / "samples.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+    assert client.get(f"/api/myai/{ai['id']}/runs/run-001/samples").json() == rows
+    assert client.get(f"/api/myai/{ai['id']}/runs/run-002/samples").json() == []

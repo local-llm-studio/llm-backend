@@ -38,6 +38,37 @@ from .doctor import versions
 TARGET_MODULES = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
+MAX_SAMPLES = 5  # questions asked at each checkpoint
+SAMPLE_TOKENS = 96  # the start of each answer: enough to see its language and whether it loops
+
+
+def sample_answers(model: Any, tokenizer: Any, prompts: list[str], max_seq_length: int) -> list[dict[str, str]]:
+    """The model's answer to each prompt as it is at this checkpoint (greedy, short), then back to
+    training. A failure here never stops the training: the answer says what went wrong."""
+    import torch
+    from unsloth import FastLanguageModel
+
+    out = []
+    FastLanguageModel.for_inference(model)
+    try:
+        for prompt in prompts:
+            try:
+                ids = tokenizer.apply_chat_template(
+                    [{"role": "user", "content": prompt}], add_generation_prompt=True, return_tensors="pt"
+                ).to(model.device)
+                with torch.no_grad():
+                    new = model.generate(
+                        input_ids=ids[:, -max_seq_length:], max_new_tokens=SAMPLE_TOKENS, do_sample=False
+                    )
+                answer = tokenizer.decode(new[0, ids.shape[1] :], skip_special_tokens=True).strip()
+            except Exception as e:  # noqa: BLE001 - a sample is a look, not part of the run
+                answer = f"[{type(e).__name__}: {str(e)[:120]}]"
+            out.append({"prompt": prompt, "answer": answer})
+    finally:
+        FastLanguageModel.for_training(model)
+    return out
+
+
 @dataclass
 class Config:
     ai_folder: str
@@ -67,6 +98,9 @@ class Config:
     data_snapshot: dict[str, Any] | None = None
     init_adapter: str | None = None  # "training/<run>/adapter" of a finished run of this AI
     from_run: str | None = None
+    from_step: int | None = None  # init_adapter is this checkpoint of from_run
+    # asked at every checkpoint (answers in training/<run>/samples.jsonl); empty: none (faster)
+    sample_prompts: list[str] = field(default_factory=list)
     target_modules: list[str] = field(default_factory=lambda: list(TARGET_MODULES))
     # stop when the validation loss has not improved for this many evaluations in a row (0: off);
     # needs validation data, and keeps the best checkpoint as before
@@ -100,6 +134,11 @@ class Config:
             (self.epochs > 0 or self.max_steps > 0, "epochs"),
             (self.save_steps >= 1 and self.eval_steps >= 1, "save_steps"),
             (0 <= self.early_stop_patience <= 20, "early_stop_patience"),
+            (
+                len(self.sample_prompts) <= MAX_SAMPLES
+                and all(isinstance(p, str) and 0 < len(p) <= 500 for p in self.sample_prompts),
+                "sample_prompts",
+            ),
         ]
         for ok, name in rules:
             if not ok:
@@ -274,6 +313,12 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
             best = best_checkpoint(state.best_model_checkpoint, state.best_metric) if best_on else None
             emit("checkpoint", step=state.global_step, best=best)
+            if cfg.sample_prompts:
+                answers = sample_answers(kw.get("model") or model, tokenizer, cfg.sample_prompts, cfg.max_seq_length)
+                line = json.dumps({"step": state.global_step, "answers": answers}, ensure_ascii=False)
+                with (paths["run"] / "samples.jsonl").open("a", encoding="utf-8", newline="\n") as f:
+                    f.write(line + "\n")
+                emit("samples", step=state.global_step)
             if (paths["stop"].parent / "STOP_AT_SAVE").exists():  # "stop at the next checkpoint": just saved
                 paths["stop"].write_text("at_save", encoding="utf-8")
                 control.should_training_stop = True
