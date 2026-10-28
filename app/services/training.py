@@ -401,6 +401,8 @@ class TrainJob:
     log: list[str] = field(default_factory=list)
     # the validation loss stopped improving and the run ended early (EARLY_STOP_PATIENCE)
     early_stopped: bool = False
+    # asked to end at its next checkpoint ("Stop at the next checkpoint")
+    stop_at_checkpoint: bool = False
     # stopped by the run's watchdog: {"reason": nan_loss | grad_spike | gpu_hot | vram_full, "value", "step"}
     auto_stop: dict[str, Any] | None = None
     history: list[dict[str, float]] = field(default_factory=list)  # {step, loss?, eval_loss?} for the chart
@@ -506,6 +508,14 @@ class TrainingManager:
             self._stop_file.write_text(reason, encoding="utf-8")
             job.auto_stop = {"reason": reason, "value": value, "step": job.step}
             job.status = "stopping"
+
+    def stop_at_checkpoint(self) -> TrainJob | None:
+        """Let the run go on to its next checkpoint, then end there (nothing since is lost)."""
+        job = self.job
+        if job and job.status == "running" and job.stage == "train" and self._stop_file:
+            (self._stop_file.parent / "STOP_AT_SAVE").write_text("stop", encoding="utf-8")
+            job.stop_at_checkpoint = True
+        return job
 
     def stop(self) -> TrainJob | None:
         job = self.job

@@ -178,6 +178,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             fail("DATASET_MISSING", path=str(paths[key]))
     paths["run"].mkdir(parents=True, exist_ok=True)
     paths["stop"].unlink(missing_ok=True)
+    (paths["stop"].parent / "STOP_AT_SAVE").unlink(missing_ok=True)
     resume_from = last_checkpoint(paths["checkpoints"]) if args.resume else None
     if args.resume and resume_from is None:
         fail("NO_CHECKPOINT", run=cfg.run)
@@ -273,6 +274,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
             best = best_checkpoint(state.best_model_checkpoint, state.best_metric) if best_on else None
             emit("checkpoint", step=state.global_step, best=best)
+            if (paths["stop"].parent / "STOP_AT_SAVE").exists():  # "stop at the next checkpoint": just saved
+                paths["stop"].write_text("at_save", encoding="utf-8")
+                control.should_training_stop = True
+                emit("stopping", step=state.global_step)
 
         def on_step_end(self, args, state, control, **kw):  # noqa: ANN001
             if paths["stop"].exists():  # the app (or you) asked to stop: save, then end

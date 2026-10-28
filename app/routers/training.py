@@ -313,8 +313,10 @@ def dpo_status(ai_id: str, session: SessionDep) -> dict:
 
 
 @router.post("/api/training/stop")
-def stop(request: Request) -> dict:
-    job = _manager(request).stop()
+def stop(request: Request, at_checkpoint: bool = False) -> dict:
+    """Stop now (saved at once), or at the run's next checkpoint (at_checkpoint)."""
+    manager = _manager(request)
+    job = manager.stop_at_checkpoint() if at_checkpoint else manager.stop()
     return {"job": job.to_dict() if job else None}
 
 

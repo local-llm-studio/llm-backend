@@ -43,6 +43,8 @@ for step in range(1, 4):
     print(json.dumps(event), flush=True)
     if step == 2:
         print(json.dumps({"type": "checkpoint", "step": 2, "best": {"step": 2, "eval_loss": 0.9}}), flush=True)
+        if (run_dir / "STOP_AT_SAVE").exists():  # "stop at the next checkpoint"
+            status = "stopped"; break
         if os.environ.get("FAKE_AUTO_STOP"):  # the watchdog: a spike, then saved and ended
             (run_dir / "STOP").write_text("grad_spike")
             print(json.dumps({"type": "auto_stop", "reason": "grad_spike", "value": 42.0, "step": 2}), flush=True)
@@ -542,3 +544,18 @@ def test_the_graphics_card_watch_stops_a_hot_or_full_card(monkeypatch, tmp_path)
     job3 = service.TrainJob(ai_id="a", ai_name="A", run="run-003", stage="train")
     manager._watch_gpu(job3, {"gpu_temp": 99, "vram_used": 4e9})
     assert job3.status == "running"
+
+
+def test_stop_at_the_next_checkpoint_lets_the_run_reach_it(client, fake_env):
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    cfg = Path(ai["folder"]) / "training/run-001/config.json"
+    end = time.time() + 10
+    while not cfg.exists() and time.time() < end:
+        time.sleep(0.02)
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "_sleep": 0.4}))
+    _wait(client, until=("running",))
+    job = client.post("/api/training/stop", params={"at_checkpoint": True}).json()["job"]
+    assert job["stop_at_checkpoint"] is True and job["status"] == "running"  # it goes on to the checkpoint
+    done = _wait(client)
+    assert done["status"] == "stopped" and done["checkpoints"] == [2]

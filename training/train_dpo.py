@@ -140,6 +140,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     checkpoints, adapter_dir, stop = run_dir / "checkpoints", run_dir / "adapter", run_dir / "STOP"
     run_dir.mkdir(parents=True, exist_ok=True)
     stop.unlink(missing_ok=True)
+    (run_dir / "STOP_AT_SAVE").unlink(missing_ok=True)
     resume_from = last_checkpoint(checkpoints) if args.resume else None
     if args.resume and resume_from is None:
         fail("NO_CHECKPOINT", run=cfg.run)
@@ -205,6 +206,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
 
             best = best_checkpoint(state.best_model_checkpoint, state.best_metric) if best_on else None
             emit("checkpoint", step=state.global_step, best=best)
+            if (run_dir / "STOP_AT_SAVE").exists():  # "stop at the next checkpoint": just saved
+                stop.write_text("at_save", encoding="utf-8")
+                control.should_training_stop = True
+                emit("stopping", step=state.global_step)
 
         def on_step_end(self, args, state, control, **kw):  # noqa: ANN001
             if stop.exists():
