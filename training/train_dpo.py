@@ -93,7 +93,9 @@ class DPOConfigFile:
         for ok, name in rules:
             if not ok:
                 fail("BAD_CONFIG", field=name)
-        if self.init_adapter is not None and not re.fullmatch(r"training/[A-Za-z0-9_-]+/adapter", self.init_adapter):
+        if self.init_adapter is not None and not re.fullmatch(
+            r"training/[A-Za-z0-9_-]+/(adapter|checkpoints/checkpoint-\d+)", self.init_adapter
+        ):
             fail("BAD_CONFIG", field="init_adapter")
 
 

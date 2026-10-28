@@ -152,6 +152,35 @@ def _quick_summary(run_dir: Path) -> dict[str, Any] | None:
     return {k: result.get(k) for k in ("good", "repeating", "lao", "at")} | {"total": len(result["answers"])}
 
 
+def checkpoints(folder: Path, run: str) -> list[dict[str, Any]]:
+    """The checkpoints a run kept (training keeps the newest and the best): step, size on disk,
+    validation loss at that step (from the run's history) and whether it is the best."""
+    run_dir = folder / "training" / run
+    job = _read_json(run_dir / "job.json") or {}
+    result = _read_json(run_dir / "result.json") or {}
+    evals: dict[int, float] = {}
+    for p in job.get("history") or []:
+        if isinstance(p, dict) and isinstance(p.get("step"), int) and isinstance(p.get("eval_loss"), (int, float)):
+            evals.setdefault(p["step"], float(p["eval_loss"]))  # the first one: the final repeat is the best's
+    best = (result.get("best") or {}).get("step") or job.get("best_step")
+    out = []
+    for path in (run_dir / "checkpoints").glob("checkpoint-*"):
+        tail = path.name.rsplit("-", 1)[-1]
+        if not path.is_dir() or not tail.isdigit():
+            continue
+        step = int(tail)
+        out.append(
+            {
+                "step": step,
+                "bytes": sum(f.stat().st_size for f in path.rglob("*") if f.is_file()),
+                "eval_loss": evals.get(step),
+                "best": step == best,
+                "adapter": (path / "adapter_config.json").is_file(),
+            }
+        )
+    return sorted(out, key=lambda c: c["step"])
+
+
 def data_snapshot(folder: Path, method: str) -> dict[str, dict[str, Any]]:
     """SHA-256 and row count of each data file a run trains and validates on, as they are now."""
     import hashlib
@@ -272,6 +301,8 @@ class TrainParams:
     resume_run: str | None = None  # continue this run from its last checkpoint
     # a new run that starts from this finished run's adapter (trains it further) instead of the base
     from_run: str | None = None
+    # with from_run: start from this saved checkpoint of it instead of its final adapter
+    from_step: int | None = None
     # learn only the answers: chat markers of the model family (training_catalog), or None
     responses_only: dict[str, str] | None = None
     # "sft" (questions and answers) or "dpo" (which of two answers is better)
@@ -301,6 +332,8 @@ class TrainParams:
             raise AppError("TRAINING_INVALID", field="resume_run")
         if self.from_run is not None and (not RUN.fullmatch(self.from_run) or self.resume_run):
             raise AppError("TRAINING_INVALID", field="from_run")
+        if self.from_step is not None and (not self.from_run or self.from_step < 1):
+            raise AppError("TRAINING_INVALID", field="from_step")
         if self.export_run is not None and (not RUN.fullmatch(self.export_run) or self.resume_run or self.from_run):
             raise AppError("TRAINING_INVALID", field="export_run")
 
@@ -316,15 +349,25 @@ def can_export_again(folder: Path, run: str) -> bool:
     )
 
 
-def from_run_adapter(folder: Path, run: str, base_model: str) -> dict[str, Any]:
-    """The finished run a new run starts from: its adapter must exist, and it must have been
-    trained from the same base model. Returns its LoRA rank (the new run keeps it)."""
+def checkpoint_dir(folder: Path, run: str, step: int) -> Path:
+    return folder / "training" / run / "checkpoints" / f"checkpoint-{step}"
+
+
+def from_run_adapter(folder: Path, run: str, base_model: str, step: int | None = None) -> dict[str, Any]:
+    """The run a new run starts from: its final adapter (a finished run), or one of its saved
+    checkpoints (`step`). It must have been trained from the same base model. Returns its LoRA
+    rank (the new run keeps it)."""
     run_dir = folder / "training" / run
-    adapter = _read_json(run_dir / "adapter" / "adapter_config.json")
     config = _read_json(run_dir / "config.json") or {}
-    result = _read_json(run_dir / "result.json") or {}
-    if adapter is None or result.get("status") != "finished":
-        raise AppError("TRAINING_FROM_RUN_INVALID", 409, run=run, reason="no_adapter")
+    if step is not None:
+        adapter = _read_json(checkpoint_dir(folder, run, step) / "adapter_config.json")
+        if adapter is None:
+            raise AppError("TRAINING_FROM_RUN_INVALID", 409, run=run, reason="no_checkpoint")
+    else:
+        adapter = _read_json(run_dir / "adapter" / "adapter_config.json")
+        result = _read_json(run_dir / "result.json") or {}
+        if adapter is None or result.get("status") != "finished":
+            raise AppError("TRAINING_FROM_RUN_INVALID", 409, run=run, reason="no_adapter")
     if config.get("base_model") != base_model:
         raise AppError(
             "TRAINING_FROM_RUN_INVALID", 409, run=run, reason="other_base", base=str(config.get("base_model"))
@@ -423,7 +466,7 @@ class TrainingManager:
             if params.method == "dpo" and not (folder / "datasets" / "dpo.jsonl").is_file():
                 raise AppError("DPO_NO_PAIRS", 409)
             if params.from_run:
-                from_run_adapter(folder, params.from_run, params.base_model)
+                from_run_adapter(folder, params.from_run, params.base_model, params.from_step)
             if params.general_mix and params.method == "sft":
                 from .general_mix import mix_path
 
@@ -564,9 +607,15 @@ class TrainingManager:
                         write_seen(folder, run_dir)  # "continue training" counts what is new since
                     if p.from_run:
                         # train further from that run's adapter (same base model, same LoRA rank)
-                        config.update(from_run_adapter(folder, p.from_run, p.base_model))
-                        config["init_adapter"] = f"training/{p.from_run}/adapter"
+                        config.update(from_run_adapter(folder, p.from_run, p.base_model, p.from_step))
+                        config["init_adapter"] = (
+                            f"training/{p.from_run}/checkpoints/checkpoint-{p.from_step}"
+                            if p.from_step
+                            else f"training/{p.from_run}/adapter"
+                        )
                         config["from_run"] = p.from_run
+                        if p.from_step:
+                            config["from_step"] = p.from_step
                     (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
                 if p.unload_models:
                     await unload()  # training needs the VRAM the chat models hold

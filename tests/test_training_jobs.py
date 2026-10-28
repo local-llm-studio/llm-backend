@@ -364,6 +364,26 @@ def test_a_new_run_can_start_from_a_finished_runs_adapter(client, fake_env):
     runs = {r["run"]: r for r in client.get(f"/api/myai/{ai['id']}/runs").json()}
     assert runs["run-002"]["from_run"] == "run-001" and runs["run-001"]["adapter"] is True
 
+    # one of run-001's saved checkpoints: listed with its validation loss, and a run can start there
+    ckpt = Path(ai["folder"]) / "training/run-001/checkpoints/checkpoint-2"
+    ckpt.mkdir(parents=True)
+    (ckpt / "adapter_config.json").write_text('{"r": 32, "lora_alpha": 32}')
+    job_file = Path(ai["folder"]) / "training/run-001/job.json"
+    job_json = json.loads(job_file.read_text())
+    history = [{"step": 2, "eval_loss": 0.9}, {"step": 2, "eval_loss": 0.8}]  # the second: the final repeat
+    job_file.write_text(json.dumps({**job_json, "history": history}))
+    listed = client.get(f"/api/myai/{ai['id']}/runs/run-001/checkpoints").json()
+    assert listed == [{"step": 2, "bytes": listed[0]["bytes"], "eval_loss": 0.9, "best": True, "adapter": True}]
+    missing = client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_run": "run-001", "from_step": 9}).json()
+    assert missing["error"]["params"]["reason"] == "no_checkpoint"
+    assert client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_step": 2}).json()["error"]["code"] == (
+        "TRAINING_INVALID"
+    )  # a checkpoint of which run?
+    client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "from_run": "run-001", "from_step": 2})
+    assert _wait(client)["status"] == "finished"
+    cfg = json.loads((Path(ai["folder"]) / "training/run-003/config.json").read_text())
+    assert cfg["init_adapter"] == "training/run-001/checkpoints/checkpoint-2" and cfg["from_step"] == 2
+
 
 @respx.mock
 def test_unloading_before_training_also_stops_the_apps_voice_engine_and_whisper(client, fake_env):

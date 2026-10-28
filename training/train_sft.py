@@ -106,7 +106,9 @@ class Config:
                 fail("BAD_CONFIG", field=name)
         if self.responses_only is not None and set(self.responses_only) != {"instruction_part", "response_part"}:
             fail("BAD_CONFIG", field="responses_only")
-        if self.init_adapter is not None and not re.fullmatch(r"training/[A-Za-z0-9_-]+/adapter", self.init_adapter):
+        if self.init_adapter is not None and not re.fullmatch(
+            r"training/[A-Za-z0-9_-]+/(adapter|checkpoints/checkpoint-\d+)", self.init_adapter
+        ):
             fail("BAD_CONFIG", field="init_adapter")
 
 

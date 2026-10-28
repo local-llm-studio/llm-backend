@@ -38,6 +38,7 @@ class TrainBody(BaseModel):
     unload_models: bool = True
     resume_run: str | None = None
     from_run: str | None = None  # start from this finished run's adapter (train it further)
+    from_step: int | None = Field(default=None, ge=1)  # with from_run: one of its saved checkpoints
     # the risks shown before training were read and accepted ("start anyway")
     confirm_risks: bool = False
     # "dpo" learns from the Review page's corrected answers (which answer is better)
@@ -238,6 +239,14 @@ def _hooks(request: Request, session: Session, ai_id: str):  # noqa: ANN202
             return await register_run(s, _profile(s, ai_id), run)
 
     return unload, register
+
+
+@router.get("/api/myai/{ai_id}/runs/{run}/checkpoints")
+def run_checkpoints(ai_id: str, run: str, session: SessionDep) -> list[dict]:
+    """The checkpoints a run kept, with their validation loss: a new run can start from one."""
+    if not service.RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    return service.checkpoints(Path(_profile(session, ai_id).folder), run)
 
 
 @router.post("/api/myai/{ai_id}/runs/{run}/quick-test")
