@@ -234,6 +234,7 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             fp16=fp16,
             bf16=bf16,
             logging_steps=1,
+            logging_nan_inf_filter=False,  # a NaN loss is logged as it is: the watchdog sees it
             eval_strategy="steps" if has_val else "no",
             eval_steps=cfg.eval_steps,
             save_strategy="steps",

@@ -307,6 +307,10 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
             fp16=fp16,
             bf16=bf16,
             logging_steps=cfg.logging_steps,
+            # a NaN loss is logged as it is (the trainer would put an average in its place), so the
+            # watchdog sees it; the tokens trained on are counted for the tokens/second chart
+            logging_nan_inf_filter=False,
+            include_num_input_tokens_seen="non_padding",
             eval_strategy="steps" if has_val else "no",
             eval_steps=cfg.eval_steps,
             save_strategy="steps",

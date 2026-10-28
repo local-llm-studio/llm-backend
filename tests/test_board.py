@@ -67,6 +67,9 @@ def test_training_points_keep_the_time_and_the_graphics_card(monkeypatch):
     ]
     # an evaluation point carries only its loss
     assert service.add_point([], {"step": 5, "eval_loss": 1.4, "elapsed": 13.0}, gpu) == [{"step": 5, "eval_loss": 1.4}]
+    # the tokens trained on so far, when the trainer counts them
+    counted = service.add_point([], {"step": 6, "loss": 1.2, "elapsed": 20.0, "num_input_tokens_seen": 5120})
+    assert counted[0]["tokens"] == 5120
     from app import system
 
     monkeypatch.setattr(

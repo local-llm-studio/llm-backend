@@ -784,6 +784,8 @@ def add_point(
                 point[key] = value
         if (value := number("elapsed")) is not None:
             point["t"] = value
+        if (value := number("num_input_tokens_seen")) is not None:
+            point["tokens"] = value  # trained on so far (not padding): tokens/second between points
         for key, value in (gpu or {}).items():
             if isinstance(value, (int, float)) and math.isfinite(value):
                 point[key] = float(value)
