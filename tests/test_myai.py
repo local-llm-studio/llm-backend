@@ -123,6 +123,11 @@ def test_chat_settings_are_locked_while_the_ai_is_set(client):
         assert client.patch(f"/api/chats/{chat}", json=change).json()["error"]["code"] == "AI_LOCKED"
     assert client.patch(f"/api/chats/{chat}", json={"title": "ok"}).status_code == 200
     assert client.patch(f"/api/chats/{chat}", json={"agent_mode": False}).status_code == 200  # off is always allowed
+    # the bar's Think button: only "think" changes, the AI's own settings stay
+    think = client.patch(f"/api/chats/{chat}", json={"params": {"temperature": 0.3, "think": "off"}}).json()
+    assert think["params"] == {"temperature": 0.3, "think": "off"}
+    sneaky = {"params": {"temperature": 1.5, "think": "on"}}  # Think plus another setting: still locked
+    assert client.patch(f"/api/chats/{chat}", json=sneaky).json()["error"]["code"] == "AI_LOCKED"
     # back to a plain chat: settings stay, the lock goes
     plain = client.patch(f"/api/chats/{chat}", json={"ai_id": None, "provider": "lmstudio"}).json()
     assert plain["ai_id"] is None and plain["provider"] == "lmstudio" and plain["system_prompt"] == "Answer in Lao."

@@ -219,6 +219,13 @@ def get_chat(chat_id: str, session: SessionDep) -> dict:
     return chat_detail(session, chat_tree.get_chat(session, chat_id))
 
 
+def _only_think(chat: Chat, params: dict | None) -> bool:
+    """New params that differ from the chat's only in "think" (the bar's Think button): allowed in a
+    chat with a My AI, whose other settings come from the AI."""
+    old = {k: v for k, v in json.loads(chat.params_json or "{}").items() if k != "think"}
+    return {k: v for k, v in (params or {}).items() if k != "think"} == old
+
+
 @router.patch("/api/chats/{chat_id}")
 def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: SessionDep) -> dict:
     chat = chat_tree.get_chat(session, chat_id)
@@ -240,7 +247,10 @@ def update_chat(chat_id: str, patch: ChatPatch, request: Request, session: Sessi
                 chat.agent_grants_json = None
         else:
             chat.ai_id = chat.ai_version_id = None
-    elif chat.ai_id and any(k in LOCKED_BY_AI and not (k == "agent_mode" and v is False) for k, v in changes.items()):
+    elif chat.ai_id and any(
+        k in LOCKED_BY_AI and not (k == "agent_mode" and v is False) and not (k == "params" and _only_think(chat, v))
+        for k, v in changes.items()
+    ):
         # The AI's settings are edited in My AI (a new version), not per chat. Turning Agent
         # mode off is always allowed.
         raise AppError("AI_LOCKED", 409)
