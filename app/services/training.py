@@ -200,7 +200,7 @@ def data_snapshot(folder: Path, method: str) -> dict[str, dict[str, Any]]:
 
 # the settings shown side by side when two runs are compared (experiment log)
 COMPARE_KEYS = ("base_model", "method", "epochs", "max_steps", "max_seq_length", "lora_r", "learning_rate",
-                "from_run", "beta", "quant", "general_mix", "seed")  # fmt: skip
+                "from_run", "beta", "quant", "general_mix", "seed", "batch_size", "grad_accum")  # fmt: skip
 NOTE_MAX = 4000
 
 
