@@ -77,6 +77,11 @@ def test_training_points_keep_the_time_and_the_graphics_card(monkeypatch):
     assert service.gpu_sample() == {"vram_used": 1, "gpu_util": 50, "gpu_temp": 60}
     monkeypatch.setattr(system, "gpu_info", lambda: {"status": "unavailable"})
     assert service.gpu_sample() is None
+    # with the computer's memory and the free space where the AI's files are
+    from pathlib import Path
+
+    sample = service.machine_sample(Path("."))
+    assert sample["ram_used"] > 0 and sample["disk_free"] > 0 and "gpu_util" not in sample
 
 
 def test_a_run_without_its_job_file_shows_the_trainers_own_log(client):

@@ -425,6 +425,7 @@ class TrainingManager:
         self._task: asyncio.Task | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._stop_file: Path | None = None
+        self._folder: Path | None = None
         # the graphics card limits a run is stopped at (Settings; 0 = off): °C held for HOT_SECONDS,
         # and the share of its memory in use
         self.limits = {"gpu_temp": 85, "vram_pct": 97}
@@ -548,6 +549,7 @@ class TrainingManager:
         register,
     ) -> None:  # noqa: ANN001
         run_dir = folder / "training" / job.run
+        self._folder = folder  # the drive whose free space the charts follow
         from .training_machine import keep_awake
 
         keep_awake(True)  # no sleep in the middle of a run
@@ -723,7 +725,7 @@ class TrainingManager:
                 gpu = None
                 if "loss" in event and time.monotonic() - gpu_read >= GPU_SAMPLE_SECONDS:
                     gpu_read = time.monotonic()
-                    gpu = await asyncio.to_thread(gpu_sample)  # NVML: a few ms, off the event loop
+                    gpu = await asyncio.to_thread(machine_sample, self._folder)  # a few ms, off the event loop
                     if gpu and job.stage == "train":
                         self._watch_gpu(job, gpu)
                 job.history = add_point(job.history, event, gpu)
@@ -803,6 +805,27 @@ def _vram_total() -> float | None:
     info = system.gpu_info()
     total = info.get("vram_total_bytes") if info.get("status") == "ok" else None
     return float(total) if isinstance(total, (int, float)) and total > 0 else None
+
+
+def machine_sample(folder: Path | None) -> dict[str, float]:
+    """The graphics card (gpu_sample), the computer's memory in use and the free space on the
+    drive of the AI's folder (checkpoints fill it fast), for the charts."""
+    import shutil
+
+    import psutil
+
+    out: dict[str, float] = dict(gpu_sample() or {})
+    try:
+        vm = psutil.virtual_memory()
+        out["ram_used"] = float(vm.total - vm.available)
+    except Exception:  # noqa: BLE001 - a reading only
+        pass
+    if folder is not None:
+        try:
+            out["disk_free"] = float(shutil.disk_usage(folder).free)
+        except OSError:
+            pass
+    return out
 
 
 def gpu_sample() -> dict[str, float] | None:
