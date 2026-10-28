@@ -38,17 +38,18 @@ def test_a_runs_history_comes_from_its_job_file_or_live_from_the_job(client):
     points = [{"step": 1, "loss": 2.0, "t": 3.5, "vram_used": 2.1e9}, {"step": 1, "eval_loss": 2.2}]
     _run(eco, "run-001", points)
     saved = client.get(f"/api/board/runs/{eco['id']}/run-001/history").json()
-    assert saved == {"history": points, "live": False}
+    assert saved == {"history": points, "live": False, "log": []}
     client.app.state.training.job = SimpleNamespace(
-        ai_id=eco["id"], run="run-001", status="running", history=[{"step": 9, "loss": 1.0}]
+        ai_id=eco["id"], run="run-001", status="running", history=[{"step": 9, "loss": 1.0}], log=["Unsloth"]
     )
     try:
         live = client.get(f"/api/board/runs/{eco['id']}/run-001/history").json()
     finally:
         client.app.state.training.job = None
-    assert live == {"history": [{"step": 9, "loss": 1.0}], "live": True}
+    assert live == {"history": [{"step": 9, "loss": 1.0}], "live": True, "log": ["Unsloth"]}
     assert client.get(f"/api/board/runs/{eco['id']}/..%2Fx/history").status_code in (400, 404)
-    assert client.get(f"/api/board/runs/{eco['id']}/run-009/history").json() == {"history": [], "live": False}
+    empty = client.get(f"/api/board/runs/{eco['id']}/run-009/history").json()
+    assert empty == {"history": [], "live": False, "log": []}
 
 
 def test_training_points_keep_the_time_and_the_graphics_card(monkeypatch):

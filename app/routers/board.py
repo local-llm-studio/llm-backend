@@ -79,7 +79,8 @@ def _latest_eval(session, set_id: str | None, names: set[str]) -> dict | None:
 
 @router.get("/api/board/runs/{ai_id}/{run}/history")
 def board_history(ai_id: str, run: str, request: Request, session: SessionDep) -> dict:
-    """The run's chart points: from the job being trained now (live), else from its job.json."""
+    """The run's chart points and the last lines of its scripts' output: from the job being
+    trained now (live), else from its job.json (to look back at a finished run)."""
     if not service.RUN.match(run):
         raise AppError("TRAINING_INVALID", field="run")
     profile = session.get(AIProfile, ai_id)
@@ -87,7 +88,7 @@ def board_history(ai_id: str, run: str, request: Request, session: SessionDep) -
         raise AppError("AI_NOT_FOUND", 404, ai_id=ai_id)
     job = request.app.state.training.job
     if job is not None and job.ai_id == ai_id and job.run == run and job.status in ("running", "stopping"):
-        return {"history": job.history, "live": True}
+        return {"history": job.history, "live": True, "log": job.log}
     path = Path(profile.folder) / "training" / run / "job.json"
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -96,7 +97,8 @@ def board_history(ai_id: str, run: str, request: Request, session: SessionDep) -
     history = [p for p in (saved.get("history") if isinstance(saved, dict) else None) or [] if isinstance(p, dict)]
     if not history:
         history = _from_checkpoint(path.parent / "checkpoints")
-    return {"history": history, "live": False}
+    log = saved.get("log") if isinstance(saved, dict) else None
+    return {"history": history, "live": False, "log": [x for x in log or [] if isinstance(x, str)]}
 
 
 def _from_checkpoint(folder: Path) -> list[dict]:
