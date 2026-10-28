@@ -90,6 +90,10 @@ DEFAULTS: dict[str, Any] = {
     "training.max_passes": 10,
     # Forgetting check: a category that drops by more than this many points is flagged
     "training.forget_warn_points": 10,
+    # A run stops by itself (saved, like Stop) when the graphics card stays at this many °C for a
+    # minute, or this share of its memory is in use; 0 = never
+    "training.stop_gpu_temp": 85,
+    "training.stop_vram_pct": 97,
     # One written form for Lao spellings in the training data (training/lao_text.py)
     "training.lao_normalize": True,
     # Backups (Settings > Backup): "" = DATA_DIR/backups
@@ -183,6 +187,8 @@ CHOICES = {
     "training.min_records": {10, 20, 50, 100, 200},
     "training.max_passes": {3, 5, 10, 20},
     "training.forget_warn_points": {5, 10, 15, 20},
+    "training.stop_gpu_temp": {0, 80, 85, 90},
+    "training.stop_vram_pct": {0, 95, 97, 99},
 }
 
 

@@ -205,7 +205,13 @@ async def export_again(ai_id: str, run: str, request: Request, session: SessionD
 
 
 def _hooks(request: Request, session: Session, ai_id: str):  # noqa: ANN202
-    """What a job calls: free the GPU before training and exporting, and register a run."""
+    """What a job calls: free the GPU before training and exporting, and register a run. Also
+    sets the graphics card limits the job stops at (Settings)."""
+    values = settings_router.read_all(session)
+    _manager(request).limits = {
+        "gpu_temp": int(values["training.stop_gpu_temp"]),
+        "vram_pct": int(values["training.stop_vram_pct"]),
+    }
     providers = [get_provider(name, session) for name in ("lmstudio", "ollama")]
 
     async def unload() -> None:

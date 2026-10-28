@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .common import emit, fail, inside, load_ai, native_bf16, write_json
+from .common import Watchdog, emit, fail, inside, load_ai, native_bf16, write_json
 from .doctor import versions
 from .train_sft import TARGET_MODULES, last_checkpoint, log_fields, mixed_precision
 
@@ -186,9 +186,17 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     data = load_dataset("json", data_files=files)
     has_val = "validation" in data
 
+    watch = Watchdog()
+
     class Progress(TrainerCallback):
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
             emit("log", **log_fields(state, logs, torch.cuda.max_memory_reserved(), time.time() - started))
+            problem = watch.check(logs)
+            if problem:  # stop as the app's Stop does: save, then end (on_step_end sees the file)
+                stop.write_text(problem[0], encoding="utf-8")
+                emit("auto_stop", reason=problem[0], value=problem[1], step=state.global_step)
+                control.should_save = True
+                control.should_training_stop = True
 
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
             from .train_sft import best_checkpoint

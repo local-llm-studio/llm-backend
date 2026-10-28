@@ -29,7 +29,7 @@ ai = pathlib.Path(args[args.index("--ai") + 1])
 print(json.dumps({"type": "prepared", "counts": {"train": 3}, "exclude": "--exclude" in args}))
 """,
     "train_sft.py": """
-import json, sys, pathlib, time
+import json, os, sys, pathlib, time
 cfg_path = pathlib.Path(sys.argv[sys.argv.index("--config") + 1])
 cfg = json.loads(cfg_path.read_text())
 run_dir = cfg_path.parent
@@ -43,6 +43,9 @@ for step in range(1, 4):
     print(json.dumps(event), flush=True)
     if step == 2:
         print(json.dumps({"type": "checkpoint", "step": 2, "best": {"step": 2, "eval_loss": 0.9}}), flush=True)
+        if os.environ.get("FAKE_AUTO_STOP"):  # the watchdog: a spike, then saved and ended
+            (run_dir / "STOP").write_text("grad_spike")
+            print(json.dumps({"type": "auto_stop", "reason": "grad_spike", "value": 42.0, "step": 2}), flush=True)
     time.sleep(float(cfg.get("_sleep", 0)))
 else:
     status = "finished"
@@ -470,3 +473,43 @@ def test_a_run_whose_export_failed_is_exported_again_without_training(client, fa
     runs = client.get(f"/api/myai/{ai['id']}/runs").json()
     assert runs[0]["exported"] and runs[0]["status"] == "finished"
     assert client.post(f"/api/myai/{ai['id']}/runs/..%5Cx/export").status_code in (400, 404)
+
+
+def test_the_watchdog_stops_a_run_and_says_why(client, fake_env, monkeypatch):
+    monkeypatch.setenv("FAKE_AUTO_STOP", "1")
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    done = _wait(client)
+    assert done["status"] == "stopped" and done["auto_stop"] == {"reason": "grad_spike", "value": 42.0, "step": 2}
+    run = client.get(f"/api/myai/{ai['id']}/runs").json()[0]
+    assert run["auto_stop"]["reason"] == "grad_spike"
+
+
+def test_the_graphics_card_watch_stops_a_hot_or_full_card(monkeypatch, tmp_path):
+    from training.common import Watchdog
+
+    w = Watchdog()
+    assert all(w.check({"loss": 1.0, "grad_norm": 1.0}) is None for _ in range(10))
+    assert w.check({"loss": 1.0, "grad_norm": 5.0}) is None
+    assert w.check({"loss": 1.0, "grad_norm": 30.0}) == ("grad_spike", 30.0)
+    assert w.check({"loss": float("nan")})[0] == "nan_loss"
+
+    manager = service.TrainingManager()
+    monkeypatch.setattr(service, "HOT_SECONDS", 0)
+    monkeypatch.setattr(service, "_vram_total", lambda: 4e9)
+    stop = tmp_path / "STOP"
+    manager._stop_file = stop
+    job = service.TrainJob(ai_id="a", ai_name="A", run="run-001", stage="train", step=7)
+    manager._watch_gpu(job, {"gpu_temp": 70, "vram_used": 3.9e9})  # full once: not yet
+    assert job.status == "running" and not stop.exists()
+    manager._watch_gpu(job, {"gpu_temp": 70, "vram_used": 3.95e9})
+    assert job.status == "stopping" and job.auto_stop == {"reason": "vram_full", "value": 98.8, "step": 7}
+    assert stop.read_text() == "vram_full"
+    job2 = service.TrainJob(ai_id="a", ai_name="A", run="run-002", stage="train", step=3)
+    manager._full_reads = 0
+    manager._watch_gpu(job2, {"gpu_temp": 90, "vram_used": 1e9})
+    assert job2.auto_stop["reason"] == "gpu_hot"
+    manager.limits = {"gpu_temp": 0, "vram_pct": 0}  # off
+    job3 = service.TrainJob(ai_id="a", ai_name="A", run="run-003", stage="train")
+    manager._watch_gpu(job3, {"gpu_temp": 99, "vram_used": 4e9})
+    assert job3.status == "running"

@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .common import detect_response_markers, emit, fail, inside, load_ai, native_bf16, write_json
+from .common import Watchdog, detect_response_markers, emit, fail, inside, load_ai, native_bf16, write_json
 from .doctor import versions
 
 TARGET_MODULES = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -256,9 +256,17 @@ def main(argv: list[str] | None = None) -> None:  # pragma: no cover - needs a C
     has_val = "validation" in data
     best_on = has_val and cfg.save_steps == cfg.eval_steps
 
+    watch = Watchdog()
+
     class Progress(TrainerCallback):
         def on_log(self, args, state, control, logs=None, **kw):  # noqa: ANN001
             emit("log", **log_fields(state, logs, torch.cuda.max_memory_reserved(), time.time() - started))
+            problem = watch.check(logs)
+            if problem:  # stop as the app's Stop does: save, then end (on_step_end sees the file)
+                paths["stop"].write_text(problem[0], encoding="utf-8")
+                emit("auto_stop", reason=problem[0], value=problem[1], step=state.global_step)
+                control.should_save = True
+                control.should_training_stop = True
 
         def on_save(self, args, state, control, **kw):  # noqa: ANN001
             best = best_checkpoint(state.best_model_checkpoint, state.best_metric) if best_on else None

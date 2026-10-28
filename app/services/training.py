@@ -129,6 +129,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 # experiment log: what to compare between runs, and the user's note
                 "best": (result or {}).get("best"),
                 "early_stopped": bool((result or {}).get("early_stopped")),
+                "auto_stop": (job or {}).get("auto_stop"),
                 "method": config.get("method", "sft"),
                 "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
                 "data": _data_counts((result or {}).get("dataset_card")),
@@ -357,6 +358,8 @@ class TrainJob:
     log: list[str] = field(default_factory=list)
     # the validation loss stopped improving and the run ended early (EARLY_STOP_PATIENCE)
     early_stopped: bool = False
+    # stopped by the run's watchdog: {"reason": nan_loss | grad_spike | gpu_hot | vram_full, "value", "step"}
+    auto_stop: dict[str, Any] | None = None
     history: list[dict[str, float]] = field(default_factory=list)  # {step, loss?, eval_loss?} for the chart
     started_at: str = field(default_factory=lambda: now().isoformat())
     finished_at: str | None = None
@@ -379,6 +382,11 @@ class TrainingManager:
         self._task: asyncio.Task | None = None
         self._proc: asyncio.subprocess.Process | None = None
         self._stop_file: Path | None = None
+        # the graphics card limits a run is stopped at (Settings; 0 = off): °C held for HOT_SECONDS,
+        # and the share of its memory in use
+        self.limits = {"gpu_temp": 85, "vram_pct": 97}
+        self._hot_since: float | None = None
+        self._full_reads = 0
 
     def busy(self) -> bool:
         return self.job is not None and self.job.status in ("running", "stopping")
@@ -424,6 +432,7 @@ class TrainingManager:
             run = next_run(folder)
             earlier = None
         self.job = TrainJob(ai_id=profile.id, ai_name=profile.name, run=run)
+        self._hot_since, self._full_reads = None, 0
         if isinstance(earlier, list):
             self.job.history = [p for p in earlier if isinstance(p, dict)][-HISTORY_MAX:]
         if params.resume_run:  # the checkpoints the stopped run had saved
@@ -431,6 +440,28 @@ class TrainingManager:
             self.job.checkpoints = [s for s in saved if isinstance(s, int)] if isinstance(saved, list) else []
         self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
         return self.job
+
+    def _watch_gpu(self, job: TrainJob, gpu: dict[str, float]) -> None:
+        """Stop the run (save, then end, like Stop) when the card stays too hot or its memory is
+        all but full: it would slow down hard, or crash and lose everything since the last save."""
+        reason = value = None
+        temp, limit = gpu.get("gpu_temp"), self.limits.get("gpu_temp") or 0
+        if limit and temp is not None and temp >= limit:
+            self._hot_since = self._hot_since or time.monotonic()
+            if time.monotonic() - self._hot_since >= HOT_SECONDS:
+                reason, value = "gpu_hot", temp
+        else:
+            self._hot_since = None
+        used, pct = gpu.get("vram_used"), self.limits.get("vram_pct") or 0
+        total = _vram_total()
+        if pct and used is not None and total:
+            self._full_reads = self._full_reads + 1 if used / total * 100 >= pct else 0
+            if self._full_reads >= FULL_READS:
+                reason, value = "vram_full", round(used / total * 100, 1)
+        if reason and job.status == "running" and self._stop_file:
+            self._stop_file.write_text(reason, encoding="utf-8")
+            job.auto_stop = {"reason": reason, "value": value, "step": job.step}
+            job.status = "stopping"
 
     def stop(self) -> TrainJob | None:
         job = self.job
@@ -644,6 +675,8 @@ class TrainingManager:
                 if "loss" in event and time.monotonic() - gpu_read >= GPU_SAMPLE_SECONDS:
                     gpu_read = time.monotonic()
                     gpu = await asyncio.to_thread(gpu_sample)  # NVML: a few ms, off the event loop
+                    if gpu and job.stage == "train":
+                        self._watch_gpu(job, gpu)
                 job.history = add_point(job.history, event, gpu)
             elif kind == "checkpoint" and isinstance(event.get("step"), int):
                 job.checkpoints = sorted({*job.checkpoints, event["step"]})
@@ -652,6 +685,9 @@ class TrainingManager:
                     job.best_step = best["step"]
             elif kind == "early_stopped":
                 job.early_stopped = True
+            elif kind == "auto_stop":
+                job.auto_stop = {k: event.get(k) for k in ("reason", "value", "step")}
+                job.status = "stopping"
             elif kind == "error":
                 error = event
             if kind == want:
@@ -706,6 +742,18 @@ def add_point(
     if len(out) > HISTORY_MAX:
         out = [p for i, p in enumerate(out) if i % 2 == 0 or "eval_loss" in p or i == len(out) - 1]
     return out
+
+
+HOT_SECONDS = 60  # the card above the temperature limit this long stops a run
+FULL_READS = 2  # readings in a row with the memory above its limit
+
+
+def _vram_total() -> float | None:
+    from .. import system
+
+    info = system.gpu_info()
+    total = info.get("vram_total_bytes") if info.get("status") == "ok" else None
+    return float(total) if isinstance(total, (int, float)) and total > 0 else None
 
 
 def gpu_sample() -> dict[str, float] | None:

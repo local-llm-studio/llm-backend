@@ -83,3 +83,34 @@ def detect_response_markers(rendered: str) -> tuple[str, dict[str, str]] | None:
         if parts["instruction_part"] in rendered and parts["response_part"] in rendered:
             return family, dict(parts)
     return None
+
+
+class Watchdog:
+    """Stops a run that has gone wrong, from its logged numbers: a loss that is not a number (the
+    weights are broken from here on), or a gradient norm far above its usual size (the update
+    jumped; what follows is usually lost). The app watches the graphics card's memory and heat."""
+
+    SPIKE = 10.0  # times the median gradient norm so far
+    WARM = 10  # logged steps before spikes are judged (the first ones are large anyway)
+
+    def __init__(self) -> None:
+        self.norms: list[float] = []
+
+    def check(self, logs: dict[str, Any] | None) -> tuple[str, float] | None:
+        import math
+
+        logs = logs or {}
+        loss = logs.get("loss")
+        if isinstance(loss, (int, float)) and not math.isfinite(loss):
+            return "nan_loss", float(loss)
+        norm = logs.get("grad_norm")
+        if not isinstance(norm, (int, float)):
+            return None
+        if not math.isfinite(norm):
+            return "nan_loss", float(norm)
+        if len(self.norms) >= self.WARM:
+            usual = sorted(self.norms)[len(self.norms) // 2]
+            if usual > 0 and norm > self.SPIKE * usual:
+                return "grad_spike", round(float(norm), 4)
+        self.norms.append(float(norm))
+        return None
