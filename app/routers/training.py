@@ -160,6 +160,10 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
     low = next((r for r in risks if r["code"] == "LOW_DISK" and r["level"] == "high"), None)
     if low:
         raise AppError("TRAINING_DISK_LOW", 409, **low["params"])  # never "start anyway"
+    blind = next((r for r in risks if r["code"] == "NO_VALIDATION"), None)
+    if blind and blind["params"].get("records") and body.method == "sft" and not body.resume_run:
+        # a run with no validation part cannot show whether it learns or only memorizes
+        raise AppError("TRAINING_NO_VALIDATION", 409, **blind["params"])
     if risks and not body.confirm_risks:
         raise AppError("TRAINING_RISKS_UNCONFIRMED", 409, codes=[r["code"] for r in risks])
     values = settings_router.read_all(session)

@@ -91,8 +91,9 @@ def _ai_with_data(client):
     ai = client.post(
         "/api/myai", json={"name": "Lao", "method": "finetune", "base_provider": "lmstudio", "base_model": "qwen3-4b"}
     ).json()
-    msgs = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
-    client.post(f"/api/myai/{ai['id']}/dataset/records", json=msgs)
+    for q in ("q1", "q2", "q3"):  # three: enough for a validation part (a run never starts without one)
+        msgs = {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": "a"}]}
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json=msgs)
     return ai
 
 
@@ -381,12 +382,20 @@ def test_unloading_before_training_also_stops_the_apps_voice_engine_and_whisper(
 
 
 def test_risks_are_shown_and_must_be_confirmed(client, fake_env):
-    ai = _ai_with_data(client)  # one conversation
+    ai = _ai_with_data(client)  # three conversations
     body = {k: v for k, v in BODY.items() if k != "confirm_risks"}
     check = client.post(f"/api/myai/{ai['id']}/train/check", json=body).json()
-    assert check["records"] == 1 and {r["code"] for r in check["risks"]} >= {"FEW_RECORDS", "NO_VALIDATION"}
+    assert check["records"] == 3 and "FEW_RECORDS" in {r["code"] for r in check["risks"]}
     refused = client.post(f"/api/myai/{ai['id']}/train", json=body).json()["error"]
     assert refused["code"] == "TRAINING_RISKS_UNCONFIRMED" and "FEW_RECORDS" in refused["params"]["codes"]
+    # with too few conversations for a validation part a run never starts, not even "anyway"
+    client.delete(f"/api/myai/{ai['id']}/dataset/files/collected.jsonl")
+    msgs = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
+    client.post(f"/api/myai/{ai['id']}/dataset/records", json=msgs)
+    check = client.post(f"/api/myai/{ai['id']}/train/check", json=body).json()
+    assert {"FEW_RECORDS", "NO_VALIDATION"} <= {r["code"] for r in check["risks"]}
+    blind = client.post(f"/api/myai/{ai['id']}/train", json=BODY).json()["error"]
+    assert blind["code"] == "TRAINING_NO_VALIDATION" and blind["params"]["records"] == 1
     # the thresholds are settings
     assert client.patch("/api/settings", json={"training.min_records": 10}).status_code == 200
     assert client.patch("/api/settings", json={"training.min_records": 7}).json()["error"]["code"] == "INVALID_SETTING"

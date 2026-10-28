@@ -333,4 +333,5 @@ async def test_quick_test_flags_another_language_and_made_up_words():
     assert (await ask("Hello, who are you?"))["problems"] == ["wrong_language"]
     assert (await ask("ຂ້າພະເຈົ້າເປັນຜູ້ຊ່ວຍ Educación ແລະ Autónoma ສຳລັບທຸກຄົນ"))["problems"] == ["mixed"]
     assert (await ask("ຮັກສາ 保存 ສຸຂະພາບ"))["problems"] == ["mixed"]
-    assert (await ask("ใช้การเรียนรู้เชิงลึก (Deep Learning)", q="ทำไม AI จึงเก่ง"))["problems"] == []  # asked in Thai, English terms are fine
+    # asked in Thai: an answer in Thai with English terms is fine
+    assert (await ask("ใช้การเรียนรู้เชิงลึก (Deep Learning)", q="ทำไม AI จึงเก่ง"))["problems"] == []

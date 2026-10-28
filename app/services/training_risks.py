@@ -58,7 +58,8 @@ def assess(
         level = "high" if seen > max_passes else "warn"
         risks.append({"code": "MANY_PASSES", "level": level, "params": {"passes": seen, "steps": steps}})
     if split["val"] == 0:
-        risks.append({"code": "NO_VALIDATION", "level": "warn", "params": {"records": records}})
+        # never "start anyway" (routers/training.py): without validation nothing shows memorizing
+        risks.append({"code": "NO_VALIDATION", "level": "high", "params": {"records": records}})
     if THINKING.search(base_model):
         risks.append({"code": "THINKING_BASE", "level": "warn", "params": {"base": base_model}})
     if from_run_loss is not None and from_run_loss < MEMORIZED_LOSS:

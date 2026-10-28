@@ -92,7 +92,7 @@ def test_suggested_settings_follow_the_data_and_the_card(client, fake_env):
     assert training_machine.suggest(5000, [50_000], 4.0)["max_seq_length"] == 1024  # capped by a small card
     ai = _ai_with_data(client)
     check = client.post(f"/api/myai/{ai['id']}/train/check", json=BODY).json()
-    assert check["suggested"]["epochs"] == 3.0 and check["suggested"]["basis"]["records"] == 1
+    assert check["suggested"]["epochs"] == 3.0 and check["suggested"]["basis"]["records"] == 3
 
 
 def test_best_checkpoint_is_read_from_the_trainer():

@@ -23,7 +23,7 @@ def test_the_run_that_memorized_two_conversations_is_high_risk():
     assert codes(result) == {
         "FEW_RECORDS": "high",
         "MANY_PASSES": "high",
-        "NO_VALIDATION": "warn",
+        "NO_VALIDATION": "high",
         "THINKING_BASE": "warn",
         "FROM_MEMORIZED": "high",
     }
