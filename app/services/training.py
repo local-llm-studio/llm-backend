@@ -34,7 +34,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]  # llm-backend
 RUN = re.compile(r"^run-(\d{3,})$")
 # A Hugging Face repository id, the only thing the user types that reaches the training script
 HF_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}/[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
-LOG_TAIL = 40
+LOG_TAIL = 200  # lines of the scripts' own output kept (warnings, tracebacks): the log can be filtered
 REGISTER_RETRY_SECONDS = 5  # LM Studio lists a new model file after a moment: wait between tries
 HISTORY_MAX = 600  # loss points kept for the chart; older train points are thinned past this
 EARLY_STOP_PATIENCE = 3  # evaluations in a row without a lower validation loss
