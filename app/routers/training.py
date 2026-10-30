@@ -157,6 +157,51 @@ def check(ai_id: str, body: TrainBody, session: SessionDep) -> dict:
 
 @router.post("/api/myai/{ai_id}/train")
 async def start(ai_id: str, body: TrainBody, request: Request, session: SessionDep) -> dict:
+    return _begin(ai_id, body, request, session).to_dict()
+
+
+class CompareBody(BaseModel):
+    train: TrainBody
+    # the other base models, trained one after another on the same data with the same settings
+    others: list[str] = Field(min_length=1, max_length=2)
+
+
+@router.post("/api/myai/{ai_id}/train/compare")
+async def start_compare(ai_id: str, body: CompareBody, request: Request, session: SessionDep) -> dict:
+    """The same data and settings on two or three base models, one run after another (each with
+    its quick test), to see which base suits this AI. Stopping a run by hand drops the rest."""
+    from ..models import new_id
+
+    if body.train.resume_run or body.train.from_run or body.train.method != "sft":
+        raise AppError("TRAINING_INVALID", field="compare")
+    for base in body.others:
+        if not service.HF_REPO.fullmatch(base) or base == body.train.base_model:
+            raise AppError("TRAINING_INVALID", field="others")
+    group = new_id()
+    manager = _manager(request)
+    rest = [body.train.model_copy(update={"base_model": b, "confirm_risks": True}) for b in body.others]
+
+    def queued(train: TrainBody):  # noqa: ANN202
+        def begin() -> service.TrainJob:
+            from ..db import get_engine
+
+            with Session(get_engine()) as s:
+                job = _begin(ai_id, train, request, s, compare_group=group)
+            job.queued = [t.base_model for t in rest[rest.index(train) + 1 :]]
+            return job
+
+        return begin
+
+    job = _begin(ai_id, body.train, request, session, compare_group=group)
+    manager.queue = [queued(t) for t in rest]
+    job.queued = [t.base_model for t in rest]
+    return job.to_dict()
+
+
+def _begin(
+    ai_id: str, body: TrainBody, request: Request, session: Session, compare_group: str | None = None
+) -> service.TrainJob:
+    """Check the run's risks and start it (with the quick test at its end)."""
     profile = _profile(session, ai_id)
     risks = _risks(session, profile, body)["risks"]
     low = next((r for r in risks if r["code"] == "LOW_DISK" and r["level"] == "high"), None)
@@ -182,9 +227,24 @@ async def start(ai_id: str, body: TrainBody, request: Request, session: SessionD
         **body.model_dump(exclude={"confirm_risks"}),
         responses_only=training_catalog.responses_only(body.base_model),
         lao_normalize=bool(values["training.lao_normalize"]),
+        compare_group=compare_group,
     )
-    job = _manager(request).start(profile, service.train_python(values), params, inputs, exclude, unload, register)
-    return job.to_dict()
+
+    async def after(run: str) -> None:
+        # the quick test of the version just made: five questions, kept in the run's folder
+        from ..db import get_engine
+        from ..services import quick_test as quick
+
+        with Session(get_engine()) as s:
+            result = await quick.run(s, _profile(s, ai_id), run, request.app.state.llama)
+        result["at"] = now().isoformat()
+        (Path(profile.folder) / "training" / run / "quick-test.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+
+    return _manager(request).start(
+        profile, service.train_python(values), params, inputs, exclude, unload, register, after
+    )
 
 
 @router.post("/api/myai/{ai_id}/runs/{run}/export")

@@ -135,6 +135,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "data": _data_counts((result or {}).get("dataset_card")),
                 "note": _read_note(run_dir),
                 "quick_test": quick_summary(run_dir),
+                "compare_group": config.get("compare_group"),
                 "snapshot": config.get("data_snapshot"),
                 "near_duplicates": ((result or {}).get("dataset_card") or {}).get("near_duplicates"),
                 "lao_normalized": ((result or {}).get("dataset_card") or {}).get("lao_normalized"),
@@ -331,6 +332,8 @@ class TrainParams:
     lao_normalize: bool = True
     # stop when the validation loss has not improved for 3 evaluations in a row (SFT only)
     early_stop: bool = True
+    # runs started together on several base models (the same data and settings), to compare
+    compare_group: str | None = None
     # SFT: ask a few questions at every checkpoint (training/<run>/samples.jsonl); slower, off by default
     samples: bool = False
     # only export (and register) this finished run again: its training ended but the export failed
@@ -418,6 +421,8 @@ class TrainJob:
     log: list[str] = field(default_factory=list)
     # the validation loss stopped improving and the run ended early (EARLY_STOP_PATIENCE)
     early_stopped: bool = False
+    # base models still to train after this run (a comparison of base models)
+    queued: list[str] = field(default_factory=list)
     # asked to end at its next checkpoint ("Stop at the next checkpoint")
     stop_at_checkpoint: bool = False
     # stopped by the run's watchdog: {"reason": nan_loss | grad_spike | gpu_hot | vram_full, "value", "step"}
@@ -445,6 +450,8 @@ class TrainingManager:
         self._proc: asyncio.subprocess.Process | None = None
         self._stop_file: Path | None = None
         self._folder: Path | None = None
+        # runs waiting for this one (base models compared): each starts the next job when called
+        self.queue: list[Any] = []
         # the graphics card limits a run is stopped at (Settings; 0 = off): °C held for HOT_SECONDS,
         # and the share of its memory in use
         self.limits = {"gpu_temp": 85, "vram_pct": 97}
@@ -463,6 +470,7 @@ class TrainingManager:
         exclude: Path | None,
         unload,
         register,
+        after=None,
     ) -> TrainJob:  # noqa: ANN001
         if self.busy():
             raise AppError("TRAINING_BUSY", 409)
@@ -501,7 +509,9 @@ class TrainingManager:
         if params.resume_run:  # the checkpoints the stopped run had saved
             saved = (_read_json(folder / "training" / run / "job.json") or {}).get("checkpoints")
             self.job.checkpoints = [s for s in saved if isinstance(s, int)] if isinstance(saved, list) else []
-        self._task = asyncio.create_task(self._run(self.job, folder, python, params, inputs, exclude, unload, register))
+        self._task = asyncio.create_task(
+            self._run(self.job, folder, python, params, inputs, exclude, unload, register, after)
+        )
         return self.job
 
     def _watch_gpu(self, job: TrainJob, gpu: dict[str, float]) -> None:
@@ -574,6 +584,7 @@ class TrainingManager:
         exclude: Path | None,
         unload,
         register,
+        after=None,
     ) -> None:  # noqa: ANN001
         run_dir = folder / "training" / job.run
         self._folder = folder  # the drive whose free space the charts follow
@@ -628,6 +639,8 @@ class TrainingManager:
                     config["general_mix"] = p.general_mix if p.method == "sft" else 0.0
                     if p.method == "sft" and p.early_stop:
                         config["early_stop_patience"] = EARLY_STOP_PATIENCE
+                    if p.compare_group:
+                        config["compare_group"] = p.compare_group
                     if p.method == "sft" and p.samples:
                         from .quick_test import GENERAL, questions
 
@@ -692,6 +705,14 @@ class TrainingManager:
                         job.warning_params = e.params
                         break
                     await asyncio.sleep(REGISTER_RETRY_SECONDS)
+            if job.registered and after is not None:
+                # the quick test, here so a queued run cannot take the card first; a failure only warns
+                job.stage = "test"
+                try:
+                    await after(job.run)
+                except Exception as e:  # noqa: BLE001 - the run itself is done
+                    log.warning("Quick test after training failed: %s", e)
+                    job.warning = job.warning or "QUICK_TEST_FAILED"
             job.status = "finished"
         except JobFailed as e:
             job.status = "stopped" if job.status == "stopping" else "failed"
@@ -714,6 +735,20 @@ class TrainingManager:
                     )
                 except OSError:
                     pass
+            self._next(job)
+
+    def _next(self, job: TrainJob) -> None:
+        """The next queued run (base models compared); stopping by hand drops the rest."""
+        if job.status == "stopped" and not job.auto_stop:
+            self.queue.clear()
+            return
+        if self.queue:
+            begin = self.queue.pop(0)
+            try:
+                begin()
+            except AppError as e:
+                log.warning("The next queued run could not start: %s", e.code)
+                self.queue.clear()
 
     async def _script(self, job: TrainJob, python: Path, args: list[str], want: str) -> dict[str, Any] | None:
         """Run `python -m <args>` from llm-backend and follow its JSON lines. Returns the event of

@@ -569,3 +569,38 @@ def test_a_runs_answers_at_each_checkpoint_are_listed(client, fake_env):
     (run_dir / "samples.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
     assert client.get(f"/api/myai/{ai['id']}/runs/run-001/samples").json() == rows
     assert client.get(f"/api/myai/{ai['id']}/runs/run-002/samples").json() == []
+
+
+@respx.mock
+def test_two_base_models_are_trained_one_after_the_other_to_compare(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": []})
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    body = {"train": BODY, "others": ["unsloth/gemma-3-1b-it"]}
+    job = client.post(f"/api/myai/{ai['id']}/train/compare", json=body).json()
+    assert job["run"] == "run-001" and job["queued"] == ["unsloth/gemma-3-1b-it"]
+    end = time.time() + 30
+    runs: list = []
+    while time.time() < end:
+        runs = client.get(f"/api/myai/{ai['id']}/runs").json()
+        if len(runs) == 2 and all(r["status"] == "finished" for r in runs):
+            break
+        time.sleep(0.1)
+    by_run = {r["run"]: r for r in runs}
+    assert by_run["run-001"]["base_model"] == BODY["base_model"]
+    assert by_run["run-002"]["base_model"] == "unsloth/gemma-3-1b-it"
+    assert by_run["run-001"]["compare_group"] == by_run["run-002"]["compare_group"] is not None
+    # the same base twice, or DPO: refused
+    same = {"train": BODY, "others": [BODY["base_model"]]}
+    assert client.post(f"/api/myai/{ai['id']}/train/compare", json=same).json()["error"]["code"] == "TRAINING_INVALID"
+
+
+def test_stopping_a_compared_run_by_hand_drops_the_runs_waiting():
+    manager = service.TrainingManager()
+    started: list[int] = []
+    manager.queue = [lambda: started.append(1), lambda: started.append(2)]
+    job = service.TrainJob(ai_id="a", ai_name="A", run="run-001", status="failed")
+    manager._next(job)  # a failed run (say, too big for the card): the next base still runs
+    assert started == [1] and len(manager.queue) == 1
+    manager._next(service.TrainJob(ai_id="a", ai_name="A", run="run-002", status="stopped"))
+    assert started == [1] and manager.queue == []
