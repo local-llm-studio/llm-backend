@@ -182,6 +182,60 @@ async def test_drafts_skip_known_and_test_questions_and_wait_for_review(tmp_path
     assert [d["question"] for d in teacher_data.read_drafts(tmp_path)] == ["New one 3"]
 
 
+def _source(tmp_path, rows):
+    path = tmp_path / "datasets" / "source" / "manual.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    msgs = lambda q, a: {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}]}  # noqa: E731
+    lines = [json.dumps({**msgs(q, a), "meta": {"source_kind": "human"}}, ensure_ascii=False) for q, a in rows]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+async def test_thai_answers_are_translated_into_lao_drafts_that_replace_their_row(tmp_path):
+    path = _source(tmp_path, [("ສະບາຍດີ", "ສະບາຍດີ ທ່ານ"), ("AI คืออะไร", "AI คือปัญญาประดิษฐ์")])
+    translated = json.dumps({"question": "AI ແມ່ນຫຍັງ", "answer": "AI ແມ່ນປັນຍາປະດິດ"}, ensure_ascii=False)
+    teacher = Teacher([f"Here it is: {translated}"])
+    t = teacher_data.TeacherData()
+    job = t.start_rework("ai1", tmp_path, None, teacher, "big", "translate", "manual.jsonl", "lo", 20)
+    assert job.count == 1  # only the row whose answer is not in Lao
+    await _drain(t)
+    assert job.state == "done" and "Lao" in teacher.prompts[0] and "AI คือปัญญาประดิษฐ์" in teacher.prompts[0]
+    [draft] = teacher_data.read_drafts(tmp_path)
+    assert draft["question"] == "AI ແມ່ນຫຍັງ" and draft["meta"]["replaces"]["line"] == 2
+    assert "AI คือ" in path.read_text(encoding="utf-8")  # nothing changes before it is accepted
+    teacher_data.accept(tmp_path, draft["id"], None, None)
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2 and rows[1]["messages"][1]["content"] == "AI ແມ່ນປັນຍາປະດິດ"
+    assert rows[1]["meta"]["source_kind"] == "teacher" and rows[1]["meta"]["mode"] == "translate"
+    assert "replaces" not in rows[1]["meta"]
+    # every answer in Lao now: nothing left to translate
+    with pytest.raises(AppError) as e:
+        t.start_rework("ai1", tmp_path, None, Teacher([]), "big", "translate", "manual.jsonl", "lo", 20)
+    assert e.value.code == "REWORK_NO_ROWS"
+    # a row that changed since its draft was made is not overwritten
+    from app.services import data_rework
+
+    stale = [{"role": "user", "content": "AI คืออะไร"}, {"role": "assistant", "content": "AI คือปัญญาประดิษฐ์"}]
+    with pytest.raises(AppError) as e:
+        data_rework.replace_row(tmp_path, "manual.jsonl", 2, stale, {"messages": []})
+    assert e.value.code == "DATASET_ROW_CHANGED"
+
+
+async def test_questions_are_rephrased_into_new_rows_with_the_same_answer(tmp_path):
+    _source(tmp_path, [("ລາຄາເທົ່າໃດ", "100 ກີບ")])
+    teacher = Teacher([json.dumps(["ລາຄາເທົ່າໃດ", "ລາຄາຈັກກີບ", "ລາຄາແມ່ນເທົ່າໃດ"], ensure_ascii=False)])
+    t = teacher_data.TeacherData()
+    job = t.start_rework("ai1", tmp_path, None, teacher, "big", "rephrase", "manual.jsonl", "lo", 20)
+    await _drain(t)
+    drafts = teacher_data.read_drafts(tmp_path)
+    assert job.dropped == 1  # the question itself is not a new row
+    assert [d["question"] for d in drafts] == ["ລາຄາຈັກກີບ", "ລາຄາແມ່ນເທົ່າໃດ"]
+    assert all(d["answer"] == "100 ກີບ" and "replaces" not in d["meta"] for d in drafts)
+    teacher_data.accept_all(tmp_path)
+    added = (tmp_path / "datasets/source/generated.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(added) == 2
+
+
 async def test_a_teacher_that_writes_nothing_usable_fails_clearly(tmp_path):
     t = teacher_data.TeacherData()
     job = t.start("ai1", tmp_path, None, Teacher(["sorry", "no", "still no"]), "m", "topic", 5, "en")

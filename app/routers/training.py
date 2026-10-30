@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -559,6 +559,15 @@ class GenerateBody(BaseModel):
     language: str = "lo"
 
 
+class ReworkBody(BaseModel):
+    provider: str = Field(max_length=20)
+    model: str = Field(min_length=1, max_length=300)
+    mode: Literal["translate", "rephrase"]
+    file: str = Field(min_length=1, max_length=100)  # a source file of the AI
+    target: Literal["lo", "th", "en"] = "lo"  # translate: into this language
+    limit: int = Field(default=20, ge=1, le=50)
+
+
 class AcceptBody(BaseModel):
     question: str | None = Field(default=None, max_length=4000)
     answer: str | None = Field(default=None, max_length=20000)
@@ -586,6 +595,19 @@ async def generate_drafts(ai_id: str, body: GenerateBody, request: Request, sess
     exclude = myai_service.write_eval_exclude(session, profile)
     job = _teacher(request).start(
         ai_id, Path(profile.folder), exclude, provider, body.model, body.topic, body.count, body.language
+    )
+    return {"drafts": teacher_data.read_drafts(Path(profile.folder)), "job": job.to_dict()}
+
+
+@router.post("/api/myai/{ai_id}/drafts/rework")
+async def rework_drafts(ai_id: str, body: ReworkBody, request: Request, session: SessionDep) -> dict:
+    """The teacher translates rows of a source file (answers in another language) or rephrases
+    their questions, as drafts to read before they count."""
+    profile = _profile(session, ai_id)
+    provider = get_provider(body.provider, session)
+    exclude = myai_service.write_eval_exclude(session, profile)
+    job = _teacher(request).start_rework(
+        ai_id, Path(profile.folder), exclude, provider, body.model, body.mode, body.file, body.target, body.limit
     )
     return {"drafts": teacher_data.read_drafts(Path(profile.folder)), "job": job.to_dict()}
 

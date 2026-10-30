@@ -158,6 +158,8 @@ class GenerateJob:
     dropped: int = 0  # duplicates of known questions
     error: str | None = None
     started_at: str = field(default_factory=lambda: now().isoformat())
+    # generate (from a topic), translate or rephrase (rows of a source file: data_rework)
+    mode: str = "generate"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -193,6 +195,54 @@ class TeacherData:
         self.job = GenerateJob(ai_id, topic, count, language, f"{provider.name}:{model}")
         self._task = asyncio.create_task(self._run(self.job, folder, exclude, provider, model))
         return self.job
+
+    def start_rework(self, ai_id: str, folder: Path, exclude: Path | None, provider, model: str, mode: str,
+                     file: str, target: str, limit: int) -> GenerateJob:  # fmt: skip
+        """Translate or rephrase rows of a source file into drafts (data_rework)."""
+        from . import data_rework
+
+        if self.busy():
+            raise AppError("GENERATE_BUSY", 409)
+        if mode not in data_rework.MODES or target not in data_rework.LANG_NAMES:
+            raise AppError("GENERATE_INVALID", field="mode")
+        rows = data_rework.pick(data_rework.source_rows(folder, file), mode, target, limit)
+        if not rows:
+            raise AppError("REWORK_NO_ROWS", 409, file=file)
+        self.job = GenerateJob(ai_id, file, len(rows), target, f"{provider.name}:{model}", mode=mode)
+        self._task = asyncio.create_task(self._rework(self.job, folder, exclude, provider, model, file, rows))
+        return self.job
+
+    async def _rework(self, job: GenerateJob, folder: Path, exclude: Path | None, provider, model: str, file: str,
+                      rows: list) -> None:  # fmt: skip
+        from . import data_rework
+
+        try:
+            seen = known_questions(folder, exclude)
+            for line, messages in rows:
+                pairs = await data_rework.rework_row(provider, model, job.mode, job.language, messages)
+                drafts = read_drafts(folder)
+                for pair in pairs:
+                    if job.mode == "rephrase":  # new rows: no question twice
+                        key = norm(pair["question"])
+                        if not key or key in seen:
+                            job.dropped += 1
+                            continue
+                        seen.add(key)
+                    meta = {"source_kind": "teacher", "source_model": job.teacher, "mode": job.mode,
+                            "language": job.language, "created_at": now().isoformat()}  # fmt: skip
+                    if job.mode == "translate":  # accepted, it takes the place of this row
+                        meta["replaces"] = {"file": file, "line": line, "original": messages}
+                    drafts.append({"id": new_id(), **pair, "meta": meta})
+                write_drafts(folder, drafts)
+                job.made += 1  # rows done
+            job.state = "done"
+        except asyncio.CancelledError:
+            job.state = "cancelled"
+        except AppError as e:
+            job.state, job.error = "failed", e.code
+        except Exception as e:  # noqa: BLE001 - the model or the network: say so
+            log.warning("Reworking training data failed: %s", e)
+            job.state, job.error = "failed", "GENERATE_FAILED"
 
     def cancel(self) -> None:
         if self.busy() and self._task:
@@ -262,10 +312,21 @@ def accept(folder: Path, draft_id: str, question: str | None, answer: str | None
         "edited": (q, a) != (draft["question"], draft["answer"]),
     }
     record = {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": a}], "meta": meta}
-    path = folder / "datasets" / "source" / "generated.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    replaces = meta.pop("replaces", None)
+    if isinstance(replaces, dict):
+        # a translation: it takes the place of its row (kept as it was when the row changed since)
+        from .data_rework import replace_row
+
+        original = replaces.get("original") or []
+        # the row's system prompt (if any) stays in front of the translated question and answer
+        system = [m for m in original if m.get("role") == "system"]
+        replace_row(folder, str(replaces.get("file")), int(replaces.get("line") or 0), original,
+                    {**record, "messages": [*system, *record["messages"]]})  # fmt: skip
+    else:
+        path = folder / "datasets" / "source" / "generated.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
     write_drafts(folder, [d for d in drafts if d.get("id") != draft_id])
     return record
 
