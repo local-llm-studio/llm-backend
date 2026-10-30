@@ -309,7 +309,9 @@ def test_the_general_set_is_made_once_and_never_trained_on(client):
         first = forgetting.ensure_set(s)
         again = forgetting.ensure_set(s)
         items = s.exec(select(EvalItem).where(EvalItem.set_id == first.id)).all()
-    assert first.id == again.id and len(items) == len(forgetting.STARTER)
+    assert first.id == again.id and len(items) == len(forgetting.STARTER) + len(forgetting.EXTRA)
+    langs = [i.language for i in items]
+    assert langs.count("lo") > len(items) / 2  # most of it in Lao
     assert {json.loads(i.tags)[0] for i in items} >= {"math", "instructions", "knowledge", "lao", "thai", "english"}
     ai = _ai_with_data(client)
     with Session(get_engine()) as s:
@@ -660,3 +662,26 @@ def test_all_drafts_accepted_or_rejected_at_once(tmp_path):
     teacher_data.write_drafts(tmp_path, drafts)
     assert teacher_data.reject_all(tmp_path) == 3 and teacher_data.read_drafts(tmp_path) == []
     assert len((tmp_path / "datasets/source/generated.jsonl").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_a_general_set_made_before_the_extra_questions_gets_them_once(client):
+    from sqlmodel import Session, select
+
+    from app.db import get_engine
+
+    with Session(get_engine()) as s:
+        old = forgetting.EvalSet(name=forgetting.SET_NAME)
+        s.add(old)
+        s.flush()
+        for i, item in enumerate(forgetting.STARTER):
+            s.add(forgetting._item(old.id, i, item))
+        s.commit()
+        forgetting.ensure_set(s)
+        count = len(s.exec(select(EvalItem).where(EvalItem.set_id == old.id)).all())
+        assert count == len(forgetting.STARTER) + len(forgetting.EXTRA)
+        # one extra question deleted by the user: not added back
+        gone = s.exec(select(EvalItem).where(EvalItem.prompt == forgetting.EXTRA[0]["prompt"])).first()
+        s.delete(gone)
+        s.commit()
+        forgetting.ensure_set(s)
+        assert len(s.exec(select(EvalItem).where(EvalItem.set_id == old.id)).all()) == count - 1
