@@ -103,6 +103,14 @@ def _check(session: Session, body: ProfileBody, self_id: str | None = None) -> d
     return fields
 
 
+def _quick_test(session: Session, p: AIProfile) -> dict[str, Any] | None:
+    from ..services.training import quick_summary
+
+    trained = service.latest_trained(session, p.id)
+    run = str(json.loads(trained.config_json or "{}").get("run") or "") if trained else ""
+    return quick_summary(Path(p.folder) / "training" / run) if RUN.fullmatch(run) else None
+
+
 def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict[str, Any]:
     last = service.latest(session, p.id)
     out: dict[str, Any] = {
@@ -128,6 +136,8 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
         "version": last.version if last else 0,
         "trained": service.latest_trained(session, p.id) is not None,
         "unusable_reason": service.unusable_reason(session, p),
+        # the quick test of the trained version chats use (its run), to warn before choosing it
+        "quick_test": _quick_test(session, p),
         "created_at": p.created_at.isoformat(),
         "updated_at": p.updated_at.isoformat(),
     }

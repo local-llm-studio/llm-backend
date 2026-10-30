@@ -134,7 +134,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "config": {k: config.get(k) for k in COMPARE_KEYS if k in config},
                 "data": _data_counts((result or {}).get("dataset_card")),
                 "note": _read_note(run_dir),
-                "quick_test": _quick_summary(run_dir),
+                "quick_test": quick_summary(run_dir),
                 "snapshot": config.get("data_snapshot"),
                 "near_duplicates": ((result or {}).get("dataset_card") or {}).get("near_duplicates"),
                 "lao_normalized": ((result or {}).get("dataset_card") or {}).get("lao_normalized"),
@@ -144,7 +144,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
     return out
 
 
-def _quick_summary(run_dir: Path) -> dict[str, Any] | None:
+def quick_summary(run_dir: Path) -> dict[str, Any] | None:
     """The last quick test of a run (quick_test.py): answers without a problem, loops, Lao answers."""
     result = _read_json(run_dir / "quick-test.json")
     if not result or not isinstance(result.get("answers"), list):

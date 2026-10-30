@@ -310,6 +310,8 @@ def test_a_quick_test_asks_five_questions_and_flags_loops(client, monkeypatch):
     assert looped["answer"] == "ສະບາຍດີ! ມື້ນີ້ ດີ!}{"  # cut back to one copy
     runs = client.get(f"/api/myai/{ai['id']}/runs").json()
     assert runs[0]["quick_test"]["good"] == 4 and runs[0]["quick_test"]["total"] == 5
+    # the AI itself carries the quick test of the version chats use (a warning before choosing it)
+    assert client.get("/api/myai").json()["items"][0]["quick_test"]["good"] == 4
 
 
 async def test_quick_test_flags_another_language_and_made_up_words():
