@@ -408,3 +408,20 @@ async def test_an_evaluation_answer_stuck_in_a_loop_is_cut_too():
     piece = "ດີ! ດີ! ສະບາຍດີ}{"
     text, _ms, _tps = await EvalRunner._answer(None, SlowProvider(["ແມ່ນ. "] + [piece] * 300), "m", "q")
     assert text == "ແມ່ນ. " + piece.strip()
+
+
+def test_the_chat_list_follows_the_newest_message_not_other_changes(client):
+    import time
+
+    from app.db import get_engine
+
+    first = client.post("/api/chats").json()["id"]
+    second = client.post("/api/chats").json()["id"]
+    with Session(get_engine()) as s:
+        s.add(Message(chat_id=first, role="user", content="newest"))
+        s.commit()
+    time.sleep(0.01)
+    client.patch(f"/api/chats/{second}", json={"title": "renamed"})  # a change, not a message
+    chats = client.get("/api/chats").json()
+    assert [c["id"] for c in chats][:2] == [first, second]
+    assert chats[0]["last_message_at"] >= chats[1]["last_message_at"]

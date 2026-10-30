@@ -10,6 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
 
@@ -134,9 +135,17 @@ def chat_detail(session: Session, chat: Chat) -> dict:
 def list_chats(session: SessionDep) -> list[dict]:
     # Compare runs have their own page.
     query = select(Chat).where(Chat.kind == "chat", col(Chat.temporary).is_(False))
-    chats = list(session.exec(query.order_by(col(Chat.pinned).desc(), col(Chat.updated_at).desc())))
+    chats = list(session.exec(query))
     tags = chat_tree.tags_by_chat(session)
-    return [chat_tree.chat_dict(c, tags.get(c.id)) for c in chats]
+    # by the newest message: settings changed or a voice chat made ready without a word said
+    # do not move a chat up the list (updated_at changes for those too)
+    last = dict(session.exec(select(Message.chat_id, func.max(Message.created_at)).group_by(Message.chat_id)).all())
+    out = []
+    for c in chats:
+        item = chat_tree.chat_dict(c, tags.get(c.id))
+        item["last_message_at"] = (last.get(c.id) or c.created_at).isoformat()
+        out.append(item)
+    return sorted(out, key=lambda i: (i["pinned"], i["last_message_at"]), reverse=True)
 
 
 @router.delete("/api/chats/{chat_id}")
