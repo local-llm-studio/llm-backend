@@ -132,6 +132,8 @@ DEFAULTS: dict[str, Any] = {
     "voice.wake_phrase": "Hey",
     # the language the wake phrase is said in: "auto" (Lao, Thai or English) or only that one
     "voice.wake_language": "auto",
+    # how readily the phrase wakes: loose (also "hi"), normal, strict (the phrase said on its own)
+    "voice.wake_sensitivity": "normal",
     # the dedicated chat the wake phrase talks in (made on first use; "" = none yet)
     "voice.wake_chat": "",
     # T-21: phone over home Wi-Fi; switched in Settings with /api/remote/start
@@ -167,6 +169,7 @@ CHOICES = {
     "myai.engine_device": {"gpu", "cpu"},
     "myai.engine_context": {2048, 4096, 8192, 16384, 32768},
     "voice.wake_language": {"auto", "lo", "th", "en"},
+    "voice.wake_sensitivity": {"loose", "normal", "strict"},
     "voice.idle_unload_minutes": {0, 5, 15, 60},  # 0 = never
     "voice.language": {"auto", "lo", "th", "en"},
     "voice.mic_mode": {"press", "always"},
