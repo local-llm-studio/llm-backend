@@ -10,6 +10,7 @@ from sqlmodel import col, select
 from ..errors import AppError
 from ..models import AIProfile, AIVersion, EvalResult, EvalRun
 from ..services import training as service
+from ..services import training_risks
 from .deps import SessionDep
 
 router = APIRouter()
@@ -27,8 +28,31 @@ def board_runs(session: SessionDep) -> list[dict]:
         names = _model_names(session, profile)
         for r in service.runs(folder):
             evaluation = _latest_eval(session, profile.eval_set_id, names.get(r["run"], set()))
-            out.append({**r, "ai_id": profile.id, "ai_name": profile.name, "eval": evaluation})
+            loss = (r.get("metrics") or {}).get("train_loss")
+            memorized = isinstance(loss, (int, float)) and loss < training_risks.MEMORIZED_LOSS
+            out.append({**r, "ai_id": profile.id, "ai_name": profile.name, "eval": evaluation, "memorized": memorized})
     return out
+
+
+@router.get("/api/board/runs/{ai_id}/{run}/answers")
+def board_answers(ai_id: str, run: str, session: SessionDep) -> dict:
+    """What the run answered: its quick test (each answer with its problems) and, when it was
+    asked at every checkpoint, the answers of its newest checkpoint."""
+    if not service.RUN.match(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    profile = session.get(AIProfile, ai_id)
+    if profile is None:
+        raise AppError("AI_NOT_FOUND", 404, ai_id=ai_id)
+    run_dir = Path(profile.folder) / "training" / run
+    try:
+        quick = json.loads((run_dir / "quick-test.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        quick = None
+    samples = service.samples(Path(profile.folder), run)
+    return {
+        "quick": quick.get("answers") if isinstance(quick, dict) else None,
+        "samples": samples[-1] if samples else None,
+    }
 
 
 def _model_names(session, profile: AIProfile) -> dict[str, set[str]]:

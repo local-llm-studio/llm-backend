@@ -143,3 +143,18 @@ def test_each_run_shows_its_newest_evaluation(client):
     ev = runs["run-001"]["eval"]
     assert (ev["answers"], ev["good"], ev["ok"], ev["bad"]) == (3, 2, 0, 1) and abs(ev["auto"] - 0.7) < 1e-9
     assert runs["run-002"]["eval"] is None
+
+
+def test_a_runs_answers_for_the_board(client):
+    eco = _create(client, name="Eco")
+    _run(eco, "run-001", [{"step": 1, "loss": 0.001}], result={"status": "finished", "metrics": {"train_loss": 0.001}})
+    folder = Path(eco["folder"]) / "training/run-001"
+    answers = [{"question": "ສະບາຍດີ", "answer": "สวัสดี", "problems": ["wrong_language"], "language": "th"}]
+    (folder / "quick-test.json").write_text(json.dumps({"answers": answers}), "utf-8")
+    sample = {"step": 25, "answers": [{"prompt": "q", "answer": "a"}]}
+    (folder / "samples.jsonl").write_text(json.dumps(sample) + "\n", "utf-8")
+    got = client.get(f"/api/board/runs/{eco['id']}/run-001/answers").json()
+    assert got["quick"] == answers and got["samples"]["step"] == 25
+    run = next(r for r in client.get("/api/board/runs").json() if r["run"] == "run-001")
+    assert run["memorized"] is True and run["quick_test"]["total"] == 1
+    assert client.get(f"/api/board/runs/{eco['id']}/run-009/answers").json() == {"quick": None, "samples": None}
