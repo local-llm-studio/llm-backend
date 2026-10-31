@@ -1,6 +1,7 @@
 """Usage stats, built only from what the chats already store.
 
-Per model and per day: replies, token counts, average tokens/sec and duration, errors. Nothing
+Per model and per day: replies, token counts, average tokens/sec and duration, errors, and the
+answers rated good and bad (👍/👎 in chats; "Clear stats" leaves the ratings). Nothing
 new is recorded for this page. "Clear stats" blanks the timing and token columns of replies;
 the chats themselves stay.
 """
@@ -44,6 +45,8 @@ def _columns():
         func.avg(Message.tokens_per_sec).label("avg_tokens_per_sec"),
         func.avg(Message.duration_ms).label("avg_duration_ms"),
         func.sum(case((Message.status == "error", 1), else_=0)).label("errors"),
+        func.sum(case((Message.rating == 1, 1), else_=0)).label("good"),
+        func.sum(case((Message.rating == -1, 1), else_=0)).label("bad"),
     )
 
 
@@ -52,7 +55,7 @@ def _row(r) -> dict:
     for k in ("avg_tokens_per_sec", "avg_duration_ms"):
         if d[k] is not None:
             d[k] = round(d[k], 1)
-    for k in ("prompt_tokens", "completion_tokens", "errors"):
+    for k in ("prompt_tokens", "completion_tokens", "errors", "good", "bad"):
         d[k] = d[k] or 0
     return d
 
@@ -87,6 +90,7 @@ def export_stats(session: SessionDep, date_from: date | None = None, date_to: da
     data = compute(session, date_from, date_to)
     out = io.StringIO()
     fields = ["replies", "prompt_tokens", "completion_tokens", "avg_tokens_per_sec", "avg_duration_ms", "errors"]
+    fields += ["good", "bad"]
     w = csv.writer(out)
     w.writerow(["day", "provider", "model", *fields])
     for r in data["models"]:

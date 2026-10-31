@@ -19,7 +19,8 @@ def seed():
             ("lmstudio", "g", "error", None, None, None, None, datetime(2026, 10, 2, 9, tzinfo=UTC)),
             ("lmstudio", "g", "complete", 500, 80.0, 5, 6, datetime(2026, 10, 3, 9, tzinfo=UTC)),
         ]
-        for provider, model, status, ms, tps, pt, ct, at in rows:
+        ratings = [1, -1, None, 1]
+        for (provider, model, status, ms, tps, pt, ct, at), rating in zip(rows, ratings, strict=True):
             s.add(Message(chat_id=chat.id, role="user", content="q", created_at=at))
             s.add(
                 Message(
@@ -33,6 +34,7 @@ def seed():
                     tokens_per_sec=tps,
                     prompt_tokens=pt,
                     completion_tokens=ct,
+                    rating=rating,
                     created_at=at,
                 )
             )
@@ -52,6 +54,7 @@ def test_stats_per_model_and_day(client):
     ) == (2, 40, 60, 30.0, 2000.0)
     g = next(m for m in d["models"] if m["model"] == "g")
     assert (g["replies"], g["errors"], g["avg_tokens_per_sec"]) == (2, 1, 80.0)
+    assert (a["good"], a["bad"], g["good"], g["bad"]) == (1, 1, 1, 0)
     assert [x["day"] for x in d["days"]] == ["2026-10-01", "2026-10-02", "2026-10-03"]
     assert d["total"]["replies"] == 4 and d["total"]["errors"] == 1
     # Date range: only 2 October.
