@@ -665,7 +665,7 @@ def _start_reply(
     want_title = (
         is_chat and not chat.temporary and parent.parent_id is None and chat.title_auto and settings["chat.auto_title"]
     )
-    want_summary = is_chat and settings["chat.auto_summarize"]
+    want_summary = is_chat  # a long chat is always folded into a summary near the context limit
     want_knowledge = is_chat and chat.use_knowledge
     want_web = is_chat and chat.use_web
     if research and not want_web:
@@ -1243,25 +1243,3 @@ BRANCH_COPY_FIELDS = (
     "pinned",
     "created_at",
 )
-
-
-@router.post("/api/chats/{chat_id}/summarize")
-async def summarize(chat_id: str, request: Request, session: SessionDep) -> dict:
-    """Fold older messages into the summary now (the button next to the context meter)."""
-    chat = chat_tree.get_chat(session, chat_id)
-    if not chat.model:
-        raise AppError("NO_MODEL_SELECTED")
-    path = chat_tree.path_to(session, chat.active_leaf_id)
-    upto = summaries.fold_point(path)
-    if upto is None or upto.id == chat.summary_upto_id:
-        raise AppError("NOTHING_TO_SUMMARIZE")
-    provider = _chat_provider(request, session, chat, chat.provider)
-    params = ChatParams.from_dict(json.loads(chat.params_json or "{}"))
-    limit = await summaries.context_limit(provider, chat.model, params)
-    text = await summaries.make_summary(provider, chat.model, chat, path, upto, limit)
-    if not text:
-        raise AppError("SUMMARY_FAILED", 502, provider=chat.provider)
-    summaries.save_summary(session, chat.id, text, upto.id)
-    session.refresh(chat)
-    _sync_files(request, chat.id)
-    return chat_detail(session, chat)

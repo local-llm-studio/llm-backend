@@ -57,8 +57,6 @@ DEFAULTS: dict[str, Any] = {
     "chat.followups": True,
     # The model picks a fitting skill for each message (/name always works)
     "skills.auto": True,
-    # fold older messages into a summary when a chat nears the context limit
-    "chat.auto_summarize": True,
     # Knowledge page: one embedding model for all documents
     "rag.embed_provider": "ollama",
     "rag.embed_model": "",

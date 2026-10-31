@@ -70,14 +70,6 @@ def _unchanged(files: dict[str, str]) -> Callable[[Path], str | None]:
     return changed
 
 
-def _then(first: Check, second: Check) -> Check:
-    def check(root: Path, answer: str) -> tuple[bool, str]:
-        ok, why = first(root, answer)
-        return second(root, answer) if ok else (ok, why)
-
-    return check
-
-
 def _answer(*words: str, keep: dict[str, str] | None = None) -> Check:
     def check(root: Path, answer: str) -> tuple[bool, str]:
         if keep is not None and (why := _unchanged(keep)(root)):

@@ -2,7 +2,10 @@ import json
 
 import httpx
 import respx
+from sqlmodel import Session
 
+from app.db import get_engine
+from app.services import summaries
 from app.services.summaries import clean_title
 from tests.test_chats_streaming import OLLAMA, new_chat, parse_sse
 
@@ -93,38 +96,12 @@ def test_long_chat_is_summarized_near_the_context_limit(client):
 
 
 @respx.mock
-def test_summary_is_skipped_when_the_limit_is_unknown_or_switched_off(client):
+def test_summary_is_skipped_when_the_limit_is_unknown(client):
     chat = new_chat(client)  # Ollama without num_ctx: limit unknown
     route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_text("a", prompt_tokens=100_000))
     for i in range(5):
         parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": f"q{i}"}).text)
     assert route.call_count == 5
-
-    client.patch(f"/api/chats/{chat['id']}", json={"params": {"num_ctx": 1000}})
-    client.patch("/api/settings", json={"chat.auto_summarize": False})
-    events = parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "q5"}).text)
-    assert events[0][0] == "start" and route.call_count == 6
-
-
-@respx.mock
-def test_manual_summarize(client):
-    chat = new_chat(client)
-    respx.post(f"{OLLAMA}/api/show").mock(return_value=httpx.Response(200, json={}))  # helper calls ask think off
-    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_text("a"))
-    r = client.post(f"/api/chats/{chat['id']}/summarize").json()
-    assert r["error"]["code"] == "NOTHING_TO_SUMMARIZE"
-    for i in range(4):
-        parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": f"q{i}"}).text)
-    route.mock(return_value=ollama_text("the summary"))
-    detail = client.post(f"/api/chats/{chat['id']}/summarize").json()
-    assert detail["summary"] == "the summary"
-    assert detail["summary_upto_id"] == detail["messages"][1]["id"]  # 8 messages, newest 6 kept
-    again = client.post(f"/api/chats/{chat['id']}/summarize").json()
-    assert again["error"]["code"] == "NOTHING_TO_SUMMARIZE"
-
-    route.mock(return_value=ollama_text(""))
-    parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": "q4"}).text)
-    assert client.post(f"/api/chats/{chat['id']}/summarize").json()["error"]["code"] == "SUMMARY_FAILED"
 
 
 @respx.mock
@@ -134,8 +111,9 @@ def test_summary_on_another_branch_is_not_used(client):
     route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_text("a"))
     for i in range(4):
         parse_sse(client.post(f"/api/chats/{chat['id']}/messages", json={"content": f"q{i}"}).text)
-    route.mock(return_value=ollama_text("old branch summary"))
-    detail = client.post(f"/api/chats/{chat['id']}/summarize").json()
+    detail = client.get(f"/api/chats/{chat['id']}").json()
+    with Session(get_engine()) as s:  # a summary of the old branch, up to its second message
+        summaries.save_summary(s, chat["id"], "old branch summary", detail["messages"][1]["id"])
     first_question = detail["messages"][0]
     # Edit the first question: the new branch does not contain the summarized messages.
     route.mock(return_value=ollama_text("b"))
