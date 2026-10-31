@@ -96,6 +96,7 @@ def message_dict(m: Message, session: Session | None = None) -> dict:
         "first_token_ms": m.first_token_ms,
         "load_ms": m.load_ms,
         "prompt_parts": json.loads(m.prompt_parts_json) if m.prompt_parts_json else None,
+        "pinned": m.pinned,
         "created_at": m.created_at.isoformat(),
     }
     if session is not None:

@@ -182,3 +182,17 @@ def test_dataset_export_all_chats(client):
         {"role": "user", "content": "two"},
         {"role": "assistant", "content": "reply"},
     ]
+
+
+@respx.mock
+def test_pin_a_message_and_unpin_it(client):
+    mock_ollama_reply("Paris")
+    chat = new_chat(client)
+    answer_id, _ = ask(client, chat["id"], "Capital of Laos?")
+    user_id = client.get(f"/api/chats/{chat['id']}").json()["messages"][0]["id"]
+
+    assert client.put(f"/api/messages/{user_id}/pin", json={"pinned": True}).json()["pinned"] is True
+    messages = client.get(f"/api/chats/{chat['id']}").json()["messages"]
+    assert [(m["id"], m["pinned"]) for m in messages] == [(user_id, True), (answer_id, False)]
+    assert client.put(f"/api/messages/{user_id}/pin", json={"pinned": False}).json()["pinned"] is False
+    assert client.put("/api/messages/nope/pin", json={"pinned": True}).status_code == 404

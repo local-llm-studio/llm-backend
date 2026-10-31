@@ -1094,6 +1094,21 @@ def activate(message_id: str, request: Request, session: SessionDep) -> dict:
     return chat_detail(session, chat)
 
 
+class PinBody(BaseModel):
+    pinned: bool
+
+
+@router.put("/api/messages/{message_id}/pin")
+def pin(message_id: str, body: PinBody, session: SessionDep) -> dict:
+    """Pin a message to the top of its chat, or unpin it."""
+    msg = chat_tree.get_message(session, message_id)
+    msg.pinned = body.pinned
+    session.add(msg)
+    session.commit()
+    session.refresh(msg)
+    return chat_tree.message_dict(msg, session)
+
+
 @router.post("/api/messages/{message_id}/followups")
 async def followups(message_id: str, request: Request, session: SessionDep) -> dict:
     """Suggested next questions for a finished answer (made once, then kept)."""
@@ -1186,6 +1201,7 @@ BRANCH_COPY_FIELDS = (
     "corrections_used",
     "sources_json",
     "input_source",
+    "pinned",
     "created_at",
 )
 

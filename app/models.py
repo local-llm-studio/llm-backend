@@ -213,6 +213,7 @@ class Message(SQLModel, table=True):
     load_ms: int | None = None  # loading the model, when the provider says (Ollama)
     error_params_json: str | None = None  # the error's details (e.g. why a picture failed)
     prompt_parts_json: str | None = None  # characters per part of the prompt, and what was cut
+    pinned: bool = False  # shown in the strip at the top of the chat
     created_at: datetime = Field(default_factory=now)
 
 
