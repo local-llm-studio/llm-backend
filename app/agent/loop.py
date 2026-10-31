@@ -76,6 +76,12 @@ def with_instruction(
     folders = ", ".join(config.roots) if config.roots else "none (file tools will be refused)"
     apps = ", ".join(a["name"] for a in config.apps) if config.apps else "none"
     text = f"{INSTRUCTION}\n\nAllowed folders: {folders}\nApps you may open: {apps}"
+    if config.notion_token:
+        # small models otherwise ask the user for a page id instead of looking the page up
+        text += (
+            "\nNotion is connected. When the user names a Notion page, call notion_read_page with that "
+            "name as `page` (or notion_search to find it); never ask the user for a page id or link."
+        )
     if project_folder:
         text += (
             f"\nThis chat's project folder: {project_folder}. When the question needs the project's "

@@ -254,3 +254,14 @@ async def test_a_title_that_matches_nothing_is_explained():
     with pytest.raises(AppError) as e:
         await REGISTRY["notion_read_page"].run({"page": "nothing here"}, ctx())
     assert e.value.params["reason"] == "notion_not_shared"
+
+
+def test_the_agent_is_told_to_look_pages_up_by_name():
+    from dataclasses import replace
+
+    from app.agent import loop
+
+    say = loop.with_instruction([{"role": "user", "content": "hi"}], ctx().config)[0]["content"]
+    assert "never ask the user for a page id" in say
+    off = loop.with_instruction([{"role": "user", "content": "hi"}], replace(ctx().config, notion_token=""))
+    assert "Notion" not in off[0]["content"]
