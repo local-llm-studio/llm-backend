@@ -669,3 +669,40 @@ def test_token_lengths_with_the_base_models_tokenizer(client, fake_env):
     missing = client.post(url, json={"base_model": "unsloth/not-downloaded"}).json()["error"]["code"]
     assert missing == "TOKENIZER_MISSING"
     assert client.post(url, json={"base_model": "../x"}).json()["error"]["code"] == "TRAINING_INVALID"
+
+
+@respx.mock
+def test_a_scheduled_run_starts_at_its_time_and_is_missed_when_too_late(client, fake_env):
+    from datetime import UTC, datetime, timedelta
+
+    from app.routers import training_schedule
+
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").mock(side_effect=lambda req: _lmstudio(ai))
+    url = f"/api/myai/{ai['id']}/train/schedule"
+    at = datetime.now(UTC) + timedelta(hours=1)
+    # its risks are checked now; a time in the past, too far ahead or without a zone is refused
+    r = client.put(url, json={"train": BODY | {"confirm_risks": False}, "at": at.isoformat()})
+    assert r.json()["error"]["code"] == "TRAINING_RISKS_UNCONFIRMED"
+    for bad in (datetime.now(UTC) - timedelta(minutes=1), at + timedelta(days=8)):
+        assert (
+            client.put(url, json={"train": BODY, "at": bad.isoformat()}).json()["error"]["code"] == "TRAINING_INVALID"
+        )
+    naive = client.put(url, json={"train": BODY, "at": at.replace(tzinfo=None).isoformat()})
+    assert naive.json()["error"]["code"] == "TRAINING_INVALID"
+
+    s = client.put(url, json={"train": BODY, "at": at.isoformat()}).json()["schedule"]
+    assert (s["status"], s["ai_name"]) == ("waiting", "Lao")
+    assert client.get("/api/training/schedule").json()["schedule"]["at"] == s["at"]
+    app = client.app
+    assert client.portal.call(training_schedule.run_once, app, at - timedelta(minutes=1)) is None  # not yet
+    started = client.portal.call(training_schedule.run_once, app, at + timedelta(minutes=1))
+    assert (started["status"], started["run"]) == ("started", "run-001")
+    assert _wait(client)["status"] == "finished"
+
+    # the app was closed at that time: never started by surprise later
+    client.put(url, json={"train": BODY, "at": at.isoformat()})
+    assert client.portal.call(training_schedule.run_once, app, at + timedelta(hours=2))["status"] == "missed"
+    assert client.get("/api/training").json()["job"]["run"] == "run-001"
+    assert client.delete("/api/training/schedule").json() == {"schedule": None}
+    assert client.get("/api/training/schedule").json() == {"schedule": None}

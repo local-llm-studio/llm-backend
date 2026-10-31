@@ -276,11 +276,8 @@ def _start_group(
     return job.to_dict()
 
 
-def _begin(
-    ai_id: str, body: TrainBody, request: Request, session: Session, compare_group: str | None = None
-) -> service.TrainJob:
-    """Check the run's risks and start it (with the quick test at its end)."""
-    profile = _profile(session, ai_id)
+def check_risks(session: Session, profile: AIProfile, body: TrainBody) -> None:
+    """Refuse a run that must not start, or whose risks were not accepted ("start anyway")."""
     risks = _risks(session, profile, body)["risks"]
     low = next((r for r in risks if r["code"] == "LOW_DISK" and r["level"] == "high"), None)
     if low:
@@ -291,6 +288,14 @@ def _begin(
         raise AppError("TRAINING_NO_VALIDATION", 409, **blind["params"])
     if risks and not body.confirm_risks:
         raise AppError("TRAINING_RISKS_UNCONFIRMED", 409, codes=[r["code"] for r in risks])
+
+
+def _begin(
+    ai_id: str, body: TrainBody, request: Request, session: Session, compare_group: str | None = None
+) -> service.TrainJob:
+    """Check the run's risks and start it (with the quick test at its end)."""
+    profile = _profile(session, ai_id)
+    check_risks(session, profile, body)
     values = settings_router.read_all(session)
     folder = Path(profile.folder)
     inputs = sorted((folder / myai_service.SOURCE_DIR).glob("*.jsonl")) if folder.is_dir() else []

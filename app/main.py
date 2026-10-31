@@ -55,6 +55,7 @@ from .routers import (
     stats,
     tasks,
     training,
+    training_schedule,
     translate,
     updates,
     voice,
@@ -162,6 +163,8 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
 
         app.state.schedule_runs = set()  # Run now tasks, kept so they are not collected early
         schedule_task = asyncio.create_task(schedule_service.scheduled_prompts(app))
+        # a training run the user scheduled for later (e.g. at night)
+        train_task = asyncio.create_task(training_schedule.scheduled_training(app))
         # T-21: phone access, when it was left on
         app.state.remote.port = int(_setting("remote.port"))
         if _setting("remote.enabled"):
@@ -174,7 +177,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
         # process (and app.lock) alive; only the real server arms it (run()), never a test app
         if getattr(app.state, "exit_watchdog", False):
             start_exit_watchdog(cfg.data_dir, app)
-        for t in (idle_task, backup_task, schedule_task, *app.state.schedule_runs):
+        for t in (idle_task, backup_task, schedule_task, train_task, *app.state.schedule_runs):
             t.cancel()
         # each step on its own: one that fails does not skip the others
         for step in (app.state.remote.stop, agent_browser.POOL.shutdown, app.state.videos.shutdown):
@@ -304,6 +307,7 @@ def create_app(cfg: Settings = settings, port: int | None = None) -> FastAPI:
     app.include_router(memories.router)
     app.include_router(myai.router)
     app.include_router(training.router)
+    app.include_router(training_schedule.router)
     app.include_router(attachments.router)
     app.include_router(evals.router)
     app.include_router(blind.router)
