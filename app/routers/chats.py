@@ -969,14 +969,26 @@ def send_message(chat_id: str, body: NewMessage, request: Request, session: Sess
     return _start_reply(request, session, chat, user, research=body.research)
 
 
+class RegenerateBody(BaseModel):
+    """Answer again with another model (this answer only; the chat keeps its own model)."""
+
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=500)
+
+
 @router.post("/api/messages/{message_id}/regenerate")
-def regenerate(message_id: str, request: Request, session: SessionDep) -> StreamingResponse:
+def regenerate(
+    message_id: str, request: Request, session: SessionDep, body: RegenerateBody | None = None
+) -> StreamingResponse:
     """New version of an assistant reply: a sibling under the same user message."""
     msg = chat_tree.get_message(session, message_id)
     if msg.role != "assistant" or not msg.parent_id:
         raise AppError("CANNOT_REGENERATE", message_id=message_id)
+    if body is not None and body.provider not in PROVIDERS:
+        raise AppError("INVALID_PARAM", key="provider")
     chat = chat_tree.get_chat(session, msg.chat_id)
-    return _start_reply(request, session, chat, chat_tree.get_message(session, msg.parent_id))
+    target = (body.provider, body.model) if body else None
+    return _start_reply(request, session, chat, chat_tree.get_message(session, msg.parent_id), target)
 
 
 @router.post("/api/messages/{message_id}/continue")
