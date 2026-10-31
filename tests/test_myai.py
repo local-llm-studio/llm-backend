@@ -336,7 +336,9 @@ def test_training_data_from_compare_and_review(client):
         "source_model": "qwen3-4b",
     }
     summary = client.post(f"/api/myai/{ai['id']}/dataset/records", json=good).json()
-    assert summary["files"] == [{"name": "collected.jsonl", "records": 1, "bytes": summary["files"][0]["bytes"]}]
+    assert summary["files"] == [
+        {"name": "collected.jsonl", "records": 1, "bytes": summary["files"][0]["bytes"], "weight": 1}
+    ]
     line = json.loads((Path(ai["folder"]) / "datasets/source/collected.jsonl").read_text(encoding="utf-8"))
     assert line["meta"]["source_model"] == "qwen3-4b" and line["messages"][1]["content"] == "ສະບາຍດີ!"
     no_answer = {"messages": [{"role": "user", "content": "q"}, {"role": "user", "content": "q2"}]}
