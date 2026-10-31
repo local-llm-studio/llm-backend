@@ -111,7 +111,6 @@ def test_regenerate_creates_sibling_version(client):
     assert msgs[-1]["parent_id"] == first["parent_id"]
 
 
-
 @respx.mock
 def test_regenerate_with_another_model_keeps_the_chats_model(client):
     mock_ollama_reply("first")
@@ -126,6 +125,7 @@ def test_regenerate_with_another_model_keeps_the_chats_model(client):
     assert detail["model"] == "a:1b"
     r = client.post(f"/api/messages/{first['id']}/regenerate", json={"provider": "nope", "model": "x"})
     assert r.json()["error"] == {"code": "INVALID_PARAM", "params": {"key": "provider"}}
+
 
 def test_invalid_params_rejected(client):
     chat = client.post("/api/chats").json()
