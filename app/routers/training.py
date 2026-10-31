@@ -40,6 +40,7 @@ class TrainBody(BaseModel):
     from_run: str | None = None  # start from this finished run's adapter (train it further)
     from_step: int | None = Field(default=None, ge=1)  # with from_run: one of its saved checkpoints
     samples: bool = False  # SFT: ask a few questions at every checkpoint (slower)
+    lock_split: bool = False  # SFT: keep the same validation and test questions as the data grows
     # the risks shown before training were read and accepted ("start anyway")
     confirm_risks: bool = False
     # "dpo" learns from the Review page's corrected answers (which answer is better)

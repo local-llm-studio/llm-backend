@@ -115,12 +115,24 @@ def read_jsonl(path: Path) -> list[tuple[int, Any]]:
     return rows
 
 
-def split(records: list[dict[str, Any]], val: float, test: float, seed: int) -> dict[str, list[dict[str, Any]]]:
+def split(
+    records: list[dict[str, Any]], val: float, test: float, seed: int, keep: dict[str, list[str]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """Group by question so a question and its other answers never cross splits; shuffle the
-    groups with a fixed seed (same input + seed → same split)."""
+    groups with a fixed seed (same input + seed → same split). With `keep` (a locked split) its
+    validation and test questions stay where they were and every other question is trained on:
+    runs made as the data grows are measured on the same questions."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in records:
         groups.setdefault(r["question_hash"], []).append(r)
+    if keep is not None:
+        held = {name: set(keep.get(name) or []) for name in ("val", "test")}
+        parts = {
+            "test": [k for k in sorted(groups) if k in held["test"]],
+            "val": [k for k in sorted(groups) if k in held["val"] and k not in held["test"]],
+        }
+        parts["train"] = [k for k in sorted(groups) if k not in held["val"] | held["test"]]
+        return {name: [r for k in ks for r in groups[k]] for name, ks in parts.items()}
     keys = sorted(groups)
     random.Random(seed).shuffle(keys)
     n_test = round(len(keys) * test)
@@ -201,6 +213,7 @@ def prepare(
     max_chars: int,
     mix: Path | None = None,
     mix_share: float = 0.0,
+    keep: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     problems: Counter[str] = Counter()
     excluded = set()
@@ -238,7 +251,7 @@ def prepare(
                 continue
             seen.add(h)
             records.append({"messages": msgs, "hash": h, "question_hash": q, "source": path.name})
-    parts = split(records, val, test, seed)
+    parts = split(records, val, test, seed, keep)
     general = add_mix(parts, mix, mix_share, seed, max_chars, excluded) if mix and mix_share > 0 else None
     langs: Counter[str] = Counter()
     for r in records:
@@ -266,6 +279,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--mix", type=Path, default=None, help="general replay conversations (train split only)")
     ap.add_argument("--mix-share", type=float, default=0.0)
     ap.add_argument("--no-lao-normalize", action="store_true", help="keep Lao spellings as typed")
+    ap.add_argument(
+        "--keep", type=Path, default=None, help="a locked split: its val/test questions stay; made from this run if new"
+    )
     args = ap.parse_args(argv)
     global LAO_NORMALIZE
     LAO_NORMALIZE = not args.no_lao_normalize
@@ -277,7 +293,19 @@ def main(argv: list[str] | None = None) -> None:
     for path in [*args.input, *args.exclude, *([args.mix] if args.mix else [])]:
         if not path.is_file():
             fail("FILE_NOT_FOUND", path=str(path))
-    result = prepare(args.input, args.exclude, args.val, args.test, args.seed, args.max_chars, args.mix, args.mix_share)
+    keep = None
+    if args.keep and args.keep.is_file():
+        try:
+            keep = json.loads(args.keep.read_text(encoding="utf-8"))
+        except ValueError:
+            fail("BAD_LOCKED_SPLIT", path=str(args.keep))
+    result = prepare(
+        args.input, args.exclude, args.val, args.test, args.seed, args.max_chars, args.mix, args.mix_share, keep
+    )
+    if args.keep and keep is None:  # the first locked run: its split is the one kept from now on
+        held = {name: sorted({r["question_hash"] for r in result["parts"][name]}) for name in ("val", "test")}
+        write_json(args.keep, held)
+        keep = held
     out = inside(args.ai, "datasets")
     out.mkdir(exist_ok=True)
     counts = {}
@@ -299,6 +327,8 @@ def main(argv: list[str] | None = None) -> None:
         "near_duplicates": result["near_duplicates"],
         **({"general_mix": result["general_mix"]} if "general_mix" in result else {}),
         "lao_normalized": result["lao_normalized"],
+        # a locked split: how many of its questions are kept for validation and test
+        **({"locked": {name: len(keep.get(name) or []) for name in ("val", "test")}} if keep else {}),
         "note": "Lao quality must be checked by a person who reads Lao before training.",
     }
     write_json(inside(out, "card.json"), card)

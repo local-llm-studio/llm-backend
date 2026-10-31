@@ -362,7 +362,12 @@ def dataset_summary(profile: AIProfile) -> dict[str, Any]:
         card = json.loads(card_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         card = None
-    return {"files": files, "records": sum(f["records"] for f in files), "card": card}
+    try:
+        held = json.loads((Path(profile.folder) / "datasets" / "locked_split.json").read_text(encoding="utf-8"))
+        locked = {name: len(held.get(name) or []) for name in ("val", "test")}
+    except (OSError, ValueError, AttributeError):
+        locked = None  # not locked: each run splits the data again
+    return {"files": files, "records": sum(f["records"] for f in files), "card": card, "locked": locked}
 
 
 def remove_source(profile: AIProfile, file: str) -> None:

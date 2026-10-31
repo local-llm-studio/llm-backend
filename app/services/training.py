@@ -332,6 +332,8 @@ class TrainParams:
     lao_normalize: bool = True
     # stop when the validation loss has not improved for 3 evaluations in a row (SFT only)
     early_stop: bool = True
+    # SFT: keep the validation and test questions of the AI's locked split (made by the first run)
+    lock_split: bool = False
     # runs started together on several base models (the same data and settings), to compare
     compare_group: str | None = None
     # SFT: ask a few questions at every checkpoint (training/<run>/samples.jsonl); slower, off by default
@@ -606,6 +608,8 @@ class TrainingManager:
                             args += ["--input", str(path)]
                         if exclude:
                             args += ["--exclude", str(exclude)]
+                        if p.lock_split:
+                            args += ["--keep", str(folder / LOCKED_SPLIT)]
                         if not p.lao_normalize:
                             args.append("--no-lao-normalize")
                         if p.general_mix:
@@ -864,6 +868,7 @@ def add_point(
     return out
 
 
+LOCKED_SPLIT = "datasets/locked_split.json"  # the validation and test questions kept between runs
 HOT_SECONDS = 60  # the card above the temperature limit this long stops a run
 FULL_READS = 2  # readings in a row with the memory above its limit
 

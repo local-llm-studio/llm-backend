@@ -604,3 +604,15 @@ def test_stopping_a_compared_run_by_hand_drops_the_runs_waiting():
     assert started == [1] and len(manager.queue) == 1
     manager._next(service.TrainJob(ai_id="a", ai_name="A", run="run-002", status="stopped"))
     assert started == [1] and manager.queue == []
+
+
+def test_a_locked_split_is_passed_to_prepare_and_can_be_unlocked(client, fake_env):
+    ai = _ai_with_data(client)
+    client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "lock_split": True})
+    _wait(client)
+    args = json.loads((Path(ai["folder"]) / "datasets/prepare-args.json").read_text())
+    assert args[args.index("--keep") + 1].endswith("locked_split.json")
+    lock = Path(ai["folder"]) / "datasets/locked_split.json"
+    lock.write_text(json.dumps({"val": ["a"], "test": ["b", "c"]}))
+    assert client.get(f"/api/myai/{ai['id']}/dataset").json()["locked"] == {"val": 1, "test": 2}
+    assert client.delete(f"/api/myai/{ai['id']}/dataset/lock").json()["locked"] is None and not lock.exists()

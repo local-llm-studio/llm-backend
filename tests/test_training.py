@@ -82,6 +82,24 @@ def test_prepare_cli_writes_the_splits_and_a_card(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["type"] == "prepared"
 
 
+def test_a_locked_split_keeps_its_questions_as_the_data_grows(tmp_path, capsys):
+    folder = _ai(tmp_path)
+    row = lambda i: {"messages": [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": f"a{i}"}]}  # noqa: E731
+    lock = folder / "datasets" / "locked_split.json"
+    prepare.main(["--ai", str(folder), "--input", str(_jsonl(tmp_path / "d1.jsonl", [row(i) for i in range(20)])),
+                  "--keep", str(lock)])  # fmt: skip
+    lines = lambda n: sorted((folder / "datasets" / f"{n}.jsonl").read_text(encoding="utf-8").splitlines())  # noqa: E731
+    first = {n: lines(n) for n in ("val", "test")}
+    held = json.loads(lock.read_text(encoding="utf-8"))
+    assert len(held["val"]) == 2 and len(held["test"]) == 2
+    # twice the data: validation and test are the same questions, every new one is trained on
+    prepare.main(["--ai", str(folder), "--input", str(_jsonl(tmp_path / "d2.jsonl", [row(i) for i in range(40)])),
+                  "--keep", str(lock)])  # fmt: skip
+    card = json.loads((folder / "datasets" / "card.json").read_text(encoding="utf-8"))
+    assert card["counts"] == {"train": 36, "val": 2, "test": 2} and card["locked"] == {"val": 2, "test": 2}
+    assert {n: lines(n) for n in ("val", "test")} == first
+
+
 def test_scripts_refuse_a_folder_that_is_not_an_ai(tmp_path):
     data = _jsonl(tmp_path / "d.jsonl", [{"prompt": "q", "response": "a"}])
     with pytest.raises(SystemExit):
