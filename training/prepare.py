@@ -144,6 +144,7 @@ def split(
     return {name: [r for k in ks for r in groups[k]] for name, ks in parts.items()}
 
 
+MAX_WEIGHT = 3  # a file's rows are trained on at most this many times
 NEAR_DUPLICATE = 0.9  # character 3-gram Dice similarity of two questions
 NEAR_MAX_PAIRS = 200_000_000  # train x test comparisons; past this the check is skipped and said so
 
@@ -214,6 +215,7 @@ def prepare(
     mix: Path | None = None,
     mix_share: float = 0.0,
     keep: dict[str, list[str]] | None = None,
+    weights: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     problems: Counter[str] = Counter()
     excluded = set()
@@ -252,6 +254,11 @@ def prepare(
             seen.add(h)
             records.append({"messages": msgs, "hash": h, "question_hash": q, "source": path.name})
     parts = split(records, val, test, seed, keep)
+    # a file weighted 2 or 3: its training rows are seen that many times (validation and test stay
+    # as they are, so they still measure what it learned)
+    for name, times in (weights or {}).items():
+        extra = [r for r in parts["train"] if r["source"] == name] * (max(1, min(times, MAX_WEIGHT)) - 1)
+        parts["train"] = parts["train"] + extra
     general = add_mix(parts, mix, mix_share, seed, max_chars, excluded) if mix and mix_share > 0 else None
     langs: Counter[str] = Counter()
     for r in records:
@@ -280,6 +287,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--mix-share", type=float, default=0.0)
     ap.add_argument("--no-lao-normalize", action="store_true", help="keep Lao spellings as typed")
     ap.add_argument(
+        "--weight", action="append", default=[], help="FILE=N: that input's training rows N times (1-3)"
+    )
+    ap.add_argument(
         "--keep", type=Path, default=None, help="a locked split: its val/test questions stay; made from this run if new"
     )
     args = ap.parse_args(argv)
@@ -299,9 +309,16 @@ def main(argv: list[str] | None = None) -> None:
             keep = json.loads(args.keep.read_text(encoding="utf-8"))
         except ValueError:
             fail("BAD_LOCKED_SPLIT", path=str(args.keep))
+    weights = {}
+    for item in args.weight:
+        name, _, times = item.rpartition("=")
+        if not name or not times.isdigit():
+            fail("BAD_WEIGHT", weight=item)
+        weights[name] = int(times)
     result = prepare(
-        args.input, args.exclude, args.val, args.test, args.seed, args.max_chars, args.mix, args.mix_share, keep
-    )
+        args.input, args.exclude, args.val, args.test, args.seed, args.max_chars,
+        args.mix, args.mix_share, keep, weights,
+    )  # fmt: skip
     if args.keep and keep is None:  # the first locked run: its split is the one kept from now on
         held = {name: sorted({r["question_hash"] for r in result["parts"][name]}) for name in ("val", "test")}
         write_json(args.keep, held)
@@ -327,6 +344,7 @@ def main(argv: list[str] | None = None) -> None:
         "near_duplicates": result["near_duplicates"],
         **({"general_mix": result["general_mix"]} if "general_mix" in result else {}),
         "lao_normalized": result["lao_normalized"],
+        **({"weights": weights} if weights else {}),
         # a locked split: how many of its questions are kept for validation and test
         **({"locked": {name: len(keep.get(name) or []) for name in ("val", "test")}} if keep else {}),
         "note": "Lao quality must be checked by a person who reads Lao before training.",

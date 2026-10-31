@@ -609,6 +609,9 @@ class TrainingManager:
                             args += ["--input", str(path)]
                         if exclude:
                             args += ["--exclude", str(exclude)]
+                        for name, times in read_weights(folder).items():
+                            if times > 1 and any(path.name == name for path in inputs):
+                                args += ["--weight", f"{name}={times}"]
                         if p.lock_split:
                             args += ["--keep", str(folder / LOCKED_SPLIT)]
                         if not p.lao_normalize:
@@ -869,6 +872,7 @@ def add_point(
     return out
 
 
+WEIGHTS = "datasets/weights.json"  # how many times each source file's rows are trained on (1-3)
 LOCKED_SPLIT = "datasets/locked_split.json"  # the validation and test questions kept between runs
 HOT_SECONDS = 60  # the card above the temperature limit this long stops a run
 FULL_READS = 2  # readings in a row with the memory above its limit
@@ -880,6 +884,12 @@ def _vram_total() -> float | None:
     info = system.gpu_info()
     total = info.get("vram_total_bytes") if info.get("status") == "ok" else None
     return float(total) if isinstance(total, (int, float)) and total > 0 else None
+
+
+def read_weights(folder: Path) -> dict[str, int]:
+    """The AI's file weights ({"manual.jsonl": 2}); 1 for a file not named."""
+    data = _read_json(folder / WEIGHTS) or {}
+    return {str(k): int(v) for k, v in data.items() if isinstance(v, int) and 1 <= v <= 3}
 
 
 def machine_sample(folder: Path | None) -> dict[str, float]:

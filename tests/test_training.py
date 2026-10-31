@@ -100,6 +100,19 @@ def test_a_locked_split_keeps_its_questions_as_the_data_grows(tmp_path, capsys):
     assert {n: lines(n) for n in ("val", "test")} == first
 
 
+def test_a_weighted_file_is_trained_on_more_times(tmp_path, capsys):
+    folder = _ai(tmp_path)
+    row = lambda i: {"messages": [{"role": "user", "content": f"q{i}"}, {"role": "assistant", "content": f"a{i}"}]}  # noqa: E731
+    mine = _jsonl(tmp_path / "manual.jsonl", [row(i) for i in range(10)])
+    other = _jsonl(tmp_path / "generated.jsonl", [row(i) for i in range(10, 20)])
+    prepare.main(["--ai", str(folder), "--input", str(mine), "--input", str(other), "--val", "0", "--test", "0",
+                  "--weight", "manual.jsonl=2"])  # fmt: skip
+    card = json.loads((folder / "datasets" / "card.json").read_text(encoding="utf-8"))
+    assert card["counts"]["train"] == 30 and card["weights"] == {"manual.jsonl": 2}
+    with pytest.raises(SystemExit):
+        prepare.main(["--ai", str(folder), "--input", str(mine), "--weight", "nonsense"])
+
+
 def test_scripts_refuse_a_folder_that_is_not_an_ai(tmp_path):
     data = _jsonl(tmp_path / "d.jsonl", [{"prompt": "q", "response": "a"}])
     with pytest.raises(SystemExit):

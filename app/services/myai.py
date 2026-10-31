@@ -367,6 +367,12 @@ def dataset_summary(profile: AIProfile) -> dict[str, Any]:
         locked = {name: len(held.get(name) or []) for name in ("val", "test")}
     except (OSError, ValueError, AttributeError):
         locked = None  # not locked: each run splits the data again
+    try:
+        weights = json.loads((Path(profile.folder) / "datasets" / "weights.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        weights = {}
+    for f in files:
+        f["weight"] = weights.get(f["name"], 1) if isinstance(weights, dict) else 1
     return {"files": files, "records": sum(f["records"] for f in files), "card": card, "locked": locked}
 
 

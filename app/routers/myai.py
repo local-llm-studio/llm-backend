@@ -811,6 +811,30 @@ def add_from_review(ai_id: str, body: FromReviewBody, session: SessionDep) -> di
     return service.dataset_summary(profile)
 
 
+class WeightBody(BaseModel):
+    file: str = Field(min_length=1, max_length=100)
+    times: int = Field(ge=1, le=3)
+
+
+@router.put("/api/myai/{ai_id}/dataset/weights")
+def set_weight(ai_id: str, body: WeightBody, session: SessionDep) -> dict:
+    """How many times a source file's rows are trained on (e.g. data typed by hand, 2 or 3)."""
+    profile = _get(session, ai_id)
+    if not service.SOURCE_FILE.fullmatch(body.file):
+        raise AppError("DATASET_INVALID")
+    path = service.file_in(profile, "datasets/weights.json")
+    try:
+        weights = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        weights = {}
+    weights = {k: v for k, v in (weights if isinstance(weights, dict) else {}).items() if k != body.file}
+    if body.times > 1:
+        weights[body.file] = body.times
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(weights), encoding="utf-8")
+    return service.dataset_summary(profile)
+
+
 @router.get("/api/myai/{ai_id}/dataset/health")
 def dataset_health(ai_id: str, session: SessionDep) -> dict:
     """The AI's data as a whole: amount, answer languages and lengths, repeats, short answers."""

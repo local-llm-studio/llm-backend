@@ -638,3 +638,16 @@ def test_a_setting_tried_at_other_values_one_run_after_another(client, fake_env)
     assert len({r["compare_group"] for r in runs}) == 1
     bad = {"train": train, "setting": "learning_rate", "values": [5]}
     assert client.post(f"/api/myai/{ai['id']}/train/sweep", json=bad).json()["error"]["code"] == "TRAINING_INVALID"
+
+
+def test_file_weights_are_kept_and_given_to_prepare(client, fake_env):
+    ai = _ai_with_data(client)
+    url = f"/api/myai/{ai['id']}/dataset/weights"
+    summary = client.put(url, json={"file": "collected.jsonl", "times": 3}).json()
+    assert summary["files"][0]["weight"] == 3
+    assert client.put(url, json={"file": "../x", "times": 2}).json()["error"]["code"] == "DATASET_INVALID"
+    client.post(f"/api/myai/{ai['id']}/train", json=BODY)
+    _wait(client)
+    args = json.loads((Path(ai["folder"]) / "datasets/prepare-args.json").read_text())
+    assert args[args.index("--weight") + 1] == "collected.jsonl=3"
+    assert client.put(url, json={"file": "collected.jsonl", "times": 1}).json()["files"][0]["weight"] == 1
