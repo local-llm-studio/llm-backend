@@ -337,3 +337,61 @@ async def test_quick_test_flags_another_language_and_made_up_words():
     assert (await ask("ຮັກສາ 保存 ສຸຂະພາບ"))["problems"] == ["mixed"]
     # asked in Thai: an answer in Thai with English terms is fine
     assert (await ask("ใช้การเรียนรู้เชิงลึก (Deep Learning)", q="ทำไม AI จึงเก่ง"))["problems"] == []
+
+
+def test_every_run_is_quick_tested_on_the_same_questions_and_compared(client, monkeypatch):
+    import json
+    from pathlib import Path
+
+    from app.providers.base import ChatEvent, Provider
+    from app.services import myai as myai_service
+
+    class Answers(Provider):
+        name = "fake"
+        text = "ຄຳຕອບ"
+
+        def __init__(self):
+            super().__init__("http://localhost:1")
+
+        async def stream_chat(self, model, messages, params):
+            yield ChatEvent(text=self.text)
+            yield ChatEvent(done=True)
+
+    fake = Answers()
+    ai = _create(client)
+    folder = Path(ai["folder"])
+    datasets = folder / "datasets"
+    datasets.mkdir(parents=True, exist_ok=True)
+
+    def split(name, questions):
+        rows = [
+            {"messages": [{"role": "user", "content": q}, {"role": "assistant", "content": "ok"}]} for q in questions
+        ]
+        (datasets / name).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    split("test.jsonl", ["ຄຳຖາມ 1", "ຄຳຖາມ 2"])
+    respx.get("http://localhost:1234/api/v1/models").respond(status_code=503)
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    client.patch("/api/settings", json={"myai.engine": "builtin"})
+    monkeypatch.setattr(myai_service, "builtin_by_name", lambda session, engine, name: fake)
+    for run in ("run-001", "run-002"):
+        _export(ai, run, content=f"GGUF {run}".encode())
+        client.post(f"/api/myai/{ai['id']}/register", json={"run": run})
+        (folder / "training" / run).mkdir(parents=True, exist_ok=True)
+    first = client.post(f"/api/myai/{ai['id']}/runs/run-001/quick-test").json()
+    asked = client.get(f"/api/myai/{ai['id']}/quick-questions").json()["questions"]
+    assert asked[:2] == ["ຄຳຖາມ 1", "ຄຳຖາມ 2"] and len(asked) == 5
+    assert first["answers"][0]["reference"] == "ok"
+
+    # a new split: the kept questions are asked again, and one is now in the training part
+    split("test.jsonl", ["ຄຳຖາມ 9"])
+    split("train.jsonl", ["ຄຳຖາມ 1"])
+    fake.text = "Hello"  # not Lao any more: a problem in every answer
+    second = client.post(f"/api/myai/{ai['id']}/runs/run-002/quick-test").json()
+    assert [a["question"] for a in second["answers"]] == asked and second["trained_on"] == 1
+    runs = {r["run"]: r for r in client.get(f"/api/myai/{ai['id']}/runs").json()}
+    assert runs["run-002"]["quick_test"]["change"] == {"vs": "run-001", "good": -5, "lao": -5}
+    assert "change" not in runs["run-001"]["quick_test"]
+
+    assert client.delete(f"/api/myai/{ai['id']}/quick-questions").json() == {"questions": []}
+    assert client.get(f"/api/myai/{ai['id']}/quick-questions").json() == {"questions": []}

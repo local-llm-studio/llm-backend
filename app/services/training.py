@@ -144,7 +144,27 @@ def runs(folder: Path) -> list[dict[str, Any]]:
             }
         )
         out[-1]["advice"] = run_advice.advice(out[-1], _evals(job))  # what to try in the next run
+    _quick_changes(out)
     return out
+
+
+def _quick_changes(runs_: list[dict[str, Any]]) -> None:
+    """Each run's quick test against the run before it asked the same questions (newest first):
+    answers without a problem, answers in Lao and the teacher's grade, up or down."""
+    for i, r in enumerate(runs_):
+        q = r.get("quick_test")
+        if not q:
+            continue
+        before = next(
+            (o for o in runs_[i + 1 :] if o.get("quick_test") and o["quick_test"]["questions"] == q["questions"]), None
+        )
+        if before is None:
+            continue
+        b = before["quick_test"]
+        change: dict[str, Any] = {"vs": before["run"], "good": q["good"] - b["good"], "lao": q["lao"] - b["lao"]}
+        if q.get("grade") is not None and b.get("grade") is not None:
+            change["grade"] = round(q["grade"] - b["grade"], 2)
+        q["change"] = change
 
 
 def quick_summary(run_dir: Path) -> dict[str, Any] | None:
@@ -152,8 +172,9 @@ def quick_summary(run_dir: Path) -> dict[str, Any] | None:
     result = _read_json(run_dir / "quick-test.json")
     if not result or not isinstance(result.get("answers"), list):
         return None
-    keys = ("good", "repeating", "lao", "at", "grade")
-    return {k: result.get(k) for k in keys} | {"total": len(result["answers"])}
+    keys = ("good", "repeating", "lao", "at", "grade", "trained_on")
+    asked = sorted(str(a.get("question", "")) for a in result["answers"] if isinstance(a, dict))
+    return {k: result.get(k) for k in keys} | {"total": len(result["answers"]), "questions": asked}
 
 
 def samples(folder: Path, run: str) -> list[dict[str, Any]]:

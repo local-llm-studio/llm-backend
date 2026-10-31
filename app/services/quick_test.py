@@ -76,6 +76,43 @@ def questions(folder: Path) -> list[str]:
     return picked + GENERAL[: QUESTIONS - len(picked)]
 
 
+FIXED = "datasets/quick_questions.json"  # the AI's own quick-test questions, kept for every run
+
+
+def fixed(folder: Path) -> dict[str, Any]:
+    """The questions every run of this AI is asked (and their data answers), chosen at the first
+    quick test and kept, so runs are compared on the same questions. Reset makes a new set."""
+    path = folder / FIXED
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data.get("questions"), list) and data["questions"]:
+            return data
+    except (OSError, ValueError, AttributeError):
+        pass
+    asked = questions(folder)
+    refs = references(folder)
+    data = {"questions": asked, "references": {q: refs[q][:4000] for q in asked if refs.get(q)}}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return data
+
+
+def trained_on(folder: Path) -> set[str]:
+    """The questions of the last training split: a kept question found there no longer tests
+    what the run did not see (the split changes when it is not locked)."""
+    out = set()
+    path = folder / "datasets" / "train.jsonl"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            try:
+                users = [m["content"] for m in json.loads(line)["messages"] if m.get("role") == "user"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if users:
+                out.add(users[-1].strip())
+    return out
+
+
 def references(folder: Path) -> dict[str, str]:
     """The data's own answer to each held-out question (test and validation): what a teacher
     grades the run's answer against."""
@@ -170,17 +207,23 @@ async def run(session: Session, profile: AIProfile, run_name: str, llama: Any) -
     else:
         provider = get_provider(target["provider"], session)
     answers = []
-    refs = references(Path(profile.folder))
-    for q in questions(Path(profile.folder)):
+    folder = Path(profile.folder)
+    kept = fixed(folder)
+    refs = kept.get("references") or {}
+    seen = trained_on(folder)
+    for q in kept["questions"]:
         a = await answer(provider, target["model"], profile.system_prompt or "", q)
         if refs.get(q):
-            a["reference"] = refs[q][:4000]  # the data's answer: a teacher can grade against it
+            a["reference"] = refs[q]  # the data's answer: a teacher can grade against it
+        if q in seen:
+            a["trained_on"] = True  # in this run's training split: it does not test new questions
         answers.append(a)
     langs = [a["language"] for a in answers if a["language"]]
     return {
         "run": run_name,
         "target": target,
         "answers": answers,
+        "trained_on": sum(1 for a in answers if a.get("trained_on")),
         "good": sum(1 for a in answers if not a["problems"]),
         "repeating": sum(1 for a in answers if "repeating" in a["problems"]),
         "lao": sum(1 for lang in langs if lang == "lo"),

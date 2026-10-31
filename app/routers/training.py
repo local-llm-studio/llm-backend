@@ -445,6 +445,28 @@ async def quick_test(ai_id: str, run: str, request: Request, session: SessionDep
     return result
 
 
+@router.get("/api/myai/{ai_id}/quick-questions")
+def quick_questions(ai_id: str, session: SessionDep) -> dict:
+    """The questions every run's quick test asks (none yet: chosen at the first quick test)."""
+    from ..services import quick_test
+
+    path = Path(_profile(session, ai_id).folder) / quick_test.FIXED
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"questions": []}
+    return {"questions": data.get("questions") or []}
+
+
+@router.delete("/api/myai/{ai_id}/quick-questions")
+def reset_quick_questions(ai_id: str, session: SessionDep) -> dict:
+    """Choose new quick-test questions at the next quick test (e.g. after the data changed a lot)."""
+    from ..services import quick_test
+
+    (Path(_profile(session, ai_id).folder) / quick_test.FIXED).unlink(missing_ok=True)
+    return {"questions": []}
+
+
 class ForgetBody(BaseModel):
     provider: str = Field(max_length=20)
     model: str = Field(min_length=1, max_length=300)
