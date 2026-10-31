@@ -87,14 +87,21 @@ def detect_response_markers(rendered: str) -> tuple[str, dict[str, str]] | None:
 
 class Watchdog:
     """Stops a run that has gone wrong, from its logged numbers: a loss that is not a number (the
-    weights are broken from here on), or a gradient norm far above its usual size (the update
-    jumped; what follows is usually lost). The app watches the graphics card's memory and heat."""
+    weights are broken from here on), a gradient norm that stays not a number, or one far above
+    its usual size (the update jumped; what follows is usually lost). The app watches the graphics
+    card's memory and heat.
+
+    One gradient norm that is inf or NaN is normal with fp16 (cards without bf16, e.g. a GTX
+    1650): the loss scaler finds the overflow, skips that update and lowers its scale. Only a few
+    in a row mean the run is not learning any more."""
 
     SPIKE = 10.0  # times the median gradient norm so far
     WARM = 10  # logged steps before spikes are judged (the first ones are large anyway)
+    BAD_NORMS = 3  # gradient norms in a row that are not a number
 
     def __init__(self) -> None:
         self.norms: list[float] = []
+        self.bad = 0  # gradient norms in a row that are not a number
 
     def check(self, logs: dict[str, Any] | None) -> tuple[str, float] | None:
         import math
@@ -107,7 +114,9 @@ class Watchdog:
         if not isinstance(norm, (int, float)):
             return None
         if not math.isfinite(norm):
-            return "nan_loss", float(norm)
+            self.bad += 1  # a skipped fp16 update; stop only when it keeps happening
+            return ("nan_loss", float(norm)) if self.bad >= self.BAD_NORMS else None
+        self.bad = 0
         if len(self.norms) >= self.WARM:
             usual = sorted(self.norms)[len(self.norms) // 2]
             if usual > 0 and norm > self.SPIKE * usual:

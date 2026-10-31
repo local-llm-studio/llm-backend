@@ -532,6 +532,13 @@ def test_the_graphics_card_watch_stops_a_hot_or_full_card(monkeypatch, tmp_path)
     assert w.check({"loss": 1.0, "grad_norm": 5.0}) is None
     assert w.check({"loss": 1.0, "grad_norm": 30.0}) == ("grad_spike", 30.0)
     assert w.check({"loss": float("nan")})[0] == "nan_loss"
+    # an fp16 overflow skips one update (grad_norm nan, loss fine): only a few in a row stop it
+    w = Watchdog()
+    assert w.check({"loss": 2.6, "grad_norm": float("nan")}) is None
+    assert w.check({"loss": 2.5, "grad_norm": 1.2}) is None
+    assert w.check({"loss": 2.5, "grad_norm": float("inf")}) is None
+    assert w.check({"loss": 2.5, "grad_norm": float("nan")}) is None
+    assert w.check({"loss": 2.5, "grad_norm": float("nan")})[0] == "nan_loss"
 
     manager = service.TrainingManager()
     monkeypatch.setattr(service, "HOT_SECONDS", 0)
