@@ -1,9 +1,15 @@
-"""Lao pivot translation: status and the explicit model download."""
+"""Lao pivot translation: status and the explicit model download; one message translated."""
+
+import asyncio
+from typing import Literal
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 
+from ..services import chat_tree
 from ..translate import deps
 from ..voice.models import TRANSLATE_REPO
+from .deps import SessionDep
 
 router = APIRouter()
 
@@ -32,3 +38,15 @@ def download(request: Request) -> dict:
     deps.require()
     request.app.state.downloads.start("translate", None)
     return _status(request)
+
+
+class TranslateBody(BaseModel):
+    to: Literal["lo", "th", "en"]
+
+
+@router.post("/api/messages/{message_id}/translate")
+async def translate_message(message_id: str, body: TranslateBody, request: Request, session: SessionDep) -> dict:
+    """One message in another language, by the translator on this PC (shown under it, not saved)."""
+    message = chat_tree.get_message(session, message_id)
+    text = await asyncio.to_thread(request.app.state.translator.translate, message.content, body.to)
+    return {"to": body.to, "text": text}

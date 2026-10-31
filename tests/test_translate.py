@@ -140,3 +140,25 @@ def test_eval_run_through_the_pivot(client, translator, monkeypatch):
     assert by["ນະຄອນຫຼວງ?"]["output"] == "LO(m says ວຽງຈັນ)"  # translated question in, answer back to Lao
     assert by["Capital?"]["output"] == "m says ວຽງຈັນ"  # not Lao: asked directly
     assert "<2en> ນະຄອນຫຼວງ?" in FakeModel.calls
+
+
+def test_one_message_is_translated_and_not_saved(client, translator):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import Chat, Message
+
+    with Session(get_engine()) as s:
+        chat = Chat(title="t")
+        s.add(chat)
+        s.flush()
+        m = Message(chat_id=chat.id, role="assistant", content="สวัสดี")
+        s.add(m)
+        s.commit()
+        mid = m.id
+    out = client.post(f"/api/messages/{mid}/translate", json={"to": "lo"}).json()
+    assert out == {"to": "lo", "text": "LO(สวัสดี)"}
+    with Session(get_engine()) as s:
+        assert s.get(Message, mid).content == "สวัสดี"
+    assert client.post(f"/api/messages/{mid}/translate", json={"to": "fr"}).status_code == 422
+    assert client.post("/api/messages/nope/translate", json={"to": "lo"}).status_code == 404
