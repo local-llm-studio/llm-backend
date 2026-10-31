@@ -616,3 +616,25 @@ def test_a_locked_split_is_passed_to_prepare_and_can_be_unlocked(client, fake_en
     lock.write_text(json.dumps({"val": ["a"], "test": ["b", "c"]}))
     assert client.get(f"/api/myai/{ai['id']}/dataset").json()["locked"] == {"val": 1, "test": 2}
     assert client.delete(f"/api/myai/{ai['id']}/dataset/lock").json()["locked"] is None and not lock.exists()
+
+
+@respx.mock
+def test_a_setting_tried_at_other_values_one_run_after_another(client, fake_env):
+    ai = _ai_with_data(client)
+    respx.get("http://localhost:1234/api/v1/models").respond(json={"models": []})
+    respx.get("http://localhost:11434/api/tags").respond(json={"models": []})
+    train = {**BODY, "max_steps": -1, "epochs": 1}
+    sweep = {"train": train, "setting": "epochs", "values": [2, 3]}
+    job = client.post(f"/api/myai/{ai['id']}/train/sweep", json=sweep).json()
+    assert job["queued"] == ["epochs=2.0", "epochs=3.0"]
+    end = time.time() + 40
+    runs: list = []
+    while time.time() < end:
+        runs = client.get(f"/api/myai/{ai['id']}/runs").json()
+        if len(runs) == 3 and all(r["status"] == "finished" for r in runs):
+            break
+        time.sleep(0.1)
+    assert sorted(r["config"]["epochs"] for r in runs) == [1, 2, 3]
+    assert len({r["compare_group"] for r in runs}) == 1
+    bad = {"train": train, "setting": "learning_rate", "values": [5]}
+    assert client.post(f"/api/myai/{ai['id']}/train/sweep", json=bad).json()["error"]["code"] == "TRAINING_INVALID"

@@ -167,20 +167,51 @@ class CompareBody(BaseModel):
     others: list[str] = Field(min_length=1, max_length=2)
 
 
+class SweepBody(BaseModel):
+    train: TrainBody
+    # one setting tried at other values, one run after another (the form's own value runs first)
+    setting: Literal["epochs", "learning_rate", "lora_r"]
+    values: list[float] = Field(min_length=1, max_length=3)
+
+
 @router.post("/api/myai/{ai_id}/train/compare")
 async def start_compare(ai_id: str, body: CompareBody, request: Request, session: SessionDep) -> dict:
     """The same data and settings on two or three base models, one run after another (each with
     its quick test), to see which base suits this AI. Stopping a run by hand drops the rest."""
-    from ..models import new_id
-
-    if body.train.resume_run or body.train.from_run or body.train.method != "sft":
-        raise AppError("TRAINING_INVALID", field="compare")
     for base in body.others:
         if not service.HF_REPO.fullmatch(base) or base == body.train.base_model:
             raise AppError("TRAINING_INVALID", field="others")
-    group = new_id()
-    manager = _manager(request)
     rest = [body.train.model_copy(update={"base_model": b, "confirm_risks": True}) for b in body.others]
+    return _start_group(ai_id, body.train, rest, request, session, lambda t: t.base_model)
+
+
+@router.post("/api/myai/{ai_id}/train/sweep")
+async def start_sweep(ai_id: str, body: SweepBody, request: Request, session: SessionDep) -> dict:
+    """The same data on the same base model, one setting tried at a few values (epochs, learning
+    rate or LoRA rank), one run after another, each with its quick test: which value suits it."""
+    limits = {"epochs": (0.1, 20), "learning_rate": (1e-6, 0.01), "lora_r": (4, 128)}
+    low, high = limits[body.setting]
+    if any(not low <= v <= high for v in body.values):
+        raise AppError("TRAINING_INVALID", field="values")
+    if body.setting == "epochs" and body.train.max_steps > 0:
+        raise AppError("TRAINING_INVALID", field="max_steps")  # steps would override the passes
+    cast = int if body.setting == "lora_r" else float
+    rest = [body.train.model_copy(update={body.setting: cast(v), "confirm_risks": True}) for v in body.values]
+    return _start_group(
+        ai_id, body.train, rest, request, session, lambda t: f"{body.setting}={getattr(t, body.setting)}"
+    )
+
+
+def _start_group(
+    ai_id: str, first: TrainBody, rest: list[TrainBody], request: Request, session: Session, label
+) -> dict:  # noqa: ANN001
+    """Start `first` now and queue `rest` (runs of one comparison: they share a group); each
+    starts when the one before it ends."""
+    from ..models import new_id
+
+    if first.resume_run or first.from_run or first.method != "sft":
+        raise AppError("TRAINING_INVALID", field="compare")
+    group = new_id()
 
     def queued(train: TrainBody):  # noqa: ANN202
         def begin() -> service.TrainJob:
@@ -188,14 +219,14 @@ async def start_compare(ai_id: str, body: CompareBody, request: Request, session
 
             with Session(get_engine()) as s:
                 job = _begin(ai_id, train, request, s, compare_group=group)
-            job.queued = [t.base_model for t in rest[rest.index(train) + 1 :]]
+            job.queued = [label(t) for t in rest[rest.index(train) + 1 :]]
             return job
 
         return begin
 
-    job = _begin(ai_id, body.train, request, session, compare_group=group)
-    manager.queue = [queued(t) for t in rest]
-    job.queued = [t.base_model for t in rest]
+    job = _begin(ai_id, first, request, session, compare_group=group)
+    _manager(request).queue = [queued(t) for t in rest]
+    job.queued = [label(t) for t in rest]
     return job.to_dict()
 
 
