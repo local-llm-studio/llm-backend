@@ -235,12 +235,30 @@ async def _search(args: dict, ctx: ToolContext) -> str:
     return "Notion search results:\n" + "\n".join(rows) if rows else "Nothing in the shared Notion pages matches."
 
 
-def _read_preview(args: dict, ctx: ToolContext) -> dict:
-    return {"page": page_id(args["page"]), "service": "Notion"}
+async def _find_page(name: str, token: str) -> tuple[str, str]:
+    """A page by its title (small models pass a name, not an id): Notion's search, the exact
+    title first (any case), else the first page found; not_shared when nothing matches."""
+    q = " ".join(name.split())
+    data = await call(token, "POST", "/search", {"query": q, "page_size": MAX_SEARCH})
+    pages = [r for r in data.get("results") or [] if r.get("object") == "page"]
+    if not pages:
+        raise AppError("NOTION_FAILED", reason="notion_not_shared")
+    best = next((r for r in pages if title_of(r).casefold() == q.casefold()), pages[0])
+    return best["id"], title_of(best)
+
+
+async def _read_preview(args: dict, ctx: ToolContext) -> dict:
+    try:
+        return {"page": page_id(args["page"]), "service": "Notion"}
+    except AppError as e:
+        if e.code != "NOTION_BAD_ID":
+            raise
+    pid, title = await _find_page(args["page"], ctx.config.notion_token)
+    return {"page": pid, "title": title, "service": "Notion"}
 
 
 async def _read(args: dict, ctx: ToolContext) -> str:
-    pid = _read_preview(args, ctx)["page"]
+    pid = (await _read_preview(args, ctx))["page"]
     token = ctx.config.notion_token
     page = await call(token, "GET", f"/pages/{pid}")
     lines, cursor, seen = [f"# {title_of(page)}", page.get("url", "")], None, 0
@@ -407,8 +425,10 @@ CONTENT = {"type": "string", "maxLength": MAX_WRITE_CHARS, "description": "Markd
 for tool in (
     Tool("notion_search", "T1", "Search the Notion pages the user shared with this app (titles, ids, links).",
          _obj(query=QUERY), run=_search, preview=_search_preview, timeout=30.0, enabled=enabled),
-    Tool("notion_read_page", "T1", "Read the text of one Notion page (by id or link) the user shared with this app.",
-         _obj(page=REF), run=_read, preview=_read_preview, timeout=60.0, enabled=enabled),
+    Tool("notion_read_page", "T1", "Read the text of one Notion page the user shared with this app: give its id, its "
+         "link or just its title (the page is then searched for by title).",
+         _obj(page={"type": "string", "maxLength": 300, "description": "A Notion page id, its link or its title"}),
+         run=_read, preview=_read_preview, timeout=60.0, enabled=enabled),
     Tool("notion_create_page", "T3", "Create a new Notion page under a shared page or database, with a title and "
          "Markdown content. The user must approve.", _obj(parent=REF, title=TITLE, content=CONTENT),
          run=_create, preview=_create_preview, timeout=60.0, enabled=enabled),

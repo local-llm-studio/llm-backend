@@ -221,3 +221,36 @@ async def test_reading_shows_block_ids_and_properties_to_edit():
     )
     text = await REGISTRY["notion_read_page"].run({"page": PAGE}, ctx())
     assert "- Status: Open" in text and f"10 kg  [block {BLOCK_ID}]" in text
+
+
+@respx.mock
+async def test_a_page_can_be_read_by_its_title():
+    # small models pass the name ("myplan"), not an id: the exact title wins over the first hit
+    other = {
+        "object": "page",
+        "id": "11111111-1111-1111-1111-111111111111",
+        "properties": {"Name": {"type": "title", "title": [{"plain_text": "myplan old"}]}},
+    }
+    mine = {
+        "object": "page",
+        "id": PAGE_ID,
+        "properties": {"Name": {"type": "title", "title": [{"plain_text": "MyPlan"}]}},
+    }
+    search = respx.post(f"{notion.API}/search").mock(return_value=httpx.Response(200, json={"results": [other, mine]}))
+    respx.get(f"{notion.API}/pages/{PAGE_ID}").mock(return_value=httpx.Response(200, json=mine))
+    respx.get(f"{notion.API}/blocks/{PAGE_ID}/children").mock(
+        return_value=httpx.Response(200, json={"results": [], "has_more": False})
+    )
+    preview = await REGISTRY["notion_read_page"].preview({"page": " myplan "}, ctx())
+    assert preview == {"page": PAGE_ID, "title": "MyPlan", "service": "Notion"}
+    text = await REGISTRY["notion_read_page"].run({"page": "myplan"}, ctx())
+    assert text.startswith("# MyPlan") or "# MyPlan" in text
+    assert json.loads(search.calls[0].request.content)["query"] == "myplan"
+
+
+@respx.mock
+async def test_a_title_that_matches_nothing_is_explained():
+    respx.post(f"{notion.API}/search").mock(return_value=httpx.Response(200, json={"results": []}))
+    with pytest.raises(AppError) as e:
+        await REGISTRY["notion_read_page"].run({"page": "nothing here"}, ctx())
+    assert e.value.params["reason"] == "notion_not_shared"
