@@ -76,6 +76,47 @@ def questions(folder: Path) -> list[str]:
     return picked + GENERAL[: QUESTIONS - len(picked)]
 
 
+def references(folder: Path) -> dict[str, str]:
+    """The data's own answer to each held-out question (test and validation): what a teacher
+    grades the run's answer against."""
+    out: dict[str, str] = {}
+    for name in ("test.jsonl", "val.jsonl"):
+        path = folder / "datasets" / name
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            try:
+                messages = json.loads(line)["messages"]
+                users = [m["content"] for m in messages if m.get("role") == "user"]
+                answer_ = messages[-1]["content"] if messages[-1].get("role") == "assistant" else None
+            except (ValueError, KeyError, TypeError, IndexError):
+                continue
+            if users and answer_:
+                out.setdefault(users[-1].strip(), answer_)
+    return out
+
+
+async def grade(result: dict[str, Any], provider: Any, model: str) -> dict[str, Any]:
+    """A bigger model (the teacher) scores each answer that has a reference, 1 (wrong) to 5 (same
+    meaning, correct), as Evaluate's judge does. The general questions have no reference."""
+    from .evals import JUDGE_PROMPT, parse_judge
+
+    scores = []
+    for a in result.get("answers") or []:
+        a.pop("grade", None)
+        if not a.get("reference") or not a.get("answer"):
+            continue
+        prompt = JUDGE_PROMPT.format(prompt=a["question"], reference=a["reference"], output=a["answer"][:8000])
+        reply = await provider.complete(model, [{"role": "user", "content": prompt}], max_tokens=16)
+        score = parse_judge(reply)
+        if score is not None:
+            a["grade"] = score
+            scores.append(score)
+    result["grade"] = round(sum(scores) / len(scores), 2) if scores else None
+    result["graded_by"] = f"{provider.name}:{model}"
+    return result
+
+
 async def answer(provider: Any, model: str, system: str, question: str) -> dict[str, Any]:
     """One answer with its checks; a loop is stopped as soon as it shows."""
     messages = ([{"role": "system", "content": system}] if system.strip() else []) + [
@@ -129,8 +170,12 @@ async def run(session: Session, profile: AIProfile, run_name: str, llama: Any) -
     else:
         provider = get_provider(target["provider"], session)
     answers = []
+    refs = references(Path(profile.folder))
     for q in questions(Path(profile.folder)):
-        answers.append(await answer(provider, target["model"], profile.system_prompt or "", q))
+        a = await answer(provider, target["model"], profile.system_prompt or "", q)
+        if refs.get(q):
+            a["reference"] = refs[q][:4000]  # the data's answer: a teacher can grade against it
+        answers.append(a)
     langs = [a["language"] for a in answers if a["language"]]
     return {
         "run": run_name,

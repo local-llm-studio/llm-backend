@@ -150,7 +150,8 @@ def quick_summary(run_dir: Path) -> dict[str, Any] | None:
     result = _read_json(run_dir / "quick-test.json")
     if not result or not isinstance(result.get("answers"), list):
         return None
-    return {k: result.get(k) for k in ("good", "repeating", "lao", "at")} | {"total": len(result["answers"])}
+    keys = ("good", "repeating", "lao", "at", "grade")
+    return {k: result.get(k) for k in keys} | {"total": len(result["answers"])}
 
 
 def samples(folder: Path, run: str) -> list[dict[str, Any]]:

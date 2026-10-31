@@ -311,6 +311,31 @@ def run_checkpoints(ai_id: str, run: str, session: SessionDep) -> list[dict]:
     return service.checkpoints(Path(_profile(session, ai_id).folder), run)
 
 
+class GradeBody(BaseModel):
+    provider: Literal["lmstudio", "ollama"]
+    model: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/api/myai/{ai_id}/runs/{run}/grade")
+async def grade_quick_test(ai_id: str, run: str, body: GradeBody, request: Request, session: SessionDep) -> dict:
+    """A bigger model (the teacher) scores the run's quick test answers against the data's own
+    answers, 1 to 5: whether it answers correctly, not only in the right language."""
+    from ..services import quick_test as quick
+
+    if not service.RUN.fullmatch(run):
+        raise AppError("TRAINING_INVALID", field="run")
+    path = Path(_profile(session, ai_id).folder) / "training" / run / "quick-test.json"
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AppError("QUICK_TEST_MISSING", 409, run=run) from e
+    if not any(a.get("reference") for a in result.get("answers") or []):
+        raise AppError("QUICK_TEST_NO_REFERENCE", 409, run=run)
+    result = await quick.grade(result, get_provider(body.provider, session), body.model)
+    path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    return result
+
+
 @router.get("/api/myai/{ai_id}/runs/{run}/samples")
 def run_samples(ai_id: str, run: str, session: SessionDep) -> list[dict]:
     """The answers a run gave at each checkpoint to the same few questions."""

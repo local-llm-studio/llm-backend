@@ -739,3 +739,26 @@ def test_a_general_set_made_before_the_extra_questions_gets_them_once(client):
         s.commit()
         forgetting.ensure_set(s)
         assert len(s.exec(select(EvalItem).where(EvalItem.set_id == old.id)).all()) == count - 1
+
+
+def test_a_teacher_grades_the_quick_test_against_the_datas_answers(client, monkeypatch):
+    from app.routers import training as training_router
+
+    ai = _ai_with_data(client)
+    run_dir = Path(ai["folder"]) / "training/run-001"
+    run_dir.mkdir(parents=True)
+    answers = [
+        {"question": "q1", "answer": "right", "reference": "right", "problems": []},
+        {"question": "q2", "answer": "wrong", "reference": "right", "problems": []},
+        {"question": "ສະບາຍດີ", "answer": "hi", "problems": []},  # a general question: no reference
+    ]
+    (run_dir / "quick-test.json").write_text(json.dumps({"answers": answers, "good": 3}), encoding="utf-8")
+    teacher = Teacher(["5", "Score: 2"])
+    monkeypatch.setattr(training_router, "get_provider", lambda name, session: teacher)
+    url = f"/api/myai/{ai['id']}/runs/run-001/grade"
+    out = client.post(url, json={"provider": "lmstudio", "model": "big"}).json()
+    assert [a.get("grade") for a in out["answers"]] == [5.0, 2.0, None]
+    assert out["grade"] == 3.5 and out["graded_by"] == "lmstudio:big" and len(teacher.prompts) == 2
+    assert client.get(f"/api/myai/{ai['id']}/runs").json()[0]["quick_test"]["grade"] == 3.5
+    missing = client.post(f"/api/myai/{ai['id']}/runs/run-009/grade", json={"provider": "lmstudio", "model": "big"})
+    assert missing.json()["error"]["code"] == "QUICK_TEST_MISSING"
