@@ -1114,6 +1114,22 @@ def versions(message_id: str, session: SessionDep) -> list[dict]:
     return [chat_tree.message_dict(m) for m in chat_tree.siblings(session, msg)]
 
 
+PINNED_MAX = 500
+
+
+@router.get("/api/pinned")
+def pinned(session: SessionDep) -> list[dict]:
+    """Pinned messages of every chat, newest first, with their chat's title."""
+    rows = session.exec(
+        select(Message, Chat)
+        .join(Chat, col(Chat.id) == col(Message.chat_id))
+        .where(Message.pinned == True)  # noqa: E712
+        .order_by(col(Message.created_at).desc())
+        .limit(PINNED_MAX)
+    )
+    return [{"message": chat_tree.message_dict(m), "chat_id": c.id, "chat_title": c.title} for m, c in rows]
+
+
 class PinBody(BaseModel):
     pinned: bool
 
