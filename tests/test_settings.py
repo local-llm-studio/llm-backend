@@ -44,3 +44,21 @@ def test_ui_mode_and_last_pages(client):
     # a page of the other mode, or an unknown mode, is refused
     for bad in ({"ui.page.chat": "evals"}, {"ui.page.studio": "settings"}, {"ui.mode": "lab"}):
         assert client.patch("/api/settings", json=bad).json()["error"]["code"] == "INVALID_SETTING"
+
+
+def test_every_page_of_the_app_can_be_saved_as_the_last_page():
+    """The pages of each mode in the frontend (when it is next to this repository) are all accepted."""
+    import re
+    from pathlib import Path
+
+    import pytest
+
+    from app.routers.settings import CHOICES
+
+    ui = Path(__file__).resolve().parents[2] / "llm-frontend" / "src" / "stores" / "ui.ts"
+    if not ui.is_file():
+        pytest.skip("the frontend is not next to this repository")
+    text = ui.read_text(encoding="utf-8")
+    for name, key in (("CHAT_PAGES", "ui.page.chat"), ("STUDIO_PAGES", "ui.page.studio")):
+        listed = re.search(name + r": Page\[\] = \[([^\]]*)\]", text).group(1)
+        assert set(re.findall(r'"([a-z]+)"', listed)) == CHOICES[key], key

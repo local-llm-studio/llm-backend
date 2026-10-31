@@ -160,9 +160,13 @@ CHOICES = {
     "ui.language": {"en", "lo", "th"},
     "ui.theme": {"system", "light", "dark"},
     "ui.mode": {"chat", "studio"},
-    "ui.page.chat": {"chat", "projects", "memory", "knowledge", "review", "models", "customize"},
+    # every page of each mode (llm-frontend/src/stores/ui.ts CHAT_PAGES / STUDIO_PAGES)
+    "ui.page.chat": {
+        *("chat", "look", "video", "projects", "pinned"),
+        *("memory", "knowledge", "review", "models", "customize"),
+    },
     "providers.ollama.keep_alive": {"5m", "30m", "2h", "24h"},
-    "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "tasks"},
+    "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "board", "tasks"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.device": {"auto", "gpu", "cpu"},
     "myai.engine": {"provider", "builtin"},
