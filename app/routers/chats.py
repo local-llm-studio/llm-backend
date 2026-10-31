@@ -1132,6 +1132,7 @@ def pinned(session: SessionDep) -> list[dict]:
 
 class PinBody(BaseModel):
     pinned: bool
+    note: str | None = Field(default=None, max_length=500)  # None: keep the note as it is
 
 
 @router.put("/api/messages/{message_id}/pin")
@@ -1139,6 +1140,8 @@ def pin(message_id: str, body: PinBody, session: SessionDep) -> dict:
     """Pin a message to the top of its chat, or unpin it."""
     msg = chat_tree.get_message(session, message_id)
     msg.pinned = body.pinned
+    if body.note is not None:
+        msg.pin_note = body.note.strip() or None
     session.add(msg)
     session.commit()
     session.refresh(msg)

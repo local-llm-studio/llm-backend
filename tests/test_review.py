@@ -198,6 +198,10 @@ def test_pin_a_message_and_unpin_it(client):
     assert [(p["message"]["id"], p["chat_id"], p["chat_title"]) for p in listed] == [
         (user_id, chat["id"], "Capital of Laos?")
     ]
+    noted = client.put(f"/api/messages/{user_id}/pin", json={"pinned": True, "note": " price list "}).json()
+    assert noted["pin_note"] == "price list"
+    assert client.get("/api/pinned").json()[0]["message"]["pin_note"] == "price list"
+    assert client.put(f"/api/messages/{user_id}/pin", json={"pinned": True}).json()["pin_note"] == "price list"
     assert client.put(f"/api/messages/{user_id}/pin", json={"pinned": False}).json()["pinned"] is False
     assert client.get("/api/pinned").json() == []
     assert client.put("/api/messages/nope/pin", json={"pinned": True}).status_code == 404
