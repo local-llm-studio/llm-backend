@@ -9,7 +9,7 @@ from typing import Any
 from training.prepare import NEAR_DUPLICATE, _trigrams
 
 from .dataset_import import language, norm_question
-from .myai import SOURCE_DIR
+from .myai import NL, SOURCE_DIR
 
 MAX_ROWS = 5_000  # rows looked at (the near-duplicate check compares every pair)
 NEAR_MAX_ROWS = 2_000
@@ -33,6 +33,53 @@ def _rows(folder: Path) -> list[dict[str, Any]]:
             if len(out) >= MAX_ROWS:
                 return out
     return out
+
+
+def _key(line: str) -> tuple | None:
+    """A conversation as it is compared for exact repeats (spacing and case aside), or None."""
+    try:
+        messages = json.loads(line).get("messages") or []
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        return None
+    return tuple((m.get("role"), norm_question(str(m.get("content", "")))) for m in messages) or None
+
+
+def _duplicates(folder: Path) -> int:
+    seen: set[tuple] = set()
+    count = 0
+    for path in sorted((folder / SOURCE_DIR).glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            key = _key(line)
+            if key is None:
+                continue
+            count += key in seen
+            seen.add(key)
+    return count
+
+
+def dedupe(folder: Path) -> int:
+    """Remove conversations that are exactly the same as one before them (files by name, lines in
+    order; spacing and case aside). The first one is kept. Returns how many were removed."""
+    seen: set[tuple] = set()
+    removed = 0
+    for path in sorted((folder / SOURCE_DIR).glob("*.jsonl")):
+        lines = path.read_text(encoding="utf-8-sig").split(NL)
+        kept = []
+        for line in lines:
+            key = _key(line) if line.strip() else None
+            if key is not None and key in seen:
+                removed += 1
+                continue
+            if key is not None:
+                seen.add(key)
+            kept.append(line)
+        if len(kept) != len(lines):
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(NL.join(kept), encoding="utf-8", newline=NL)
+            tmp.replace(path)
+    return removed
 
 
 def health(folder: Path) -> dict[str, Any]:
@@ -68,6 +115,7 @@ def health(folder: Path) -> dict[str, Any]:
         tips.append({"code": "few_rows", "rows": len(rows), "min": MIN_ROWS})
     if rows and languages["lo"] * 2 < len(rows):
         tips.append({"code": "few_lao", "lao": languages["lo"], "rows": len(rows)})
+    duplicates = _duplicates(folder)
     if repeated or near:
         tips.append({"code": "repeats", "count": repeated + len(near)})
     if short:
@@ -79,6 +127,7 @@ def health(folder: Path) -> dict[str, Any]:
         "lengths": lengths,
         "files": files,
         "repeated": repeated,
+        "duplicates": duplicates,  # the whole conversation the same: Remove repeats takes them out
         "near": {"checked": checked, "count": len(near), "examples": near[:5]},
         "short": {"count": len(short), "examples": short[:5]},
         "tips": tips,

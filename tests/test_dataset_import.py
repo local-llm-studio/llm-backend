@@ -206,6 +206,22 @@ def test_the_datas_health_counts_languages_lengths_repeats_and_short_answers(cli
     assert {t["code"] for t in h["tips"]} >= {"few_rows", "few_lao", "repeats", "short"}
 
 
+def test_remove_repeats_keeps_the_first_of_each_same_conversation(client):
+    ai = _create(client)
+    rows = [("manual.jsonl", "ລາຄາ", "100 ກີບ"), ("manual.jsonl", "ລາຄາ ", "100  ກີບ"), ("manual.jsonl", "ລາຄາ", "ຮ້ອຍກີບ"),
+            ("collected.jsonl", "ລາຄາ", "100 ກີບ"), ("collected.jsonl", "hi", "hello")]  # fmt: skip
+    for file, q, a in rows:
+        msgs = [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json={"messages": msgs, "file": file})
+    assert client.get(f"/api/myai/{ai['id']}/dataset/health").json()["duplicates"] == 2
+    out = client.post(f"/api/myai/{ai['id']}/dataset/dedupe").json()
+    # collected.jsonl comes first by name, so its copy is the one kept
+    assert out["removed"] == 2
+    assert {f["name"]: f["records"] for f in out["summary"]["files"]} == {"collected.jsonl": 2, "manual.jsonl": 1}
+    assert client.get(f"/api/myai/{ai['id']}/dataset/health").json()["duplicates"] == 0
+    assert client.post(f"/api/myai/{ai['id']}/dataset/dedupe").json()["removed"] == 0
+
+
 def test_the_data_is_exported_as_jsonl_or_csv_and_imports_again(client):
     ai = _create(client)
     msgs = [{"role": "system", "content": "ຕອບເປັນລາວ"}, {"role": "user", "content": "ລາຄາ, ເທົ່າໃດ"},

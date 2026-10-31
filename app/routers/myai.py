@@ -883,6 +883,16 @@ def dataset_health(ai_id: str, session: SessionDep) -> dict:
     return data_health.health(Path(_get(session, ai_id).folder))
 
 
+@router.post("/api/myai/{ai_id}/dataset/dedupe")
+def dedupe_dataset(ai_id: str, session: SessionDep) -> dict:
+    """Remove the conversations that are exactly the same as one before them (the first is kept)."""
+    from ..services import data_health
+
+    profile = _get(session, ai_id)
+    removed = data_health.dedupe(Path(profile.folder))
+    return {"removed": removed, "summary": service.dataset_summary(profile)}
+
+
 @router.delete("/api/myai/{ai_id}/dataset/lock")
 def unlock_split(ai_id: str, session: SessionDep) -> dict:
     """Forget the locked validation and test questions: the next locked run makes a new split."""
