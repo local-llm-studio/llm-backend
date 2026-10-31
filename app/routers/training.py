@@ -79,6 +79,52 @@ def status(request: Request, session: SessionDep) -> dict:
     }
 
 
+class TokensBody(BaseModel):
+    base_model: str = Field(max_length=200)
+    max_seq_length: int = Field(default=512, ge=64, le=32768)
+
+
+@router.post("/api/myai/{ai_id}/dataset/tokens")
+async def count_tokens(ai_id: str, body: TokensBody, session: SessionDep) -> dict:
+    """Token lengths of the AI's data with the base model's own tokenizer (from the download
+    cache, run in the training environment): which rows training would cut off."""
+    profile = _profile(session, ai_id)
+    if not service.HF_REPO.fullmatch(body.base_model):
+        raise AppError("TRAINING_INVALID", field="base_model")
+    python = service.train_python(settings_router.read_all(session))
+    if not python.is_file():
+        raise AppError("TRAINING_ENV_MISSING", 409, path=str(python))
+    args = ["-m", "training.count_tokens", "--ai", profile.folder, "--base", body.base_model]
+    args += ["--max-length", str(body.max_seq_length)]
+
+    def run() -> str:
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "HF_HUB_OFFLINE": "1"}
+        out = subprocess.run(
+            [str(python), *args],
+            cwd=str(service.BACKEND_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=300,
+            creationflags=flags,
+        )
+        return out.stdout
+
+    try:
+        output = await asyncio.to_thread(run)
+    except subprocess.TimeoutExpired as e:
+        raise AppError("TOKENS_FAILED", 504, detail="timeout") from e
+    for line in reversed(output.splitlines()):
+        event = service._event(line)
+        if event and event.get("type") == "tokens":
+            return {k: v for k, v in event.items() if k not in ("type", "time")}
+        if event and event.get("type") == "error":
+            raise AppError(str(event.get("code") or "TOKENS_FAILED"), 409, base=body.base_model)
+    raise AppError("TOKENS_FAILED", 500, detail=output[-300:])
+
+
 @router.post("/api/training/doctor")
 async def doctor(session: SessionDep) -> dict:
     """The training environment's own check (GPU, CUDA, bf16, VRAM, disk, libraries). Before that

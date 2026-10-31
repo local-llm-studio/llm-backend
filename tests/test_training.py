@@ -336,3 +336,27 @@ def test_export_retries_on_the_cpu_only_when_the_gpu_is_too_small():
     assert memory_short(offload)
     assert memory_short(RuntimeError("CUDA out of memory. Tried to allocate 20.00 MiB"))
     assert not memory_short(ValueError("Unrecognized model in unsloth/x"))
+
+
+def test_count_tokens_uses_the_tokenizer_and_reports_rows_over_the_length(tmp_path, capsys, monkeypatch):
+    import sys
+    import types
+
+    from training import count_tokens
+
+    class Tok:
+        def apply_chat_template(self, messages, tokenize=True):
+            return list(" ".join(m["content"] for m in messages))  # one token per character
+
+    fake = types.ModuleType("transformers")
+    fake.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda name, local_files_only: Tok())
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    folder = _ai(tmp_path)
+    pair = lambda n: [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a" * n}]  # noqa: E731
+    rows = [{"messages": pair(n)} for n in (10, 100)]
+    (folder / "datasets" / "source").mkdir(parents=True, exist_ok=True)
+    _jsonl(folder / "datasets" / "source" / "manual.jsonl", rows)
+    count_tokens.main(["--ai", str(folder), "--base", "x/y", "--max-length", "50"])
+    out = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (out["rows"], out["over"], out["max"]) == (2, 1, 102)
+    assert out["files"] == {"manual.jsonl": {"rows": 2, "over": 1}} and out["examples"][0]["tokens"] == 102

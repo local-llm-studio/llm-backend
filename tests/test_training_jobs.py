@@ -72,6 +72,14 @@ version.mkdir(parents=True, exist_ok=True)
     "bytes": gguf.stat().st_size, "deploy": {"ollama": "x"}}))
 print(json.dumps({"type": "exported", "file": str(gguf)}))
 """,
+    "count_tokens.py": """
+import json, sys
+args = sys.argv[1:]
+if "unsloth/not-downloaded" in args:
+    print(json.dumps({"type": "error", "code": "TOKENIZER_MISSING"})); sys.exit(2)
+print(json.dumps({"type": "tokens", "rows": 3, "over": 1, "p50": 40, "p95": 700, "max": 700,
+                  "max_length": int(args[args.index("--max-length") + 1]), "files": {}, "examples": []}))
+""",
 }
 
 
@@ -651,3 +659,13 @@ def test_file_weights_are_kept_and_given_to_prepare(client, fake_env):
     args = json.loads((Path(ai["folder"]) / "datasets/prepare-args.json").read_text())
     assert args[args.index("--weight") + 1] == "collected.jsonl=3"
     assert client.put(url, json={"file": "collected.jsonl", "times": 1}).json()["files"][0]["weight"] == 1
+
+
+def test_token_lengths_with_the_base_models_tokenizer(client, fake_env):
+    ai = _ai_with_data(client)
+    url = f"/api/myai/{ai['id']}/dataset/tokens"
+    out = client.post(url, json={"base_model": "unsloth/Qwen3-1.7B", "max_seq_length": 512}).json()
+    assert out["over"] == 1 and out["max_length"] == 512 and out["p95"] == 700
+    missing = client.post(url, json={"base_model": "unsloth/not-downloaded"}).json()["error"]["code"]
+    assert missing == "TOKENIZER_MISSING"
+    assert client.post(url, json={"base_model": "../x"}).json()["error"]["code"] == "TRAINING_INVALID"
