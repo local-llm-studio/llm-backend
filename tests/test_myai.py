@@ -477,3 +477,12 @@ def test_two_runs_with_the_same_file_and_lm_studio_renaming_it(client):
     client.delete(f"/api/myai/{ai['id']}/runs/run-004")
     assert client.get("/api/myai").json()["items"][0]["trained"] is True
     assert client.get(f"/api/chats/{chat}").json()["model"] == ai["slug"]  # one file left: the folder name
+
+
+def test_an_ai_can_have_an_emoji(client):
+    ai = _create(client, icon=" 🦊 ")
+    assert ai["icon"] == "🦊"  # spaces dropped
+    r = client.put(f"/api/myai/{ai['id']}", json={**FINETUNE, "icon": "👩🏽‍💻"})
+    assert r.status_code == 200 and r.json()["icon"] == "👩🏽‍💻"
+    assert client.post(f"/api/myai/{ai['id']}/duplicate").json()["icon"] == "👩🏽‍💻"
+    assert client.post("/api/myai", json={**FINETUNE, "icon": "x" * 17}).status_code in (400, 422)

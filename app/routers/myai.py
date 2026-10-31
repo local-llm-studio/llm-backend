@@ -36,6 +36,8 @@ Method = Literal["scratch", "finetune", "distill"]
 
 class ProfileBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    # one emoji (or a short symbol); a few code points so flags and skin tones fit
+    icon: str = Field(default="", max_length=16)
     method: Method
     # "huggingface": the model it is trained from (a repository); ollama / lmstudio: older profiles
     base_provider: Literal["huggingface", "ollama", "lmstudio"] | None = None
@@ -100,6 +102,7 @@ def _check(session: Session, body: ProfileBody, self_id: str | None = None) -> d
     for key in ("base_model", "teacher_model"):
         fields[key] = (fields[key] or "").strip() or None
     fields["name"] = body.name.strip()
+    fields["icon"] = "".join(body.icon.split())
     return fields
 
 
@@ -116,6 +119,7 @@ def to_dict(session: Session, p: AIProfile, with_versions: bool = False) -> dict
     out: dict[str, Any] = {
         "id": p.id,
         "name": p.name,
+        "icon": p.icon,
         "slug": p.slug,
         "method": p.method,
         "base_provider": p.base_provider,
@@ -195,6 +199,7 @@ def export_ais(session: SessionDep) -> dict:
     """Profiles only: no folders, paths, datasets or model files."""
     keep = (
         "name",
+        "icon",
         "method",
         "base_provider",
         "base_model",
@@ -264,7 +269,9 @@ def update_ai(ai_id: str, body: ProfileBody, session: SessionDep) -> dict:
 def duplicate_ai(ai_id: str, request: Request, session: SessionDep) -> dict:
     src = _get(session, ai_id)
     fields = {k: getattr(src, k) for k in service.CONFIG_FIELDS}
-    fields.update(name=f"{src.name} (2)"[:80], license_note=src.license_note, eval_set_id=src.eval_set_id)
+    fields.update(
+        name=f"{src.name} (2)"[:80], icon=src.icon, license_note=src.license_note, eval_set_id=src.eval_set_id
+    )
     if fields["agent_mode"] and service.agent_blocked(session):
         fields["agent_mode"] = False
     return to_dict(session, _create(request, session, fields, notes=f"copy of {src.name}"), with_versions=True)

@@ -41,6 +41,7 @@ class CreateBody(BaseModel):
 
 class UpdateBody(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    icon: str | None = Field(default=None, max_length=16)  # one emoji; "" = the name's first letter
     languages: list[Lang] | None = Field(default=None, min_length=1, max_length=3)
     # "ready" needs an approved listening test (V6); "recording" is set by the first take
     status: Literal["draft", "archived"] | None = None
@@ -78,6 +79,8 @@ def update_voice(voice_id: str, body: UpdateBody, request: Request, session: Ses
     voice = _get(session, voice_id)
     if body.name is not None:
         voice.name = body.name.strip()
+    if body.icon is not None:
+        voice.icon = "".join(body.icon.split())
     if body.languages is not None:
         voice.languages_json = json.dumps(list(dict.fromkeys(body.languages)))
     if body.status == "archived":

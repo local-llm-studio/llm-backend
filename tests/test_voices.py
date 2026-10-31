@@ -116,3 +116,11 @@ def test_voice_folders_are_in_backups_only_when_asked(client, cfg):
     client.patch("/api/settings", json={"backup.include_voices": True})
     names = zipfile.ZipFile(client.post("/api/backup").json()["path"]).namelist()
     assert any(n.startswith("voices/") for n in names)
+
+
+def test_a_voice_can_have_an_emoji(client):
+    v = _create(client)
+    assert v["icon"] == ""
+    r = client.patch(f"/api/voices/{v['id']}", json={"icon": " 🎤 "})
+    assert r.status_code == 200 and r.json()["icon"] == "🎤"
+    assert client.patch(f"/api/voices/{v['id']}", json={"icon": ""}).json()["icon"] == ""

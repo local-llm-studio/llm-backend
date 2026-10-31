@@ -210,6 +210,7 @@ def to_dict(session: Session, data_dir: Path, voice: Voice) -> dict[str, Any]:
     return {
         "id": voice.id,
         "name": voice.name,
+        "icon": voice.icon,
         "speaker_name": voice.speaker_name,
         "languages": json.loads(voice.languages_json or "[]"),
         "consent": json.loads(voice.consent_json or "{}"),

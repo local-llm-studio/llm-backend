@@ -375,6 +375,7 @@ class AIProfile(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     name: str
     slug: str = Field(unique=True)
+    icon: str = ""  # an emoji shown instead of the name's first letter; empty = the letter
     method: str
     base_provider: str | None = None
     base_model: str | None = None
@@ -548,6 +549,7 @@ class Voice(SQLModel, table=True):
     id: str = Field(primary_key=True)
     folder_path: str
     name: str
+    icon: str = ""  # an emoji shown instead of the name's first letter; empty = the letter
     speaker_name: str
     languages_json: str = "[]"
     consent_json: str = "{}"
