@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 from starlette.background import BackgroundTask
@@ -833,6 +833,46 @@ def set_weight(ai_id: str, body: WeightBody, session: SessionDep) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(weights), encoding="utf-8")
     return service.dataset_summary(profile)
+
+
+@router.get("/api/myai/{ai_id}/dataset/export")
+def export_dataset(ai_id: str, session: SessionDep, format: Literal["jsonl", "csv"] = "jsonl") -> Response:
+    """Every source file as one file: JSONL (conversations as they are) or CSV for Excel (system,
+    question, answer, file), to keep, edit and import again (Import a file)."""
+    import csv
+    import io
+
+    profile = _get(session, ai_id)
+    folder = Path(profile.folder) / service.SOURCE_DIR
+    rows = []
+    for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            try:
+                record = json.loads(line)
+                messages = record["messages"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            rows.append((path.name, record, messages))
+    name = f"{profile.slug}-data"
+    if format == "jsonl":
+        records = [{**r, "meta": {**(r.get("meta") or {}), "file": f}} for f, r, _ in rows]
+        lines = [json.dumps(r, ensure_ascii=False) for r in records]
+        body = "".join(line + "\n" for line in lines)
+        media, filename = "application/x-ndjson", f"{name}.jsonl"
+    else:
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["system", "question", "answer", "file"])
+        for f, _, messages in rows:
+            system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
+            question = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+            answer = messages[-1].get("content", "") if messages and messages[-1].get("role") == "assistant" else ""
+            writer.writerow([system, question, answer, f])
+        body = "\ufeff" + out.getvalue()  # a BOM: Excel reads it as UTF-8 (Lao and Thai)
+        media, filename = "text/csv", f"{name}.csv"
+    return Response(
+        body.encode("utf-8"), media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
 
 
 @router.get("/api/myai/{ai_id}/dataset/health")

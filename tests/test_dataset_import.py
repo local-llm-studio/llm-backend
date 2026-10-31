@@ -204,3 +204,19 @@ def test_the_datas_health_counts_languages_lengths_repeats_and_short_answers(cli
     assert h["short"]["count"] == 2  # "100" and "ok"
     assert h["lengths"]["201–500"] == 1
     assert {t["code"] for t in h["tips"]} >= {"few_rows", "few_lao", "repeats", "short"}
+
+
+def test_the_data_is_exported_as_jsonl_or_csv_and_imports_again(client):
+    ai = _create(client)
+    msgs = [{"role": "system", "content": "ຕອບເປັນລາວ"}, {"role": "user", "content": "ລາຄາ, ເທົ່າໃດ"},
+            {"role": "assistant", "content": "100 ກີບ"}]  # fmt: skip
+    client.post(f"/api/myai/{ai['id']}/dataset/records", json={"messages": msgs, "file": "manual.jsonl"})
+    jsonl = client.get(f"/api/myai/{ai['id']}/dataset/export", params={"format": "jsonl"})
+    assert jsonl.headers["content-disposition"].endswith('.jsonl"')
+    record = json.loads(jsonl.text.splitlines()[0])
+    assert record["messages"] == msgs and record["meta"]["file"] == "manual.jsonl"
+    csv_text = client.get(f"/api/myai/{ai['id']}/dataset/export", params={"format": "csv"}).content.decode("utf-8")
+    assert csv_text.startswith("﻿system,question,answer,file") and '"ລາຄາ, ເທົ່າໃດ"' in csv_text
+    # back in through Import a file: the same conversation (already there, so it is a repeat)
+    out = _import(client, ai, csv_text.encode("utf-8"), "data.csv", question=1, answer=2, system=0)
+    assert out["report"]["counts"]["duplicate_data"] == 1
