@@ -14,3 +14,6 @@ __pycache__/
 *.db-wal
 *.db-shm
 chat_logs/
+# notes for the coding assistant and plan files stay on this PC
+CLAUDE.md
+PHASE*.md

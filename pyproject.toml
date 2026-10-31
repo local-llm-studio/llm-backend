@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Phase 2. Not installed by default; the UI shows the install command when missing.
+# Voice. Not installed by default; the UI shows the install command when missing.
 voice = [
   "faster-whisper>=1.1",      # 1.2.1 on PyPI 2026-10-07; brings ctranslate2 and PyAV for audio decoding
   "transformers>=4.40",       # VitsModel for MMS-TTS (Lao)
@@ -32,34 +32,34 @@ voice = [
   "huggingface-hub>=0.23",    # explicit model downloads into DATA_DIR/models
   "uroman>=1.3",              # the Lao voice (MMS-TTS) romanizes Lao text with it
 ]
-# Phase 5 (Knowledge page). sqlite-vec instead of ChromaDB: one small wheel, no server, no
+# Knowledge page. sqlite-vec instead of ChromaDB: one small wheel, no server, no
 # telemetry; vectors live in DATA_DIR/knowledge/vectors.db.
 rag = [
   "sqlite-vec>=0.1.6",        # 0.1.9 on PyPI 2026-10-08; vec0 with text primary keys and cosine distance
   "pypdf>=5.0",               # PDF text
   "defusedxml>=0.7",          # DOCX XML without entity-expansion attacks
 ]
-# Phase 6 (Agent mode): delete sends to the Recycle Bin, never deletes permanently.
+# Agent mode: delete sends to the Recycle Bin, never deletes permanently.
 agent = [
   "send2trash>=1.8",          # 2.1.0 on PyPI 2026-10-08
 ]
-# Phase 7 (Lao pivot translation): MADLAD-400-3B-MT (Apache-2.0), int8 CTranslate2 conversion.
+# Lao pivot translation: MADLAD-400-3B-MT (Apache-2.0), int8 CTranslate2 conversion.
 translate = [
   "ctranslate2>=4.4",         # 4.8.2 installed 2026-10-08 (also used by faster-whisper)
   "sentencepiece>=0.2",       # 0.2.2 on PyPI 2026-10-08; the model's tokenizer
   "huggingface-hub>=0.23",    # explicit model download into DATA_DIR/models/translate
 ]
-# Phase 14 item 114 (OCR): PDF pages without text are rendered to images for Tesseract.
+# OCR: PDF pages without text are rendered to images for Tesseract.
 ocr = [
   "pypdfium2>=5.14",          # 5.14.0 on PyPI 2026-10-19; BSD-3-Clause / Apache-2.0 (PDFium)
   "pillow>=13.0",             # 13.0.0 on PyPI 2026-10-19; PNG for Tesseract
 ]
-# Phase 14 item 115 (phone over home Wi-Fi): certificates made on this PC, and the QR code.
+# Phone over home Wi-Fi: certificates made on this PC, and the QR code.
 remote = [
   "cryptography>=46",         # 50.0.2 on PyPI 2026-10-19; Apache-2.0 OR BSD-3-Clause
   "segno>=1.6",               # 1.6.6 on PyPI 2026-10-19; BSD-3-Clause; QR code as SVG
 ]
-# Phase 14 item 116 (Agent browser, threat model T-22); Chromium downloads separately.
+# Agent browser (threat model T-22); Chromium downloads separately.
 browser = [
   "playwright>=1.64",         # 1.64.0 on PyPI 2026-10-19; Apache-2.0
 ]

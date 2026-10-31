@@ -2,7 +2,7 @@
 
 What each part of Local LLM Studio does and how. Setup and running: `../README.md`.
 
-## Chat (Phase 1)
+## Chat
 
 - Chat with Ollama or LM Studio, chosen per chat, with streaming replies, Stop, tokens/sec,
   and clear errors (provider not reachable, model not installed, reply interrupted).
@@ -21,7 +21,7 @@ What each part of Local LLM Studio does and how. Setup and running: `../README.m
   from a browser instead.
 - UI in English, Lao and Thai (Lao and Thai are AI-drafted), theme follows system or light/dark.
 
-## Phase 4 features
+## More features
 
 - **Models** (Chat mode): list installed models with size and whether they are loaded; download a
   model through Ollama or LM Studio with a progress bar and a low-disk warning; unload a model
@@ -47,7 +47,7 @@ of them are Hugging Face GGUF repositories, so both providers can fetch them (LM
 quantization; Ollama: `hf.co/<repo>:<quant>`). Searching sends only the typed words to
 huggingface.co, and only when you press Search.
 
-## Knowledge (the `rag` extra, Phase 5)
+## Knowledge (the `rag` extra)
 
 Ask questions about your own documents. Install the extra (the Knowledge page shows the same
 command when it is missing), then restart the app:
@@ -73,7 +73,7 @@ SQLite files. Changing the embedding model needs **Index all again** (the page o
 Document text is given to the model as quoted reference text with an instruction not to follow
 instructions inside it; this lowers, but cannot remove, the risk of a document steering the model.
 
-## Agent mode (Phase 6)
+## Agent mode
 
 The model can act on this PC: list, find and read files, open your apps, web pages and searches,
 change files, and (if you switch it on) run commands. **Read
@@ -106,7 +106,7 @@ how. In short:
   (e.g. `google/gemma-4-e2b`), Ollama models whose `/api/show` lists `tools`. For other models the
   switch explains why it is off. Small local models make mistakes; that is why everything asks.
 
-## Daily-use features (Phase 7)
+## Daily-use features
 
 - **Usage stats** (Create & Train): replies, tokens, average tok/s and time per model and per day,
   from what the chats already store. CSV export; "Clear stats" forgets times and token counts
@@ -117,7 +117,7 @@ how. In short:
   choose, keeping the newest N. **Restore** shows a preview first, backs up the current data,
   runs `PRAGMA integrity_check`, refuses a backup from a newer version and migrates an older one.
   No password protection (by choice: keep the zip somewhere safe).
-- **My AI** (your own models, PHASE9.md): **Create AI** asks for a name and how the model is
+- **My AI** (your own models): **Create AI** asks for a name and how the model is
   made: *learn from a downloaded model* (fine-tune a model you have in Ollama or LM Studio),
   *learn with a teacher AI* (another model or one of your AIs helps make the data), or *from zero*
   (experiments only on a normal PC; cannot chat until trained). Each AI gets its own folder

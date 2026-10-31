@@ -1,4 +1,4 @@
-# Training experiment (PHASE9.md item 55)
+# Training experiment
 
 > Since this experiment, the same steps run inside the app: **My AI > Train** (data, Check this
 > PC, Start training with live progress, Stop / Resume, Register, Compare versions). This guide
