@@ -789,6 +789,34 @@ async def generate_drafts(ai_id: str, body: GenerateBody, request: Request, sess
     return {"drafts": teacher_data.read_drafts(Path(profile.folder)), "job": job.to_dict()}
 
 
+class FromDocumentBody(BaseModel):
+    provider: str = Field(max_length=20)
+    model: str = Field(min_length=1, max_length=300)
+    document_id: str = Field(min_length=1, max_length=64)
+    count: int = Field(default=20, ge=1, le=teacher_data.MAX_COUNT)
+    language: str = "lo"
+
+
+@router.post("/api/myai/{ai_id}/drafts/from-document")
+async def drafts_from_document(ai_id: str, body: FromDocumentBody, request: Request, session: SessionDep) -> dict:
+    """The teacher writes question-answer drafts from a document of the Documents page (its text,
+    passage by passage), answered only from what it says."""
+    from ..models import Chunk, Document
+
+    profile = _profile(session, ai_id)
+    doc = session.get(Document, body.document_id)
+    if doc is None:
+        raise AppError("DOCUMENT_NOT_FOUND", 404, document_id=body.document_id)
+    chunks = session.exec(select(Chunk).where(Chunk.document_id == doc.id).order_by(Chunk.ordinal)).all()
+    provider = get_provider(body.provider, session)
+    exclude = myai_service.write_eval_exclude(session, profile)
+    job = _teacher(request).start_document(
+        ai_id, Path(profile.folder), exclude, provider, body.model, doc.name,
+        teacher_data.passages([c.text for c in chunks]), body.count, body.language,
+    )  # fmt: skip
+    return {"drafts": teacher_data.read_drafts(Path(profile.folder)), "job": job.to_dict()}
+
+
 @router.post("/api/myai/{ai_id}/drafts/rework")
 async def rework_drafts(ai_id: str, body: ReworkBody, request: Request, session: SessionDep) -> dict:
     """The teacher translates rows of a source file (answers in another language) or rephrases

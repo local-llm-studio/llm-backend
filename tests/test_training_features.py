@@ -243,6 +243,54 @@ async def test_a_teacher_that_writes_nothing_usable_fails_clearly(tmp_path):
     assert job.state == "failed" and job.error == "GENERATE_NO_PAIRS"
 
 
+async def test_drafts_from_a_document_go_passage_by_passage(tmp_path):
+    parts = teacher_data.passages(["ກົດໝາຍແຮງງານ ມາດຕາ 1." * 200, "ມາດຕາ 2: ພັກ 15 ມື້.", "", "ມາດຕາ 3."])
+    assert len(parts) == 2 and parts[1] == "ມາດຕາ 2: ພັກ 15 ມື້.\nມາດຕາ 3."  # short chunks joined
+    teacher = Teacher([_pairs("q1", "q2", "q3", "q4", "q5"), _pairs("q6", "q1")])  # q1 again: dropped
+    t = teacher_data.TeacherData()
+    job = t.start_document("ai1", tmp_path, None, teacher, "big", "law.pdf", parts, 7, "lo")
+    await _drain(t)
+    assert (job.state, job.made, job.dropped, job.mode) == ("done", 6, 1, "document")
+    assert "ມາດຕາ 2: ພັກ 15 ມື້." in teacher.prompts[1] and "law.pdf" in teacher.prompts[0]
+    drafts = teacher_data.read_drafts(tmp_path)
+    assert {d["meta"]["source_document"] for d in drafts} == {"law.pdf"}
+    with pytest.raises(AppError) as e:
+        t.start_document("ai1", tmp_path, None, teacher, "big", "empty.pdf", [], 5, "lo")
+    assert e.value.code == "GENERATE_NO_TEXT"
+
+
+def test_drafts_from_a_document_route(client, monkeypatch):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import Chunk, Document
+    from app.routers import training as training_router
+
+    ai = _ai_with_data(client)
+    with Session(get_engine()) as s:
+        doc = Document(name="rice.pdf", path="x", status="ready")
+        s.add(doc)
+        s.flush()
+        s.add(Chunk(document_id=doc.id, ordinal=0, text="Rice is planted in June."))
+        s.commit()
+        doc_id = doc.id
+    teacher = Teacher([_pairs("When is rice planted?")])
+    monkeypatch.setattr(training_router, "get_provider", lambda name, session: teacher)
+    body = {"provider": "lmstudio", "model": "big", "document_id": doc_id, "count": 1, "language": "en"}
+    assert client.post(f"/api/myai/{ai['id']}/drafts/from-document", json=body).json()["job"]["mode"] == "document"
+    for _ in range(100):
+        data = client.get(f"/api/myai/{ai['id']}/drafts").json()
+        if data["job"]["state"] != "running":
+            break
+        import time
+
+        time.sleep(0.05)
+    assert [d["question"] for d in data["drafts"]] == ["When is rice planted?"]
+    assert "Rice is planted in June." in teacher.prompts[0]
+    missing = client.post(f"/api/myai/{ai['id']}/drafts/from-document", json=body | {"document_id": "nope"})
+    assert missing.json()["error"]["code"] == "DOCUMENT_NOT_FOUND"
+
+
 def test_draft_routes(client, monkeypatch):
     from app.routers import training as training_router
 
