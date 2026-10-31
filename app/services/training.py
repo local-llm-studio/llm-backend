@@ -27,6 +27,7 @@ from typing import Any
 
 from ..errors import AppError
 from ..models import AIProfile, now
+from . import run_advice
 
 log = logging.getLogger(__name__)
 
@@ -142,6 +143,7 @@ def runs(folder: Path) -> list[dict[str, Any]]:
                 "finished_at": (job or {}).get("finished_at"),
             }
         )
+        out[-1]["advice"] = run_advice.advice(out[-1], _evals(job))  # what to try in the next run
     return out
 
 
@@ -169,16 +171,22 @@ def samples(folder: Path, run: str) -> list[dict[str, Any]]:
     return out
 
 
+def _evals(job: dict[str, Any] | None) -> dict[int, float]:
+    """Validation loss per step, from a run's history."""
+    evals: dict[int, float] = {}
+    for p in (job or {}).get("history") or []:
+        if isinstance(p, dict) and isinstance(p.get("step"), int) and isinstance(p.get("eval_loss"), (int, float)):
+            evals.setdefault(p["step"], float(p["eval_loss"]))  # the first one: the final repeat is the best's
+    return evals
+
+
 def checkpoints(folder: Path, run: str) -> list[dict[str, Any]]:
     """The checkpoints a run kept (training keeps the newest and the best): step, size on disk,
     validation loss at that step (from the run's history) and whether it is the best."""
     run_dir = folder / "training" / run
     job = _read_json(run_dir / "job.json") or {}
     result = _read_json(run_dir / "result.json") or {}
-    evals: dict[int, float] = {}
-    for p in job.get("history") or []:
-        if isinstance(p, dict) and isinstance(p.get("step"), int) and isinstance(p.get("eval_loss"), (int, float)):
-            evals.setdefault(p["step"], float(p["eval_loss"]))  # the first one: the final repeat is the best's
+    evals = _evals(job)
     best = (result.get("best") or {}).get("step") or job.get("best_step")
     out = []
     for path in (run_dir / "checkpoints").glob("checkpoint-*"):
