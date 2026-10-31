@@ -236,3 +236,34 @@ def test_the_data_is_exported_as_jsonl_or_csv_and_imports_again(client):
     # back in through Import a file: the same conversation (already there, so it is a repeat)
     out = _import(client, ai, csv_text.encode("utf-8"), "data.csv", question=1, answer=2, system=0)
     assert out["report"]["counts"]["duplicate_data"] == 1
+
+
+def test_changes_to_many_rows_are_copied_first_and_can_be_undone(client):
+    ai = _create(client)
+    for q, a in [("ລາຄາ", "100 ກີບ"), ("ລາຄາ", "100 ກີບ"), ("hi", "hello")]:
+        msgs = [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json={"messages": msgs, "file": "manual.jsonl"})
+    url = f"/api/myai/{ai['id']}/dataset"
+    out = client.post(f"{url}/dedupe").json()
+    assert out["removed"] == 1 and out["backup"].endswith("-dedupe")
+    assert client.post(f"{url}/dedupe").json() == {"removed": 0, "backup": None, "summary": out["summary"]}
+    client.delete(f"{url}/files/manual.jsonl")
+    backups = client.get(f"{url}/backups").json()
+    assert [(b["reason"], b["rows"]) for b in backups] == [("remove_file", 2), ("dedupe", 3)]
+
+    # Undo the repeats removal: the 3 rows come back, and the state before the undo is kept too
+    undone = client.post(f"{url}/backups/{out['backup']}/restore").json()
+    assert {f["name"]: f["records"] for f in undone["summary"]["files"]} == {"manual.jsonl": 3}
+    assert undone["backup"] is None  # nothing was there to copy (the file had been removed)
+    assert client.post(f"{url}/backups/20990101-000000-000000-dedupe/restore").status_code == 404
+    assert client.post(f"{url}/backups/..%2Fsource/restore").status_code in (404, 422)
+
+
+def test_only_the_newest_copies_are_kept(tmp_path):
+    from app.services import data_backups
+    from app.services.myai import SOURCE_DIR
+
+    (tmp_path / SOURCE_DIR).mkdir(parents=True)
+    (tmp_path / SOURCE_DIR / "a.jsonl").write_text('{"messages": []}\n', encoding="utf-8")
+    names = [data_backups.take(tmp_path, "dedupe") for _ in range(data_backups.KEEP + 2)]
+    assert [b["name"] for b in data_backups.list_all(tmp_path)] == names[::-1][: data_backups.KEEP]

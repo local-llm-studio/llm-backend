@@ -101,3 +101,15 @@ def test_a_zip_bomb_is_refused():
         assert e.params["reason"] == "ratio"  # type: ignore[attr-defined]
     else:
         raise AssertionError("expected a refusal")
+
+
+def test_undo_copies_of_the_data_stay_on_this_pc(tmp_path):
+    from app.services.ai_package import package_files
+
+    (tmp_path / "datasets/source").mkdir(parents=True)
+    (tmp_path / "datasets/source/manual.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "datasets/backups/20261031-120000-000000-dedupe").mkdir(parents=True)
+    (tmp_path / "datasets/backups/20261031-120000-000000-dedupe/manual.jsonl").write_text("{}\n", encoding="utf-8")
+    names = [name for _, name in package_files(tmp_path, training=False)]
+    assert any(n.endswith("datasets/source/manual.jsonl") for n in names)
+    assert not any("backups" in n for n in names)

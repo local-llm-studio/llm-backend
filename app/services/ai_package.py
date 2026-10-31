@@ -53,6 +53,8 @@ def package_files(folder: Path, training: bool) -> list[tuple[Path, str]]:
         top = rel.split("/", 1)[0]
         if rel in SKIP or p.name in SKIP_NAMES or (top == "training" and not training):
             continue
+        if rel.startswith("datasets/backups/"):  # undo copies of this PC's edits: not moved
+            continue
         out.append((p, PREFIX + rel))
     return out
 

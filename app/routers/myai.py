@@ -805,7 +805,11 @@ async def import_dataset(
 def add_from_review(ai_id: str, body: FromReviewBody, session: SessionDep) -> dict:
     """Corrected answers and answers rated good (Review answers), redacted best effort, as
     datasets/source/review.jsonl (replaced each time, so nothing is counted twice)."""
+    from ..services import data_backups
+
     profile = _get(session, ai_id)
+    if service.file_in(profile, f"{service.SOURCE_DIR}/review.jsonl").is_file():
+        data_backups.take(Path(profile.folder), "from_review")  # it replaces review.jsonl
     text, _ = corrections.dataset(session, list(body.sources), redact_text=True)
     service.write_source(profile, "review.jsonl", text)
     return service.dataset_summary(profile)
@@ -886,11 +890,32 @@ def dataset_health(ai_id: str, session: SessionDep) -> dict:
 @router.post("/api/myai/{ai_id}/dataset/dedupe")
 def dedupe_dataset(ai_id: str, session: SessionDep) -> dict:
     """Remove the conversations that are exactly the same as one before them (the first is kept)."""
-    from ..services import data_health
+    from ..services import data_backups, data_health
 
     profile = _get(session, ai_id)
+    if not data_health.duplicates(Path(profile.folder)):
+        return {"removed": 0, "backup": None, "summary": service.dataset_summary(profile)}
+    backup = data_backups.take(Path(profile.folder), "dedupe")  # Undo puts it back
     removed = data_health.dedupe(Path(profile.folder))
-    return {"removed": removed, "summary": service.dataset_summary(profile)}
+    return {"removed": removed, "backup": backup, "summary": service.dataset_summary(profile)}
+
+
+@router.get("/api/myai/{ai_id}/dataset/backups")
+def dataset_backups(ai_id: str, session: SessionDep) -> list[dict]:
+    """Copies of the data taken before changes to many rows at once, newest first."""
+    from ..services import data_backups
+
+    return data_backups.list_all(Path(_get(session, ai_id).folder))
+
+
+@router.post("/api/myai/{ai_id}/dataset/backups/{name}/restore")
+def restore_dataset_backup(ai_id: str, name: str, session: SessionDep) -> dict:
+    """Put a copy of the data back (the data as it is now is copied first)."""
+    from ..services import data_backups
+
+    profile = _get(session, ai_id)
+    undo = data_backups.restore(Path(profile.folder), name)
+    return {"backup": undo, "summary": service.dataset_summary(profile)}
 
 
 @router.delete("/api/myai/{ai_id}/dataset/lock")
@@ -903,6 +928,9 @@ def unlock_split(ai_id: str, session: SessionDep) -> dict:
 
 @router.delete("/api/myai/{ai_id}/dataset/files/{name}")
 def remove_dataset_file(ai_id: str, name: str, session: SessionDep) -> dict:
+    from ..services import data_backups
+
     profile = _get(session, ai_id)
+    data_backups.take(Path(profile.folder), "remove_file")
     service.remove_source(profile, name)
     return service.dataset_summary(profile)

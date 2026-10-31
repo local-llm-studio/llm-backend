@@ -46,7 +46,7 @@ def _key(line: str) -> tuple | None:
     return tuple((m.get("role"), norm_question(str(m.get("content", "")))) for m in messages) or None
 
 
-def _duplicates(folder: Path) -> int:
+def duplicates(folder: Path) -> int:
     seen: set[tuple] = set()
     count = 0
     for path in sorted((folder / SOURCE_DIR).glob("*.jsonl")):
@@ -115,7 +115,7 @@ def health(folder: Path) -> dict[str, Any]:
         tips.append({"code": "few_rows", "rows": len(rows), "min": MIN_ROWS})
     if rows and languages["lo"] * 2 < len(rows):
         tips.append({"code": "few_lao", "lao": languages["lo"], "rows": len(rows)})
-    duplicates = _duplicates(folder)
+    duplicates_ = duplicates(folder)
     if repeated or near:
         tips.append({"code": "repeats", "count": repeated + len(near)})
     if short:
@@ -127,7 +127,7 @@ def health(folder: Path) -> dict[str, Any]:
         "lengths": lengths,
         "files": files,
         "repeated": repeated,
-        "duplicates": duplicates,  # the whole conversation the same: Remove repeats takes them out
+        "duplicates": duplicates_,  # the whole conversation the same: Remove repeats takes them out
         "near": {"checked": checked, "count": len(near), "examples": near[:5]},
         "short": {"count": len(short), "examples": short[:5]},
         "tips": tips,

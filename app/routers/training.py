@@ -841,6 +841,10 @@ def accept_all_drafts(ai_id: str, request: Request, session: SessionDep) -> dict
     profile = _profile(session, ai_id)
     if _teacher(request).busy():
         raise AppError("GENERATE_BUSY", 409)  # drafts are still being written
+    from ..services import data_backups
+
+    if teacher_data.read_drafts(Path(profile.folder)):
+        data_backups.take(Path(profile.folder), "accept_all")  # a translation replaces its row
     teacher_data.accept_all(Path(profile.folder))
     return list_drafts(ai_id, request, session)
 
