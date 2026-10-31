@@ -11,6 +11,7 @@ tool_result, each carrying the audit row (audit.to_dict).
 
 import asyncio
 import html
+import inspect
 import json
 import logging
 import os
@@ -284,6 +285,8 @@ async def _handle(run: AgentRun, call: ToolCallRequest, stop: asyncio.Event, out
     audit.update(run.engine, call_id, args_json=json.dumps(args, ensure_ascii=False), args_hash=digest)
     try:
         preview = tool.preview(args, ctx)
+        if inspect.isawaitable(preview):  # e.g. a Notion edit reads what is there now
+            preview = await preview
     except AppError as e:
         yield sse("tool_result", refuse("denied", e.code, **e.params))
         return

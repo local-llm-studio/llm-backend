@@ -129,3 +129,95 @@ def test_the_token_is_checked_masked_and_tested(client):
         return_value=httpx.Response(200, json={"name": "Studio", "bot": {"workspace_name": "Home"}})
     )
     assert client.post("/api/agent/connectors/notion/test").json() == {"name": "Studio", "workspace": "Home"}
+
+
+BLOCK = "abcdefabcdefabcdefabcdefabcdef12"
+BLOCK_ID = "abcdefab-cdef-abcd-efab-cdefabcdef12"
+
+
+def test_the_edits_always_ask():
+    for name in ("notion_update_block", "notion_rename_page", "notion_update_properties"):
+        assert REGISTRY[name].tier == "T3", name
+        auto = policy.Grants(auto=True)
+        assert policy.decide(REGISTRY[name], {}, ctx().config, auto, policy.Turn()) == policy.ASK
+
+
+@respx.mock
+async def test_a_block_is_edited_after_showing_before_and_after_and_not_if_it_changed():
+    old = {"type": "paragraph", "paragraph": {"rich_text": [{"plain_text": "Rice: 10 kg"}]}}
+    get = respx.get(f"{notion.API}/blocks/{BLOCK_ID}").mock(return_value=httpx.Response(200, json=old))
+    patch = respx.patch(f"{notion.API}/blocks/{BLOCK_ID}").mock(return_value=httpx.Response(200, json={}))
+    tool = REGISTRY["notion_update_block"]
+    args = {"block": BLOCK, "content": "Rice: 12 kg"}
+    preview = await tool.preview(args, ctx())
+    assert preview["diff"] == "- Rice: 10 kg\n+ Rice: 12 kg"
+    approved = ToolContext(ctx().config, [], "c", preview)
+    await tool.run(args, approved)
+    sent = json.loads(patch.calls[0].request.content)
+    assert sent == {"paragraph": {"rich_text": [{"type": "text", "text": {"content": "Rice: 12 kg"}}]}}
+    # someone changed the block after the approval: nothing is sent
+    get.mock(
+        return_value=httpx.Response(200, json={**old, "paragraph": {"rich_text": [{"plain_text": "Rice: 11 kg"}]}})
+    )
+    with pytest.raises(AppError) as e:
+        await tool.run(args, approved)
+    assert e.value.code == "CHANGED_SINCE_APPROVAL" and patch.call_count == 1
+    # only text blocks
+    get.mock(return_value=httpx.Response(200, json={"type": "image", "image": {}}))
+    with pytest.raises(AppError):
+        await tool.preview(args, ctx())
+
+
+@respx.mock
+async def test_a_page_is_renamed_and_a_rows_properties_are_set_by_type():
+    page = {
+        "properties": {
+            "Name": {"type": "title", "title": [{"plain_text": "Rice"}]},
+            "Status": {"type": "status", "status": {"name": "Todo"}},
+            "Due": {"type": "date", "date": {"start": "2026-11-01"}},
+            "Done": {"type": "checkbox", "checkbox": False},
+            "Owner": {"type": "people", "people": []},
+        }
+    }
+    respx.get(f"{notion.API}/pages/{PAGE_ID}").mock(return_value=httpx.Response(200, json=page))
+    patch = respx.patch(f"{notion.API}/pages/{PAGE_ID}").mock(return_value=httpx.Response(200, json={}))
+    rename = REGISTRY["notion_rename_page"]
+    p = await rename.preview({"page": PAGE, "title": "Sticky rice"}, ctx())
+    assert p["diff"] == "- Rice\n+ Sticky rice"
+    await rename.run({"page": PAGE, "title": "Sticky rice"}, ToolContext(ctx().config, [], "c", p))
+    assert (
+        json.loads(patch.calls[0].request.content)["properties"]["Name"]["title"][0]["text"]["content"] == "Sticky rice"
+    )
+
+    props = REGISTRY["notion_update_properties"]
+    args = {"page": PAGE, "values": [{"name": "Status", "value": "Done"}, {"name": "Due", "value": "2026-11-05"},
+                                      {"name": "Done", "value": "yes"}]}  # fmt: skip
+    p = await props.preview(args, ctx())
+    assert p["diff"] == "- Status: Todo\n- Due: 2026-11-01\n- Done: no\n+ Status: Done\n+ Due: 2026-11-05\n+ Done: yes"
+    await props.run(args, ToolContext(ctx().config, [], "c", p))
+    assert json.loads(patch.calls[1].request.content)["properties"] == {
+        "Status": {"status": {"name": "Done"}},
+        "Due": {"date": {"start": "2026-11-05"}},
+        "Done": {"checkbox": True},
+    }
+    # people, a wrong date or an unknown name are refused before anything is asked
+    for bad in (
+        {"name": "Owner", "value": "me"},
+        {"name": "Due", "value": "next week"},
+        {"name": "Nope", "value": "x"},
+    ):
+        with pytest.raises(AppError):
+            await props.preview({"page": PAGE, "values": [bad]}, ctx())
+
+
+@respx.mock
+async def test_reading_shows_block_ids_and_properties_to_edit():
+    page = {"url": "u", "properties": {"Name": {"type": "title", "title": [{"plain_text": "Rice"}]},
+                                       "Status": {"type": "select", "select": {"name": "Open"}}}}  # fmt: skip
+    respx.get(f"{notion.API}/pages/{PAGE_ID}").mock(return_value=httpx.Response(200, json=page))
+    block = {"id": BLOCK_ID, "type": "paragraph", "paragraph": {"rich_text": [{"plain_text": "10 kg"}]}}
+    respx.get(f"{notion.API}/blocks/{PAGE_ID}/children").mock(
+        return_value=httpx.Response(200, json={"results": [block], "has_more": False})
+    )
+    text = await REGISTRY["notion_read_page"].run({"page": PAGE}, ctx())
+    assert "- Status: Open" in text and f"10 kg  [block {BLOCK_ID}]" in text
