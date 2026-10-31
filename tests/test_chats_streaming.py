@@ -123,6 +123,8 @@ def test_regenerate_with_another_model_keeps_the_chats_model(client):
     detail = client.get(f"/api/chats/{chat['id']}").json()
     assert (detail["messages"][-1]["model"], detail["messages"][-1]["version"]["count"]) == ("b:7b", 2)
     assert detail["model"] == "a:1b"
+    both = client.get(f"/api/messages/{first['id']}/versions").json()
+    assert [(m["model"], m["content"]) for m in both] == [("a:1b", "first"), ("b:7b", "second")]
     r = client.post(f"/api/messages/{first['id']}/regenerate", json={"provider": "nope", "model": "x"})
     assert r.json()["error"] == {"code": "INVALID_PARAM", "params": {"key": "provider"}}
 

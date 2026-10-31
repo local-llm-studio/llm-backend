@@ -1106,6 +1106,14 @@ def activate(message_id: str, request: Request, session: SessionDep) -> dict:
     return chat_detail(session, chat)
 
 
+@router.get("/api/messages/{message_id}/versions")
+def versions(message_id: str, session: SessionDep) -> list[dict]:
+    """Every version of a message (the same question answered again, by any model), oldest first:
+    to read them side by side."""
+    msg = chat_tree.get_message(session, message_id)
+    return [chat_tree.message_dict(m) for m in chat_tree.siblings(session, msg)]
+
+
 class PinBody(BaseModel):
     pinned: bool
 
