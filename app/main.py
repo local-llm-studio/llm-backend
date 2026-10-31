@@ -352,7 +352,6 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
 
 
 SHUTDOWN_SECONDS = 5  # longest wait for open connections when the app stops
-RESTART_EXIT_CODE = 75  # "start me again": the desktop shell restarts the backend on this code
 
 
 EXIT_WATCHDOG_SECONDS = 15  # after shutdown starts, the process ends within this, whatever still runs
@@ -377,39 +376,13 @@ def start_exit_watchdog(data_dir: Path, app: FastAPI, seconds: float = EXIT_WATC
                 faulthandler.dump_traceback(file=f, all_threads=True)
         except OSError:
             pass
-        restart = bool(getattr(app.state, "restart", False))
-        if restart:
-            _spawn_replacement()
-        os._exit(RESTART_EXIT_CODE if restart else 0)
+        os._exit(0)
 
     timer = threading.Timer(seconds, fire)
     timer.daemon = True
     timer.start()
     app.state.exit_timer = timer
     return timer
-
-
-def _spawn_replacement() -> None:
-    """Started by start.bat / start-hidden.vbs: start a new backend (same Python, same folder; a
-    new console window when it had one). The desktop shell restarts the backend itself."""
-    import subprocess
-
-    if os.environ.get("LLS_DESKTOP") != "1":
-        flags = 0
-        if sys.platform == "win32":
-            console = sys.stdout is not None and getattr(sys.stdout, "isatty", lambda: False)()
-            flags = (
-                subprocess.CREATE_NEW_CONSOLE if console else subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
-            )
-        subprocess.Popen(
-            [sys.executable, "-m", "app.main"], cwd=str(Path(__file__).resolve().parents[1]), creationflags=flags
-        )
-
-
-def restart_after_exit() -> None:
-    """Called after the server stopped and app.lock was released."""
-    _spawn_replacement()
-    raise SystemExit(RESTART_EXIT_CODE)
 
 
 def run() -> None:
@@ -450,7 +423,6 @@ def run() -> None:
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS,
             )
         )
-        application.state.server = server  # Settings > Restart backend stops it (routers/system.py)
         application.state.exit_watchdog = True
         server.run()
     finally:
@@ -458,8 +430,6 @@ def run() -> None:
         # also here: a second Ctrl+C (force exit) skips the app's shutdown, where it is armed too
         if application is not None:
             start_exit_watchdog(settings.data_dir, application)
-    if application is not None and getattr(application.state, "restart", False):
-        restart_after_exit()
 
 
 if __name__ == "__main__":

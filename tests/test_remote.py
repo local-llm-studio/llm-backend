@@ -25,7 +25,7 @@ def test_what_a_phone_may_do():
     assert not remote.allowed("PATCH", "/api/settings")
     assert not remote.allowed("POST", "/api/knowledge/upload")
     for path in ("/api/agent", "/api/agent/calls/1/approve", "/api/remote", "/api/backup", "/api/extras/voice/install",
-                 "/api/system/restart", "/api/connectors", "/api/myai", "/api/updates"):  # fmt: skip
+                 "/api/connectors", "/api/myai", "/api/updates"):  # fmt: skip
         assert not remote.allowed("GET", path) and not remote.allowed("POST", path), path
 
 
