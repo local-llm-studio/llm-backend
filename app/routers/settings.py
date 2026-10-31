@@ -29,7 +29,7 @@ DEFAULTS: dict[str, Any] = {
     "ui.page.chat": "chat",
     "ui.page.studio": "overview",
     # Chat page: the chat settings panel on the right is shown (the header button hides it)
-    "ui.chat_panel": True,
+    "ui.chat_panel": False,  # the chat settings panel: opened from the model chip
     "ui.chat_list": True,  # wide windows: the chat list beside the page (☰ hides it)
     "providers.ollama.base_url": "http://localhost:11434",
     "providers.lmstudio.base_url": "http://localhost:1234",

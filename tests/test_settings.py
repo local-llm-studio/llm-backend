@@ -1,6 +1,6 @@
 def test_chat_panel_setting_is_a_switch(client):
-    assert client.get("/api/settings").json()["values"]["ui.chat_panel"] is True
-    assert client.patch("/api/settings", json={"ui.chat_panel": False}).json()["values"]["ui.chat_panel"] is False
+    assert client.get("/api/settings").json()["values"]["ui.chat_panel"] is False  # opened from the model chip
+    assert client.patch("/api/settings", json={"ui.chat_panel": True}).json()["values"]["ui.chat_panel"] is True
     bad = client.patch("/api/settings", json={"ui.chat_panel": "no"}).json()
     assert bad["error"] == {"code": "INVALID_SETTING", "params": {"key": "ui.chat_panel"}}
 
