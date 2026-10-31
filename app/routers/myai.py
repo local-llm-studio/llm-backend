@@ -811,6 +811,14 @@ def add_from_review(ai_id: str, body: FromReviewBody, session: SessionDep) -> di
     return service.dataset_summary(profile)
 
 
+@router.get("/api/myai/{ai_id}/dataset/health")
+def dataset_health(ai_id: str, session: SessionDep) -> dict:
+    """The AI's data as a whole: amount, answer languages and lengths, repeats, short answers."""
+    from ..services import data_health
+
+    return data_health.health(Path(_get(session, ai_id).folder))
+
+
 @router.delete("/api/myai/{ai_id}/dataset/lock")
 def unlock_split(ai_id: str, session: SessionDep) -> dict:
     """Forget the locked validation and test questions: the next locked run makes a new split."""

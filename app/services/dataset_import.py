@@ -128,6 +128,9 @@ def _norm(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+norm_question = _norm  # a question as it is compared: spacing and case do not count
+
+
 def _question(messages: list[dict[str, Any]]) -> str:
     users = [m.get("content", "") for m in messages if m.get("role") == "user"]
     return _norm(str(users[-1])) if users else ""

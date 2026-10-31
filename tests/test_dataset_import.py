@@ -189,3 +189,18 @@ def test_the_data_viewer_filters_rows_by_the_language_of_the_answer(client):
     lines = lambda lang: [r["line"] for r in client.get(url, params={"lang": lang}).json()["rows"]]  # noqa: E731
     assert lines("lo") == [1, 4] and lines("th") == [2] and lines("en") == [3] and len(lines("")) == 4
     assert client.get(url, params={"lang": "xx"}).status_code == 422
+
+
+def test_the_datas_health_counts_languages_lengths_repeats_and_short_answers(client):
+    ai = _create(client)
+    for q, a in [("ລາຄາເທົ່າໃດ", "100 ກີບ"), ("ລາຄາເທົ່າໃດ ", "ຮ້ອຍກີບ"), ("ລາຄາເທົ່າໃດບໍ", "100"),
+                 ("AI คืออะไร", "ปัญญาประดิษฐ์ " * 30), ("hi", "ok")]:  # fmt: skip
+        msgs = [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        client.post(f"/api/myai/{ai['id']}/dataset/records", json={"messages": msgs, "file": "manual.jsonl"})
+    h = client.get(f"/api/myai/{ai['id']}/dataset/health").json()
+    assert h["rows"] == 5 and h["files"] == {"manual.jsonl": 5}
+    assert h["languages"]["lo"] == 2 and h["languages"]["th"] == 1
+    assert h["repeated"] == 1  # the same question with a space more
+    assert h["short"]["count"] == 2  # "100" and "ok"
+    assert h["lengths"]["201–500"] == 1
+    assert {t["code"] for t in h["tips"]} >= {"few_rows", "few_lao", "repeats", "short"}
