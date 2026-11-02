@@ -598,7 +598,7 @@ def _start_reply(
         bank_examples = example_bank.find(example_bank.bank(Path(ai_profile.folder), exclude), parent.content)
     # Long-term memory (approved facts) and the note that the model may propose new ones.
     want_memory = chat.kind == "chat" and chat.use_memory and not chat.temporary
-    facts = memories_router.enabled_facts(session) if want_memory else []
+    facts = memories_router.enabled_facts(session, chat.folder_id) if want_memory else []
 
     def build_history() -> list[dict]:
         # Each part's size is recorded (shown under the answer), and reference text is
@@ -1030,7 +1030,7 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
     parent = chat_tree.get_message(session, msg.parent_id)
     # the same context the answer was written with: memories, corrected answers, its document excerpts
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
-    facts = memories_router.enabled_facts(session) if chat.use_memory else []
+    facts = memories_router.enabled_facts(session, chat.folder_id) if chat.use_memory else []
     sources = json.loads(msg.sources_json) if msg.sources_json else {"items": []}
     recent = summaries.history_with_summary(snap_chat, snap_path)
     history = summaries.add_summary(snap_chat, chat_tree.history_for_model(snap_chat, recent), snap_path)

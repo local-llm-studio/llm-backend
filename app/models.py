@@ -70,6 +70,12 @@ class ChatFolder(SQLModel, table=True):
     document_ids_json: str | None = None
     # T-20: a folder on this PC its Agent-mode chats may use, like an allowed folder
     root_path: str | None = None
+    icon: str = ""  # an emoji shown before its name; empty = a folder icon
+    # what a new chat of the project starts with: {"provider", "model", "ai_id"} (JSON), or none
+    defaults_json: str | None = None
+    # "Summarize the project": done, decided and still to do, written by a model on a click
+    summary: str | None = None
+    summary_at: datetime | None = None
     created_at: datetime = Field(default_factory=now)
 
 
@@ -421,6 +427,8 @@ class Memory(SQLModel, table=True):
     tags: str = "[]"
     enabled: bool = True
     source_chat_id: str | None = Field(default=None, foreign_key="chats.id", ondelete="SET NULL")
+    # a project's memory: used only in that project's chats (deleted with the project); none = everywhere
+    project_id: str | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 

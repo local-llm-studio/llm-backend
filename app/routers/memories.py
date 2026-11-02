@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import Chat, Memory, Message, now
+from ..models import Chat, ChatFolder, Memory, Message, now
 from ..services import memory as service
 from .deps import SessionDep
 
@@ -24,6 +24,10 @@ class MemoryBody(BaseModel):
     # Accepting a proposal: the reply it came from and the text as the model proposed it.
     from_message_id: str | None = None
     proposal: str | None = None
+    # with set_project: the project it belongs to (none = every chat); otherwise kept as it is
+    # (a new one from a project chat's proposal belongs to that project)
+    project_id: str | None = None
+    set_project: bool = False
 
 
 def to_dict(m: Memory) -> dict:
@@ -33,14 +37,25 @@ def to_dict(m: Memory) -> dict:
         "tags": json.loads(m.tags or "[]"),
         "enabled": m.enabled,
         "source_chat_id": m.source_chat_id,
+        "project_id": m.project_id,
         "created_at": m.created_at.isoformat(),
         "updated_at": m.updated_at.isoformat(),
     }
 
 
-def enabled_facts(session: Session) -> list[str]:
-    rows = session.exec(select(Memory).where(Memory.enabled).order_by(col(Memory.updated_at).desc()))
+def enabled_facts(session: Session, project_id: str | None = None) -> list[str]:
+    """The facts a chat uses: everyone's, and its project's own (other projects' stay out)."""
+    scope = col(Memory.project_id).is_(None)
+    if project_id:
+        scope = scope | (col(Memory.project_id) == project_id)
+    rows = session.exec(select(Memory).where(Memory.enabled, scope).order_by(col(Memory.updated_at).desc()))
     return [m.text for m in rows]
+
+
+def _project_of(session: Session, body: MemoryBody) -> str | None:
+    if body.project_id and session.get(ChatFolder, body.project_id) is None:
+        raise AppError("FOLDER_NOT_FOUND", 404, folder_id=body.project_id)
+    return body.project_id
 
 
 def _check(body: MemoryBody) -> str:
@@ -75,11 +90,15 @@ def list_memories(session: SessionDep, q: str = "") -> list[dict]:
 @router.post("/api/memories")
 def create_memory(body: MemoryBody, session: SessionDep) -> dict:
     text = _check(body)
-    source = None
+    source, project = None, None
     if body.from_message_id:
         msg = _drop_proposal(session, body.from_message_id, body.proposal or body.text)
-        source = msg.chat_id if session.get(Chat, msg.chat_id) else None
-    m = Memory(text=text, tags=_tags(body.tags), enabled=body.enabled, source_chat_id=source)
+        chat = session.get(Chat, msg.chat_id)
+        source = chat.id if chat else None
+        project = chat.folder_id if chat else None  # learnt in a project: that project's memory
+    if body.set_project:
+        project = _project_of(session, body)
+    m = Memory(text=text, tags=_tags(body.tags), enabled=body.enabled, source_chat_id=source, project_id=project)
     session.add(m)
     session.commit()
     session.refresh(m)
@@ -92,6 +111,8 @@ def update_memory(memory_id: str, body: MemoryBody, session: SessionDep) -> dict
     if m is None:
         raise AppError("MEMORY_NOT_FOUND", 404, memory_id=memory_id)
     m.text, m.tags, m.enabled, m.updated_at = _check(body), _tags(body.tags), body.enabled, now()
+    if body.set_project:
+        m.project_id = _project_of(session, body)
     session.add(m)
     session.commit()
     session.refresh(m)

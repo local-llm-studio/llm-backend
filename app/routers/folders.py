@@ -1,17 +1,20 @@
-"""Chat folders (chat list): create, rename, delete. A chat is in at most one folder
-(chats.folder_id, set with PATCH /api/chats/{id}). Deleting a folder keeps its chats: they move out
-of it."""
+"""Chat folders, which are the projects: create, rename, set up, summarize, delete. A chat is in at
+most one folder (chats.folder_id, set with PATCH /api/chats/{id}). Deleting a folder keeps its
+chats (they move out of it) and deletes its own documents and memories."""
 
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, field_validator
-from sqlmodel import col, select, update
+from sqlmodel import col, delete, select, update
 
 from ..agent import config as agent_config
 from ..agent import paths as agent_paths
 from ..errors import AppError
-from ..models import Chat, ChatFolder, Document
+from ..models import AIProfile, Chat, ChatFolder, Document, Memory, now
+from ..providers import PROVIDERS
+from ..services import project_summary
 from .deps import SessionDep
 
 router = APIRouter()
@@ -29,6 +32,12 @@ class FolderBody(BaseModel):
         return v
 
 
+class ChatDefaults(BaseModel):
+    provider: str | None = Field(default=None, max_length=20)
+    model: str | None = Field(default=None, max_length=300)
+    ai_id: str | None = Field(default=None, max_length=64)  # one of My AIs (then no provider / model)
+
+
 class FolderPatch(BaseModel):
     """Rename, or set the project: instructions and the documents its chats search."""
 
@@ -38,6 +47,8 @@ class FolderPatch(BaseModel):
     all_documents: bool | None = None  # True: back to every document
     # T-20: the project's folder on this PC for Agent mode; "" removes it
     root_path: str | None = Field(default=None, max_length=1000)
+    icon: str | None = Field(default=None, max_length=16)  # one emoji; "" = the folder icon
+    defaults: ChatDefaults | None = None  # what its new chats start with; all empty = nothing
 
     @field_validator("name")
     @classmethod
@@ -48,6 +59,14 @@ class FolderPatch(BaseModel):
         if not v:
             raise ValueError("empty")
         return v
+
+
+class SummaryBody(BaseModel):
+    lang: Literal["en", "lo", "th"] = "en"  # the summary's language (the app's)
+
+
+def defaults(f: ChatFolder) -> dict:
+    return json.loads(f.defaults_json) if f.defaults_json else {}
 
 
 def check_project_root(request: Request, session, raw: str) -> str:
@@ -69,6 +88,10 @@ def folder_dict(f: ChatFolder) -> dict:
         "instructions": f.instructions,
         "document_ids": document_ids(f),
         "root_path": f.root_path,
+        "icon": f.icon,
+        "defaults": defaults(f),
+        "summary": f.summary,
+        "summary_at": f.summary_at.isoformat() if f.summary_at else None,
     }
 
 
@@ -103,11 +126,34 @@ def update_folder(folder_id: str, body: FolderPatch, request: Request, session: 
         folder.name = body.name
     if body.instructions is not None:
         folder.instructions = body.instructions.strip()
+    if body.icon is not None:
+        folder.icon = "".join(body.icon.split())
+    if body.defaults is not None:
+        d = body.defaults
+        if d.ai_id and session.get(AIProfile, d.ai_id) is None:
+            raise AppError("AI_NOT_FOUND", 404, ai_id=d.ai_id)
+        if d.provider and d.provider not in PROVIDERS:
+            raise AppError("UNKNOWN_PROVIDER", provider=d.provider)
+        # My AI decides the model itself; a model needs its provider
+        kept = {"ai_id": d.ai_id} if d.ai_id else {k: v for k, v in (("provider", d.provider), ("model", d.model)) if v}
+        folder.defaults_json = json.dumps(kept) if kept else None
     if body.all_documents:
         folder.document_ids_json = None
     elif body.document_ids is not None:
         known = {d.id for d in session.exec(select(Document).where(col(Document.id).in_(body.document_ids)))}
         folder.document_ids_json = json.dumps([i for i in dict.fromkeys(body.document_ids) if i in known])
+    session.add(folder)
+    session.commit()
+    session.refresh(folder)
+    return folder_dict(folder)
+
+
+@router.post("/api/folders/{folder_id}/summary")
+async def summarize_folder(folder_id: str, body: SummaryBody, session: SessionDep) -> dict:
+    """Only on the user's click; the model is the project's own for new chats, else its newest chat's."""
+    folder = get_folder(session, folder_id)
+    folder.summary = await project_summary.summarize(session, folder, defaults(folder), body.lang)
+    folder.summary_at = now()
     session.add(folder)
     session.commit()
     session.refresh(folder)
@@ -122,6 +168,8 @@ def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict
 
     for doc in session.exec(select(Document).where(Document.project_id == folder_id)).all():
         remove_document(request, session, doc)
+    # its own memories were only for its chats
+    session.exec(delete(Memory).where(col(Memory.project_id) == folder_id))
     # the chats stay; they are just no longer in a folder
     session.exec(update(Chat).where(col(Chat.folder_id) == folder_id).values(folder_id=None))
     session.delete(folder)
