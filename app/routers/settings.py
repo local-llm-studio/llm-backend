@@ -101,6 +101,7 @@ DEFAULTS: dict[str, Any] = {
     "backup.include_chat_logs": True,
     "backup.include_knowledge": False,
     "backup.include_attachments": True,
+    "backup.include_notes": True,  # pictures in projects' notes (the notes themselves are in app.db)
     # To move to another PC: Voice Studio, generated images, My AI folders (+ GGUF files).
     # Voices are a named person's recordings: off unless the user ticks it (they were never backed up before)
     "backup.include_voices": False,

@@ -3,9 +3,13 @@ most one folder (chats.folder_id, set with PATCH /api/chats/{id}). Deleting a fo
 chats (they move out of it) and deletes its own documents and memories."""
 
 import json
+import re
+import shutil
+import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import col, delete, select, update
 
@@ -14,7 +18,8 @@ from ..agent import paths as agent_paths
 from ..errors import AppError
 from ..models import AIProfile, Chat, ChatFolder, Document, Memory, ProjectNote, now
 from ..providers import PROVIDERS
-from ..services import project_summary
+from ..services import attachments as attachments_service
+from ..services import note_ai, project_summary
 from .deps import SessionDep
 
 router = APIRouter()
@@ -22,6 +27,8 @@ MAX_LINKS = 5  # linked projects of one project (a link counts on both sides)
 MAX_ROLE_CHARS = 500
 MAX_NOTE_CHARS = 100_000
 MAX_DOC_CHARS = 2_000_000  # blocks as JSON are several times longer than their text
+MAX_NOTE_IMAGE_BYTES = 10 * 1024**2
+NOTE_FILE = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")  # the names this app gives
 NOTES_CHARS = 8_000  # of a project's notes, in its chats' system prompt
 SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
@@ -74,6 +81,12 @@ class NoteBody(BaseModel):
     title: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=MAX_NOTE_CHARS)
     doc: str | None = Field(default=None, max_length=MAX_DOC_CHARS)  # the editor's blocks (JSON)
+
+
+class NoteAIBody(BaseModel):
+    action: Literal["summarize", "continue", "improve", "translate"]
+    text: str = Field(max_length=MAX_NOTE_CHARS)
+    target: Literal["en", "lo", "th"] = "en"  # translate: into this language
 
 
 class SummaryBody(BaseModel):
@@ -311,6 +324,52 @@ def delete_note(note_id: str, session: SessionDep) -> dict:
     return {"deleted": note_id}
 
 
+@router.post("/api/notes/{note_id}/ai")
+async def note_ai_help(note_id: str, body: NoteAIBody, session: SessionDep) -> dict:
+    """Summarize, continue, improve or translate a note's text (only on the user's click)."""
+    note = _note(session, note_id)
+    folder = get_folder(session, note.project_id)
+    return {"text": await note_ai.help_with(session, folder, defaults(folder), body.action, body.text, body.target)}
+
+
+def note_files_dir(request: Request, folder_id: str):
+    return request.app.state.cfg.data_dir / "notes" / folder_id
+
+
+@router.post("/api/folders/{folder_id}/note-files")
+async def upload_note_file(folder_id: str, request: Request, session: SessionDep) -> dict:
+    """A picture put in a note: kept on this PC (pictures only, checked by their bytes, without
+    their metadata such as the place a photo was taken)."""
+    get_folder(session, folder_id)
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_NOTE_IMAGE_BYTES:
+            raise AppError("FILE_TOO_LARGE", limit=MAX_NOTE_IMAGE_BYTES)
+    image = attachments_service.sniff_image(bytes(data))
+    if not image:
+        raise AppError("FILE_TYPE_NOT_SUPPORTED", ext="?")
+    mime, ext = image
+    ext = ".jpg" if ext == ".jpeg" else ext
+    name = f"{uuid.uuid4().hex}{ext}"
+    folder = note_files_dir(request, folder_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(attachments_service.strip_metadata(bytes(data), mime))
+    return {"url": f"/api/note-files/{folder_id}/{name}"}
+
+
+@router.get("/api/note-files/{folder_id}/{name}")
+def note_file(folder_id: str, name: str, request: Request) -> FileResponse:
+    if not NOTE_FILE.fullmatch(name) or not re.fullmatch(r"[0-9a-f]{32}", folder_id):
+        raise AppError("NOTE_FILE_NOT_FOUND", 404)
+    path = note_files_dir(request, folder_id) / name
+    if not path.is_file():
+        raise AppError("NOTE_FILE_NOT_FOUND", 404)
+    mime = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}[name.rsplit(".", 1)[1]]
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
+    return FileResponse(path, media_type=mime, headers=headers)
+
+
 @router.delete("/api/folders/{folder_id}")
 def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
@@ -322,6 +381,7 @@ def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict
     # its own memories and notes were only for it
     session.exec(delete(Memory).where(col(Memory.project_id) == folder_id))
     session.exec(delete(ProjectNote).where(col(ProjectNote.project_id) == folder_id))
+    shutil.rmtree(note_files_dir(request, folder_id), ignore_errors=True)
     for other in linked(session, folder):  # no link left pointing at it
         _set_links(other, [i for i in links(other) if i != folder_id])
         session.add(other)

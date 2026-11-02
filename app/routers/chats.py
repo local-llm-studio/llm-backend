@@ -169,6 +169,12 @@ def search(q: str, session: SessionDep) -> list[dict]:
     return search_service.search(session, q[:200])
 
 
+@router.get("/api/search/notes")
+def search_notes(q: str, session: SessionDep) -> list[dict]:
+    """The chat list's search also finds projects' notes."""
+    return search_service.search_notes(session, q[:200])
+
+
 @router.get("/api/tags")
 def list_tags(session: SessionDep) -> list[str]:
     return sorted({n for names in chat_tree.tags_by_chat(session).values() for n in names})

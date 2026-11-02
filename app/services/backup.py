@@ -34,7 +34,7 @@ from ..errors import AppError
 
 FORMAT = "local-llm-studio-backup"
 FORMAT_VERSION = 1
-FOLDERS = ("chat_logs", "knowledge", "attachments", "voices", "images")  # optional DATA_DIR sub-folders
+FOLDERS = ("chat_logs", "knowledge", "attachments", "notes", "voices", "images")  # optional DATA_DIR sub-folders
 MYAI = "myai"  # the AI folders, each as myai/<its folder name>/
 COUNTED = ("chats", "messages", "corrections", "documents", "tool_calls")
 MAX_UNCOMPRESSED = 50 * 1024**3

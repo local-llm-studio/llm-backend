@@ -87,4 +87,35 @@ def search(session: Session, q: str, limit: int = LIMIT) -> list[dict]:
         {"chat_id": cid, "title": title, "updated_at": str(updated), "message_id": mid, "role": role, "snippet": snip}
         for cid, title, updated, mid, role, snip in messages
     ]
+    # a project's chat opens in its project: say which one
+    ids = list({r["chat_id"] for r in results})
+    if ids:
+        marks = ", ".join(f":c{i}" for i in range(len(ids)))
+        rows = session.exec(
+            text(f"SELECT id, folder_id FROM chats WHERE id IN ({marks})").bindparams(
+                **{f"c{i}": cid for i, cid in enumerate(ids)}
+            )
+        ).all()
+        folder = dict(rows)
+        for r in results:
+            r["project_id"] = folder.get(r["chat_id"])
     return results[:limit]
+
+
+def search_notes(session: Session, q: str, limit: int = LIMIT) -> list[dict]:
+    """Projects' notes whose title or text holds the words (newest first), with a marked snippet."""
+    q = " ".join(q.split())
+    if not q:
+        return []
+    rows = session.exec(
+        text(
+            "SELECT n.id, n.project_id, n.title, n.body, n.updated_at FROM project_notes n "
+            "JOIN chat_folders f ON f.id = n.project_id "
+            "WHERE n.title LIKE :like ESCAPE '\\' OR n.body LIKE :like ESCAPE '\\' "
+            "ORDER BY n.updated_at DESC LIMIT :limit"
+        ).bindparams(like=_like(q), limit=limit)
+    ).all()
+    return [
+        {"note_id": nid, "project_id": pid, "title": title, "updated_at": str(updated), "snippet": _mark(body, q)}
+        for nid, pid, title, body, updated in rows
+    ]

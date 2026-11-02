@@ -246,3 +246,56 @@ def test_a_project_links_to_at_most_five_on_either_side(client):
     late = _project(client, "Late")
     r = client.patch(f"/api/folders/{late['id']}", json={"links": [hub["id"]]})
     assert r.status_code == 409 and r.json()["error"]["params"]["project"] == "Hub"
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def test_a_note_picture_stays_on_this_pc_and_only_pictures_are_taken(client):
+    farm = _project(client)
+    r = client.post(f"/api/folders/{farm['id']}/note-files", content=PNG).json()
+    assert r["url"].startswith(f"/api/note-files/{farm['id']}/") and r["url"].endswith(".png")
+    got = client.get(r["url"])
+    assert got.status_code == 200 and got.headers["content-type"] == "image/png"
+    assert got.headers["x-content-type-options"] == "nosniff"
+    assert (
+        client.post(f"/api/folders/{farm['id']}/note-files", content=b"<svg onload=alert(1)>").json()["error"]["code"]
+        == "FILE_TYPE_NOT_SUPPORTED"
+    )
+    assert client.get(f"/api/note-files/{farm['id']}/..%2F..%2Fapp.db").status_code == 404
+    assert client.get(f"/api/note-files/{farm['id']}/notes.txt").status_code == 404
+    client.delete(f"/api/folders/{farm['id']}")
+    assert client.get(r["url"]).status_code == 404  # gone with the project
+
+
+@respx.mock
+def test_ai_helps_in_a_note_with_the_projects_model(client):
+    farm = _project(client)
+    client.patch(f"/api/folders/{farm['id']}", json={"defaults": {"provider": "ollama", "model": "a:1b"}})
+    note = client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Plan", "body": "rice in June"}).json()
+    respx.post(f"{OLLAMA}/api/show").respond(json={"capabilities": ["completion"]})
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ເຂົ້າໃນເດືອນມິຖຸນາ"))
+    r = client.post(f"/api/notes/{note['id']}/ai", json={"action": "translate", "text": "rice in June", "target": "lo"})
+    assert r.json() == {"text": "ເຂົ້າໃນເດືອນມິຖຸນາ"}
+    sent = json.loads(route.calls[-1].request.content)
+    assert sent["model"] == "a:1b" and "into Lao" in sent["messages"][0]["content"]
+    assert sent["messages"][1]["content"] == "rice in June"
+    assert (
+        client.post(f"/api/notes/{note['id']}/ai", json={"action": "summarize", "text": " "}).json()["error"]["code"]
+        == "NOTE_AI_EMPTY"
+    )
+    assert client.post(f"/api/notes/{note['id']}/ai", json={"action": "hack", "text": "x"}).status_code == 422
+
+
+def test_search_finds_notes_and_says_which_project_a_chat_is_in(client):
+    farm = _project(client)
+    client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Harvest", "body": "rent a truck in October"})
+    client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Other", "body": "nothing here"})
+    found = client.get("/api/search/notes", params={"q": "truck"}).json()
+    assert [n["title"] for n in found] == ["Harvest"] and found[0]["project_id"] == farm["id"]
+    assert "\x02truck\x03" in found[0]["snippet"]
+    assert client.get("/api/search/notes", params={"q": "100%"}).json() == []  # % is a letter, not a wildcard
+    url = _chat_in(client, farm["id"])
+    client.patch(url, json={"title": "Truck rental"})
+    hits = client.get("/api/search", params={"q": "Truck"}).json()
+    assert hits and hits[0]["project_id"] == farm["id"]
