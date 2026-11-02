@@ -100,3 +100,54 @@ def test_a_proposal_accepted_in_a_project_chat_belongs_to_the_project(client):
         json={"text": "The farm grows rice.", "from_message_id": msg["id"], "proposal": "The farm grows rice."},
     ).json()
     assert m["project_id"] == farm["id"]
+
+
+@respx.mock
+def test_linked_projects_go_both_ways_and_share_memories_and_summaries(client):
+    farm, shop, other = _project(client, "Farm"), _project(client, "Shop"), _project(client, "Other")
+    r = client.patch(f"/api/folders/{farm['id']}", json={"links": [shop["id"], "nope", farm["id"]]}).json()
+    assert r["links"] == [shop["id"]]  # unknown ids and itself are dropped
+    by_id = {f["id"]: f for f in client.get("/api/folders").json()}
+    assert by_id[shop["id"]]["links"] == [farm["id"]]  # both ways
+    assert by_id[other["id"]]["links"] == []
+
+    client.post("/api/memories", json={"text": "Shop: open 8 to 5", "project_id": shop["id"], "set_project": True})
+    client.post("/api/memories", json={"text": "Other: secret plan", "project_id": other["id"], "set_project": True})
+    client.patch(f"/api/folders/{shop['id']}", json={"instructions": "Sell rice."})
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ok"))
+    url = _chat_in(client, farm["id"])
+    client.post(f"{url}/messages", json={"content": "hi"})
+    system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    assert "Shop: open 8 to 5" in system and "Other: secret plan" not in system
+    assert 'Linked project "Shop"' in system and "Sell rice." in system
+
+    # unlinking (from either side) removes it from both; deleting a project leaves no link behind
+    client.patch(f"/api/folders/{shop['id']}", json={"links": []})
+    assert {f["id"]: f for f in client.get("/api/folders").json()}[farm["id"]]["links"] == []
+    client.patch(f"/api/folders/{farm['id']}", json={"links": [other["id"]]})
+    client.delete(f"/api/folders/{other['id']}")
+    assert {f["id"]: f for f in client.get("/api/folders").json()}[farm["id"]]["links"] == []
+
+
+def test_a_linked_projects_documents_are_searched_too(client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import ChatFolder, Document
+    from app.routers import folders as folders_router
+
+    farm, shop = _project(client, "Farm"), _project(client, "Shop")
+    with Session(get_engine()) as s:
+        s.add(Document(id="d-page", name="page.pdf", path="x"))
+        s.add(Document(id="d-shop", name="shop.pdf", path="x", project_id=shop["id"]))
+        s.add(Document(id="d-farm", name="farm.pdf", path="x", project_id=farm["id"]))
+        s.commit()
+    client.patch(f"/api/folders/{farm['id']}", json={"document_ids": ["d-farm"]})
+    with Session(get_engine()) as s:
+        f = s.get(ChatFolder, farm["id"])
+        assert folders_router.project_documents(s, f) == ["d-farm"]  # not linked yet
+    client.patch(f"/api/folders/{farm['id']}", json={"links": [shop["id"]]})
+    with Session(get_engine()) as s:
+        assert folders_router.project_documents(s, s.get(ChatFolder, farm["id"])) == ["d-farm", "d-shop"]
+        # all documents (no choice): the Documents page's, plus the linked project's own
+        assert folders_router.project_documents(s, s.get(ChatFolder, shop["id"])) == ["d-page", "d-farm"]

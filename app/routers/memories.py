@@ -44,10 +44,14 @@ def to_dict(m: Memory) -> dict:
 
 
 def enabled_facts(session: Session, project_id: str | None = None) -> list[str]:
-    """The facts a chat uses: everyone's, and its project's own (other projects' stay out)."""
+    """The facts a chat uses: everyone's, its project's own and its linked projects' (other
+    projects' stay out)."""
+    from .folders import links
+
     scope = col(Memory.project_id).is_(None)
-    if project_id:
-        scope = scope | (col(Memory.project_id) == project_id)
+    folder = session.get(ChatFolder, project_id) if project_id else None
+    if folder is not None:
+        scope = scope | col(Memory.project_id).in_([folder.id, *links(folder)])
     rows = session.exec(select(Memory).where(Memory.enabled, scope).order_by(col(Memory.updated_at).desc()))
     return [m.text for m in rows]
 

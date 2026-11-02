@@ -379,15 +379,25 @@ def _project(session, chat: Chat) -> ChatFolder | None:
     if chat.kind != "chat" or not chat.folder_id:
         return None
     folder = session.get(ChatFolder, chat.folder_id)
-    if folder is None or (not folder.instructions and folder.document_ids_json is None and not folder.root_path):
+    if folder is None or (
+        not folder.instructions and folder.document_ids_json is None and not folder.root_path and not folder.links_json
+    ):
         return None
     return folder
 
 
-def _with_project(system_prompt: str, project: ChatFolder | None) -> str:
-    if project is None or not project.instructions:
+def _with_project(session, system_prompt: str, project: ChatFolder | None) -> str:
+    """The project's instructions, and what its linked projects are about (their summaries)."""
+    if project is None:
         return system_prompt
-    block = f'Instructions of the project "{project.name}":\n{project.instructions}'
+    blocks = [f'Instructions of the project "{project.name}":\n{project.instructions}'] if project.instructions else []
+    for other in folders_router.linked(session, project):
+        about = (other.summary or other.instructions or "").strip()[: folders_router.SUMMARY_CHARS]
+        if about:
+            blocks.append(f'Linked project "{other.name}" (what was done there):\n{about}')
+    if not blocks:
+        return system_prompt
+    block = "\n\n".join(blocks)
     return f"{system_prompt}\n\n{block}" if system_prompt else block
 
 
@@ -581,10 +591,11 @@ def _start_reply(
     pivot = {"lang": chat.pivot_lang if chat.kind == "chat" and translate_service.is_lao(parent.content) else ""}
     project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=_with_project(chat.system_prompt, project),
+        system_prompt=_with_project(session, chat.system_prompt, project),
         summary=chat.summary,
         summary_upto_id=chat.summary_upto_id,
     )
+    project_docs = folders_router.project_documents(session, project) if project else None
     # Corrected answers to similar questions go into the system prompt (Review page).
     matches = corrections.find_matches(session, parent.content) if chat.use_corrections else []
     # A chat of one of My AIs gets the most similar reviewed examples of its data
@@ -751,7 +762,7 @@ def _start_reply(
                         summaries.save_summary(s, chat_id, text, upto.id)
                     snap_chat.summary, snap_chat.summary_upto_id = text, upto.id
         if want_knowledge:
-            docs = folders_router.document_ids(project) if project else None
+            docs = project_docs
             # a project's own documents go in full while they fit, else excerpts are searched
             whole = None
             if docs:
@@ -1022,7 +1033,7 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
     snap_path = [_snapshot(m) for m in path]
     project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=_with_project(chat.system_prompt, project),
+        system_prompt=_with_project(session, chat.system_prompt, project),
         summary=chat.summary,
         summary_upto_id=chat.summary_upto_id,
     )

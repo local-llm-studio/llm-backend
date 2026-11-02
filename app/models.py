@@ -76,6 +76,9 @@ class ChatFolder(SQLModel, table=True):
     # "Summarize the project": done, decided and still to do, written by a model on a click
     summary: str | None = None
     summary_at: datetime | None = None
+    # linked projects (JSON list of ids, kept both ways): its chats also use their memories,
+    # summaries and documents
+    links_json: str | None = None
     created_at: datetime = Field(default_factory=now)
 
 

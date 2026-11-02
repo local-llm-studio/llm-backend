@@ -18,6 +18,8 @@ from ..services import project_summary
 from .deps import SessionDep
 
 router = APIRouter()
+MAX_LINKS = 20
+SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
 
 class FolderBody(BaseModel):
@@ -48,6 +50,7 @@ class FolderPatch(BaseModel):
     # T-20: the project's folder on this PC for Agent mode; "" removes it
     root_path: str | None = Field(default=None, max_length=1000)
     icon: str | None = Field(default=None, max_length=16)  # one emoji; "" = the folder icon
+    links: list[str] | None = Field(default=None, max_length=MAX_LINKS)  # linked projects (both ways)
     defaults: ChatDefaults | None = None  # what its new chats start with; all empty = nothing
 
     @field_validator("name")
@@ -63,6 +66,39 @@ class FolderPatch(BaseModel):
 
 class SummaryBody(BaseModel):
     lang: Literal["en", "lo", "th"] = "en"  # the summary's language (the app's)
+
+
+def links(f: ChatFolder) -> list[str]:
+    return json.loads(f.links_json) if f.links_json else []
+
+
+def _set_links(f: ChatFolder, ids: list[str]) -> None:
+    f.links_json = json.dumps(ids) if ids else None
+
+
+def linked(session, f: ChatFolder | None) -> list[ChatFolder]:
+    """The projects linked to this one (that still exist)."""
+    if f is None:
+        return []
+    found = [session.get(ChatFolder, i) for i in links(f)]
+    return [x for x in found if x is not None]
+
+
+def project_documents(session, f: ChatFolder | None) -> list[str] | None:
+    """What a project's chats search: its documents, and those of its linked projects. None = every
+    document of the Documents page (and then the linked projects' own ones as well)."""
+    own = document_ids(f) if f else None
+    others = linked(session, f)
+    if not others:
+        return own
+    if own is None:
+        own = [d.id for d in session.exec(select(Document).where(col(Document.project_id).is_(None)))]
+    extra: list[str] = []
+    for o in others:
+        mine = document_ids(o)
+        extra += mine if mine is not None else []
+        extra += [d.id for d in session.exec(select(Document).where(Document.project_id == o.id))]
+    return list(dict.fromkeys([*own, *extra]))
 
 
 def defaults(f: ChatFolder) -> dict:
@@ -92,6 +128,7 @@ def folder_dict(f: ChatFolder) -> dict:
         "defaults": defaults(f),
         "summary": f.summary,
         "summary_at": f.summary_at.isoformat() if f.summary_at else None,
+        "links": links(f),
     }
 
 
@@ -137,6 +174,19 @@ def update_folder(folder_id: str, body: FolderPatch, request: Request, session: 
         # My AI decides the model itself; a model needs its provider
         kept = {"ai_id": d.ai_id} if d.ai_id else {k: v for k, v in (("provider", d.provider), ("model", d.model)) if v}
         folder.defaults_json = json.dumps(kept) if kept else None
+    if body.links is not None:
+        # a link goes both ways: the other projects gain or lose this one too
+        wanted = [i for i in dict.fromkeys(body.links) if i != folder.id and session.get(ChatFolder, i) is not None]
+        for gone in set(links(folder)) - set(wanted):
+            other = session.get(ChatFolder, gone)
+            if other is not None:
+                _set_links(other, [i for i in links(other) if i != folder.id])
+                session.add(other)
+        for added in set(wanted) - set(links(folder)):
+            other = session.get(ChatFolder, added)
+            _set_links(other, [*links(other), folder.id])
+            session.add(other)
+        _set_links(folder, wanted)
     if body.all_documents:
         folder.document_ids_json = None
     elif body.document_ids is not None:
@@ -170,6 +220,9 @@ def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict
         remove_document(request, session, doc)
     # its own memories were only for its chats
     session.exec(delete(Memory).where(col(Memory.project_id) == folder_id))
+    for other in linked(session, folder):  # no link left pointing at it
+        _set_links(other, [i for i in links(other) if i != folder_id])
+        session.add(other)
     # the chats stay; they are just no longer in a folder
     session.exec(update(Chat).where(col(Chat.folder_id) == folder_id).values(folder_id=None))
     session.delete(folder)
