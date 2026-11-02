@@ -18,9 +18,10 @@ from ..services import project_summary
 from .deps import SessionDep
 
 router = APIRouter()
-MAX_LINKS = 20
+MAX_LINKS = 5  # linked projects of one project (a link counts on both sides)
 MAX_ROLE_CHARS = 500
 MAX_NOTE_CHARS = 100_000
+MAX_DOC_CHARS = 2_000_000  # blocks as JSON are several times longer than their text
 NOTES_CHARS = 8_000  # of a project's notes, in its chats' system prompt
 SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
@@ -54,7 +55,7 @@ class FolderPatch(BaseModel):
     root_path: str | None = Field(default=None, max_length=1000)
     icon: str | None = Field(default=None, max_length=16)  # one emoji; "" = the folder icon
     role: str | None = Field(default=None, max_length=MAX_ROLE_CHARS)  # its part of the work
-    links: list[str] | None = Field(default=None, max_length=MAX_LINKS)  # linked projects (both ways)
+    links: list[str] | None = Field(default=None, max_length=50)  # linked projects (both ways), at most MAX_LINKS
     defaults: ChatDefaults | None = None  # what its new chats start with; all empty = nothing
 
     @field_validator("name")
@@ -72,6 +73,7 @@ class NoteBody(BaseModel):
     icon: str = Field(default="", max_length=16)
     title: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=MAX_NOTE_CHARS)
+    doc: str | None = Field(default=None, max_length=MAX_DOC_CHARS)  # the editor's blocks (JSON)
 
 
 class SummaryBody(BaseModel):
@@ -190,6 +192,12 @@ def update_folder(folder_id: str, body: FolderPatch, request: Request, session: 
     if body.links is not None:
         # a link goes both ways: the other projects gain or lose this one too
         wanted = [i for i in dict.fromkeys(body.links) if i != folder.id and session.get(ChatFolder, i) is not None]
+        if len(wanted) > MAX_LINKS:
+            raise AppError("PROJECT_LINKS_FULL", 409, project=folder.name, max=MAX_LINKS)
+        for added in set(wanted) - set(links(folder)):
+            other = session.get(ChatFolder, added)
+            if len(links(other)) >= MAX_LINKS:  # the other side would go over too
+                raise AppError("PROJECT_LINKS_FULL", 409, project=other.name, max=MAX_LINKS)
         for gone in set(links(folder)) - set(wanted):
             other = session.get(ChatFolder, gone)
             if other is not None:
@@ -245,6 +253,7 @@ def note_dict(n: ProjectNote) -> dict:
         "icon": n.icon,
         "title": n.title,
         "body": n.body,
+        "doc": n.doc_json,
         "created_at": n.created_at.isoformat(),
         "updated_at": n.updated_at.isoformat(),
     }
@@ -269,7 +278,13 @@ def list_notes(folder_id: str, session: SessionDep) -> list[dict]:
 @router.post("/api/folders/{folder_id}/notes")
 def create_note(folder_id: str, body: NoteBody, session: SessionDep) -> dict:
     get_folder(session, folder_id)
-    note = ProjectNote(project_id=folder_id, icon="".join(body.icon.split()), title=body.title.strip(), body=body.body)
+    note = ProjectNote(
+        project_id=folder_id,
+        icon="".join(body.icon.split()),
+        title=body.title.strip(),
+        body=body.body,
+        doc_json=body.doc,
+    )
     session.add(note)
     session.commit()
     session.refresh(note)
@@ -281,6 +296,8 @@ def update_note(note_id: str, body: NoteBody, session: SessionDep) -> dict:
     note = _note(session, note_id)
     note.title, note.body, note.updated_at = body.title.strip(), body.body, now()
     note.icon = "".join(body.icon.split())
+    if body.doc is not None:
+        note.doc_json = body.doc
     session.add(note)
     session.commit()
     session.refresh(note)

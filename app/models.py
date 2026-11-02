@@ -94,7 +94,8 @@ class ProjectNote(SQLModel, table=True):
     project_id: str = Field(index=True)  # chat_folders.id; deleted with the project
     icon: str = ""  # an emoji before its title
     title: str = ""
-    body: str = ""
+    body: str = ""  # Markdown: what a project chat reads
+    doc_json: str | None = None  # the editor's blocks (JSON); body is made from them
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 

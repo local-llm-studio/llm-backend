@@ -97,6 +97,18 @@ def fake_env(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture
+def no_model_apps(monkeypatch):
+    """Tests that do not fake LM Studio or Ollama: never reach the ones running on this PC (a busy
+    LM Studio made the register step outlast the test)."""
+    from app.routers import myai as myai_router
+
+    async def nowhere(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(myai_router, "_deployed", nowhere)
+
+
 def _ai_with_data(client):
     ai = client.post(
         "/api/myai", json={"name": "Lao", "method": "finetune", "base_provider": "lmstudio", "base_model": "qwen3-4b"}
@@ -621,7 +633,7 @@ def test_stopping_a_compared_run_by_hand_drops_the_runs_waiting():
     assert started == [1] and manager.queue == []
 
 
-def test_a_locked_split_is_passed_to_prepare_and_can_be_unlocked(client, fake_env):
+def test_a_locked_split_is_passed_to_prepare_and_can_be_unlocked(client, fake_env, no_model_apps):
     ai = _ai_with_data(client)
     client.post(f"/api/myai/{ai['id']}/train", json={**BODY, "lock_split": True})
     _wait(client)
@@ -655,7 +667,7 @@ def test_a_setting_tried_at_other_values_one_run_after_another(client, fake_env)
     assert client.post(f"/api/myai/{ai['id']}/train/sweep", json=bad).json()["error"]["code"] == "TRAINING_INVALID"
 
 
-def test_file_weights_are_kept_and_given_to_prepare(client, fake_env):
+def test_file_weights_are_kept_and_given_to_prepare(client, fake_env, no_model_apps):
     ai = _ai_with_data(client)
     url = f"/api/myai/{ai['id']}/dataset/weights"
     summary = client.put(url, json={"file": "collected.jsonl", "times": 3}).json()

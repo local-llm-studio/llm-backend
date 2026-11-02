@@ -220,3 +220,29 @@ def test_a_project_chat_reads_its_notes_unless_switched_off(client):
     first = json.loads(route.calls[-1].request.content)["messages"][0]
     assert "rent a truck" not in first["content"]
     assert client.get(f"/api/folders/{farm['id']}/notes").json()[0]["icon"] == "🌾"
+
+
+def test_a_note_keeps_its_blocks_beside_its_markdown(client):
+    farm = _project(client)
+    doc = json.dumps([{"type": "codeBlock", "props": {"language": "python"}, "content": "print(1)"}])
+    md = "```python\nprint(1)\n```"
+    n = client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Code", "body": md, "doc": doc}).json()
+    assert n["doc"] == doc and n["body"].startswith("```python")
+    # an edit without blocks (an older app) keeps them
+    assert client.put(f"/api/notes/{n['id']}", json={"title": "Code 2", "body": "x"}).json()["doc"] == doc
+
+
+def test_a_project_links_to_at_most_five_on_either_side(client):
+    hub = _project(client, "Hub")
+    others = [_project(client, f"P{i}")["id"] for i in range(6)]
+    url = f"/api/folders/{hub['id']}"
+    r = client.patch(url, json={"links": others})  # six
+    assert r.status_code == 409 and r.json()["error"] == {
+        "code": "PROJECT_LINKS_FULL",
+        "params": {"project": "Hub", "max": 5},
+    }
+    assert client.patch(url, json={"links": others[:5]}).json()["links"] == others[:5]
+    # Hub is full: another project linking to it is refused on Hub's side
+    late = _project(client, "Late")
+    r = client.patch(f"/api/folders/{late['id']}", json={"links": [hub["id"]]})
+    assert r.status_code == 409 and r.json()["error"]["params"]["project"] == "Hub"

@@ -143,3 +143,26 @@ def test_prompt_library_removed(tmp_path, client):
     _, engine = _setup(tmp_path)
     assert "prompt_templates" not in inspect(engine).get_table_names()
     assert client.get("/api/templates").status_code in (404, 405)
+
+
+def test_a_database_that_ran_the_first_0049_gets_its_missing_columns(tmp_path):
+    import sqlite3
+
+    from app.db import migrate
+
+    db = tmp_path / "app.db"
+    migrate(db, tmp_path / "backups")
+    con = sqlite3.connect(db)
+    # as the first 0049 left it: no use_notes, no note emoji (and 0050 ran after it)
+    con.execute("ALTER TABLE chats DROP COLUMN use_notes")
+    con.execute("ALTER TABLE project_notes DROP COLUMN icon")
+    con.execute("UPDATE alembic_version SET version_num = '0050'")
+    con.commit()
+    con.close()
+    migrate(db, tmp_path / "backups")
+    con = sqlite3.connect(db)
+    assert "use_notes" in [r[1] for r in con.execute("pragma table_info(chats)")]
+    assert "icon" in [r[1] for r in con.execute("pragma table_info(project_notes)")]
+    assert con.execute("select version_num from alembic_version").fetchone() == ("0051",)
+    con.close()
+    migrate(db, tmp_path / "backups")  # nothing left to do: no error
