@@ -82,6 +82,18 @@ class ChatFolder(SQLModel, table=True):
     created_at: datetime = Field(default_factory=now)
 
 
+class ProjectNote(SQLModel, table=True):
+    """A note in a project (its Notes tab): a title and Markdown text, written by the user."""
+
+    __tablename__ = "project_notes"
+    id: str = Field(default_factory=new_id, primary_key=True)
+    project_id: str = Field(index=True)  # chat_folders.id; deleted with the project
+    title: str = ""
+    body: str = ""
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
 class Video(SQLModel, table=True):
     """A video made on the Video page: queued, running, done or failed."""
 

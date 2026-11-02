@@ -151,3 +151,27 @@ def test_a_linked_projects_documents_are_searched_too(client):
         assert folders_router.project_documents(s, s.get(ChatFolder, farm["id"])) == ["d-farm", "d-shop"]
         # all documents (no choice): the Documents page's, plus the linked project's own
         assert folders_router.project_documents(s, s.get(ChatFolder, shop["id"])) == ["d-page", "d-farm"]
+
+
+def test_project_notes_can_be_written_changed_and_go_with_the_project(client):
+    farm = _project(client)
+    assert client.get(f"/api/folders/{farm['id']}/notes").json() == []
+    n = client.post(
+        f"/api/folders/{farm['id']}/notes", json={"title": " Harvest ", "body": "- [ ] rent a truck"}
+    ).json()
+    assert n["title"] == "Harvest" and n["body"] == "- [ ] rent a truck"
+    u = client.put(f"/api/notes/{n['id']}", json={"title": "Harvest", "body": "- [x] rent a truck"}).json()
+    assert u["body"] == "- [x] rent a truck" and u["updated_at"] >= n["updated_at"]
+    assert [x["id"] for x in client.get(f"/api/folders/{farm['id']}/notes").json()] == [n["id"]]
+    assert client.put("/api/notes/nope", json={"title": "x"}).json()["error"]["code"] == "NOTE_NOT_FOUND"
+    assert client.post("/api/folders/nope/notes", json={}).json()["error"]["code"] == "FOLDER_NOT_FOUND"
+    second = client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Prices"}).json()
+    assert client.delete(f"/api/notes/{second['id']}").json() == {"deleted": second["id"]}
+    client.delete(f"/api/folders/{farm['id']}")
+    from sqlmodel import Session, select
+
+    from app.db import get_engine
+    from app.models import ProjectNote
+
+    with Session(get_engine()) as s:
+        assert s.exec(select(ProjectNote)).all() == []

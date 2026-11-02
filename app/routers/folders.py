@@ -12,13 +12,14 @@ from sqlmodel import col, delete, select, update
 from ..agent import config as agent_config
 from ..agent import paths as agent_paths
 from ..errors import AppError
-from ..models import AIProfile, Chat, ChatFolder, Document, Memory, now
+from ..models import AIProfile, Chat, ChatFolder, Document, Memory, ProjectNote, now
 from ..providers import PROVIDERS
 from ..services import project_summary
 from .deps import SessionDep
 
 router = APIRouter()
 MAX_LINKS = 20
+MAX_NOTE_CHARS = 100_000
 SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
 
@@ -62,6 +63,11 @@ class FolderPatch(BaseModel):
         if not v:
             raise ValueError("empty")
         return v
+
+
+class NoteBody(BaseModel):
+    title: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=MAX_NOTE_CHARS)
 
 
 class SummaryBody(BaseModel):
@@ -210,6 +216,60 @@ async def summarize_folder(folder_id: str, body: SummaryBody, session: SessionDe
     return folder_dict(folder)
 
 
+def note_dict(n: ProjectNote) -> dict:
+    return {
+        "id": n.id,
+        "project_id": n.project_id,
+        "title": n.title,
+        "body": n.body,
+        "created_at": n.created_at.isoformat(),
+        "updated_at": n.updated_at.isoformat(),
+    }
+
+
+def _note(session, note_id: str) -> ProjectNote:
+    note = session.get(ProjectNote, note_id)
+    if note is None:
+        raise AppError("NOTE_NOT_FOUND", 404, note_id=note_id)
+    return note
+
+
+@router.get("/api/folders/{folder_id}/notes")
+def list_notes(folder_id: str, session: SessionDep) -> list[dict]:
+    get_folder(session, folder_id)
+    rows = session.exec(
+        select(ProjectNote).where(ProjectNote.project_id == folder_id).order_by(col(ProjectNote.updated_at).desc())
+    )
+    return [note_dict(n) for n in rows]
+
+
+@router.post("/api/folders/{folder_id}/notes")
+def create_note(folder_id: str, body: NoteBody, session: SessionDep) -> dict:
+    get_folder(session, folder_id)
+    note = ProjectNote(project_id=folder_id, title=body.title.strip(), body=body.body)
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return note_dict(note)
+
+
+@router.put("/api/notes/{note_id}")
+def update_note(note_id: str, body: NoteBody, session: SessionDep) -> dict:
+    note = _note(session, note_id)
+    note.title, note.body, note.updated_at = body.title.strip(), body.body, now()
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return note_dict(note)
+
+
+@router.delete("/api/notes/{note_id}")
+def delete_note(note_id: str, session: SessionDep) -> dict:
+    session.delete(_note(session, note_id))
+    session.commit()
+    return {"deleted": note_id}
+
+
 @router.delete("/api/folders/{folder_id}")
 def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
@@ -218,8 +278,9 @@ def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict
 
     for doc in session.exec(select(Document).where(Document.project_id == folder_id)).all():
         remove_document(request, session, doc)
-    # its own memories were only for its chats
+    # its own memories and notes were only for it
     session.exec(delete(Memory).where(col(Memory.project_id) == folder_id))
+    session.exec(delete(ProjectNote).where(col(ProjectNote.project_id) == folder_id))
     for other in linked(session, folder):  # no link left pointing at it
         _set_links(other, [i for i in links(other) if i != folder_id])
         session.add(other)
