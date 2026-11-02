@@ -48,6 +48,7 @@ class Chat(SQLModel, table=True):
     use_web: bool = True  # the model may search the web before answering (pages are untrusted)
     agent_mode: bool = False  # the model may propose tool calls (off by default)
     use_memory: bool = True  # enabled memories go into the system prompt
+    use_notes: bool = True  # in a project: the user's notes of the project go into the system prompt
     pivot_lang: str = ""  # '' off, 'en' or 'th': Lao goes through this language
     agent_grants_json: str | None = None  # "allow for this chat": {"tools": [...], "folders": [...]}
     # My AI: the AI and the version this chat uses; while set, its settings are locked
@@ -71,6 +72,9 @@ class ChatFolder(SQLModel, table=True):
     # T-20: a folder on this PC its Agent-mode chats may use, like an allowed folder
     root_path: str | None = None
     icon: str = ""  # an emoji shown before its name; empty = a folder icon
+    # its part of the work (e.g. "the backend and its API"): its chats keep to it, and the chats of
+    # linked projects leave that part to it
+    role: str = ""
     # what a new chat of the project starts with: {"provider", "model", "ai_id"} (JSON), or none
     defaults_json: str | None = None
     # "Summarize the project": done, decided and still to do, written by a model on a click
@@ -88,6 +92,7 @@ class ProjectNote(SQLModel, table=True):
     __tablename__ = "project_notes"
     id: str = Field(default_factory=new_id, primary_key=True)
     project_id: str = Field(index=True)  # chat_folders.id; deleted with the project
+    icon: str = ""  # an emoji before its title
     title: str = ""
     body: str = ""
     created_at: datetime = Field(default_factory=now)

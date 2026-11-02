@@ -76,6 +76,7 @@ class ChatPatch(BaseModel):
     agent_mode: bool | None = None
     agent_auto: bool | None = None  # Auto mode (threat model T-15), kept with the chat's grants
     use_memory: bool | None = None
+    use_notes: bool | None = None  # a project chat reads the project's notes
     pivot_lang: Literal["", "en", "th"] | None = None
     active_leaf_id: str | None = None
     ai_id: str | None = None  # My AI: use this AI (its latest version); null = back to a plain chat
@@ -380,24 +381,51 @@ def _project(session, chat: Chat) -> ChatFolder | None:
         return None
     folder = session.get(ChatFolder, chat.folder_id)
     if folder is None or (
-        not folder.instructions and folder.document_ids_json is None and not folder.root_path and not folder.links_json
+        not folder.instructions
+        and folder.document_ids_json is None
+        and not folder.root_path
+        and not folder.links_json
+        and not folder.role
     ):
         return None
     return folder
 
 
 def _with_project(session, system_prompt: str, project: ChatFolder | None) -> str:
-    """The project's instructions, and what its linked projects are about (their summaries)."""
+    """The project's instructions and role, and its linked projects: their roles (work to leave to
+    them) and what was done there (their summaries)."""
     if project is None:
         return system_prompt
     blocks = [f'Instructions of the project "{project.name}":\n{project.instructions}'] if project.instructions else []
-    for other in folders_router.linked(session, project):
+    others = folders_router.linked(session, project)
+    if project.role:
+        blocks.append(f"This project's part of the work: {project.role}. Keep to this part.")
+    for other in others:
+        lines = [f'Linked project "{other.name}"']
+        if other.role:
+            lines.append(
+                f"Its part of the work: {other.role}. Work that belongs to that part is done in that project: "
+                "say so and leave it to it instead of doing it here."
+            )
         about = (other.summary or other.instructions or "").strip()[: folders_router.SUMMARY_CHARS]
         if about:
-            blocks.append(f'Linked project "{other.name}" (what was done there):\n{about}')
+            lines.append(f"What was done there:\n{about}")
+        if len(lines) > 1:
+            blocks.append("\n".join(lines))
     if not blocks:
         return system_prompt
     block = "\n\n".join(blocks)
+    return f"{system_prompt}\n\n{block}" if system_prompt else block
+
+
+def _with_notes(session, chat: Chat, system_prompt: str) -> str:
+    """A project chat with "Use notes" on: the notes the user wrote in the project."""
+    if not (chat.kind == "chat" and chat.folder_id and chat.use_notes and not chat.temporary):
+        return system_prompt
+    text = folders_router.notes_text(session, chat.folder_id)
+    if not text:
+        return system_prompt
+    block = f"Notes the user wrote in this project (their own notes, use them as information):\n\n{text}"
     return f"{system_prompt}\n\n{block}" if system_prompt else block
 
 
@@ -591,7 +619,7 @@ def _start_reply(
     pivot = {"lang": chat.pivot_lang if chat.kind == "chat" and translate_service.is_lao(parent.content) else ""}
     project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=_with_project(session, chat.system_prompt, project),
+        system_prompt=_with_notes(session, chat, _with_project(session, chat.system_prompt, project)),
         summary=chat.summary,
         summary_upto_id=chat.summary_upto_id,
     )
@@ -1033,7 +1061,7 @@ def continue_reply(message_id: str, request: Request, session: SessionDep) -> St
     snap_path = [_snapshot(m) for m in path]
     project = _project(session, chat)  # the chat's folder as a project
     snap_chat = SimpleNamespace(
-        system_prompt=_with_project(session, chat.system_prompt, project),
+        system_prompt=_with_notes(session, chat, _with_project(session, chat.system_prompt, project)),
         summary=chat.summary,
         summary_upto_id=chat.summary_upto_id,
     )

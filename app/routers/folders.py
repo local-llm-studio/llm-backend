@@ -19,7 +19,9 @@ from .deps import SessionDep
 
 router = APIRouter()
 MAX_LINKS = 20
+MAX_ROLE_CHARS = 500
 MAX_NOTE_CHARS = 100_000
+NOTES_CHARS = 8_000  # of a project's notes, in its chats' system prompt
 SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
 
@@ -51,6 +53,7 @@ class FolderPatch(BaseModel):
     # T-20: the project's folder on this PC for Agent mode; "" removes it
     root_path: str | None = Field(default=None, max_length=1000)
     icon: str | None = Field(default=None, max_length=16)  # one emoji; "" = the folder icon
+    role: str | None = Field(default=None, max_length=MAX_ROLE_CHARS)  # its part of the work
     links: list[str] | None = Field(default=None, max_length=MAX_LINKS)  # linked projects (both ways)
     defaults: ChatDefaults | None = None  # what its new chats start with; all empty = nothing
 
@@ -66,6 +69,7 @@ class FolderPatch(BaseModel):
 
 
 class NoteBody(BaseModel):
+    icon: str = Field(default="", max_length=16)
     title: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=MAX_NOTE_CHARS)
 
@@ -131,6 +135,7 @@ def folder_dict(f: ChatFolder) -> dict:
         "document_ids": document_ids(f),
         "root_path": f.root_path,
         "icon": f.icon,
+        "role": f.role,
         "defaults": defaults(f),
         "summary": f.summary,
         "summary_at": f.summary_at.isoformat() if f.summary_at else None,
@@ -171,6 +176,8 @@ def update_folder(folder_id: str, body: FolderPatch, request: Request, session: 
         folder.instructions = body.instructions.strip()
     if body.icon is not None:
         folder.icon = "".join(body.icon.split())
+    if body.role is not None:
+        folder.role = " ".join(body.role.split())
     if body.defaults is not None:
         d = body.defaults
         if d.ai_id and session.get(AIProfile, d.ai_id) is None:
@@ -216,10 +223,26 @@ async def summarize_folder(folder_id: str, body: SummaryBody, session: SessionDe
     return folder_dict(folder)
 
 
+def notes_text(session, folder_id: str) -> str:
+    """The project's notes for a chat's system prompt: newest first, as long as they fit."""
+    rows = session.exec(
+        select(ProjectNote).where(ProjectNote.project_id == folder_id).order_by(col(ProjectNote.updated_at).desc())
+    )
+    parts, used = [], 0
+    for n in rows:
+        part = f"## {n.title or 'Untitled'}\n{n.body.strip()}".strip()
+        if used + len(part) > NOTES_CHARS:
+            break
+        parts.append(part)
+        used += len(part)
+    return "\n\n".join(parts)
+
+
 def note_dict(n: ProjectNote) -> dict:
     return {
         "id": n.id,
         "project_id": n.project_id,
+        "icon": n.icon,
         "title": n.title,
         "body": n.body,
         "created_at": n.created_at.isoformat(),
@@ -246,7 +269,7 @@ def list_notes(folder_id: str, session: SessionDep) -> list[dict]:
 @router.post("/api/folders/{folder_id}/notes")
 def create_note(folder_id: str, body: NoteBody, session: SessionDep) -> dict:
     get_folder(session, folder_id)
-    note = ProjectNote(project_id=folder_id, title=body.title.strip(), body=body.body)
+    note = ProjectNote(project_id=folder_id, icon="".join(body.icon.split()), title=body.title.strip(), body=body.body)
     session.add(note)
     session.commit()
     session.refresh(note)
@@ -257,6 +280,7 @@ def create_note(folder_id: str, body: NoteBody, session: SessionDep) -> dict:
 def update_note(note_id: str, body: NoteBody, session: SessionDep) -> dict:
     note = _note(session, note_id)
     note.title, note.body, note.updated_at = body.title.strip(), body.body, now()
+    note.icon = "".join(body.icon.split())
     session.add(note)
     session.commit()
     session.refresh(note)

@@ -142,6 +142,7 @@ def chat_dict(c: Chat, tags: list[str] | None = None) -> dict:
         "temporary": c.temporary,
         "agent_mode": c.agent_mode,
         "use_memory": c.use_memory,
+        "use_notes": c.use_notes,
         "pivot_lang": c.pivot_lang,
         "agent_grants": json.loads(c.agent_grants_json) if c.agent_grants_json else None,
         "ai_id": c.ai_id,

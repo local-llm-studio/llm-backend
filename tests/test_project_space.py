@@ -175,3 +175,48 @@ def test_project_notes_can_be_written_changed_and_go_with_the_project(client):
 
     with Session(get_engine()) as s:
         assert s.exec(select(ProjectNote)).all() == []
+
+
+@respx.mock
+def test_roles_keep_each_project_to_its_part_and_point_to_the_linked_one(client):
+    api, ui = _project(client, "llm"), _project(client, "mml")
+    r = client.patch(
+        f"/api/folders/{api['id']}", json={"role": "  the backend   and its API ", "links": [ui["id"]]}
+    ).json()
+    assert r["role"] == "the backend and its API"
+    # a role given to the other project from this one (its own setting)
+    assert client.patch(f"/api/folders/{ui['id']}", json={"role": "the screens"}).json()["role"] == "the screens"
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ok"))
+
+    def system_of(folder_id):
+        url = _chat_in(client, folder_id)
+        client.post(f"{url}/messages", json={"content": "hi"})
+        return json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+
+    s = system_of(api["id"])
+    assert "This project's part of the work: the backend and its API. Keep to this part." in s
+    assert 'Linked project "mml"' in s and "Its part of the work: the screens." in s
+    s = system_of(ui["id"])
+    assert "part of the work: the screens. Keep" in s and "Its part of the work: the backend and its API." in s
+    assert client.patch(f"/api/folders/{api['id']}", json={"role": "x" * 501}).status_code == 422
+
+
+@respx.mock
+def test_a_project_chat_reads_its_notes_unless_switched_off(client):
+    farm, shop = _project(client, "Farm"), _project(client, "Shop")
+    client.post(
+        f"/api/folders/{farm['id']}/notes", json={"icon": "🌾", "title": "Harvest", "body": "- [ ] rent a truck"}
+    )
+    client.post(f"/api/folders/{shop['id']}/notes", json={"title": "Prices", "body": "rice 9000 kip"})
+    route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=ollama_reply("ok"))
+    url = _chat_in(client, farm["id"])
+    assert client.get(url).json()["use_notes"] is True
+    client.post(f"{url}/messages", json={"content": "hi"})
+    system = json.loads(route.calls[-1].request.content)["messages"][0]["content"]
+    assert "Notes the user wrote in this project" in system and "## Harvest\n- [ ] rent a truck" in system
+    assert "9000 kip" not in system  # another project's notes stay out
+    client.patch(url, json={"use_notes": False})
+    client.post(f"{url}/messages", json={"content": "again"})
+    first = json.loads(route.calls[-1].request.content)["messages"][0]
+    assert "rent a truck" not in first["content"]
+    assert client.get(f"/api/folders/{farm['id']}/notes").json()[0]["icon"] == "🌾"
