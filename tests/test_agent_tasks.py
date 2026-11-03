@@ -13,7 +13,7 @@ from app.agent import tasks as service
 from app.agent.tools import REGISTRY, available
 from app.db import get_engine
 from app.errors import AppError
-from app.models import AgentBenchRun, AgentTask
+from app.models import AgentBenchRun, AgentTask, ChatFolder
 from tests.test_agent_core import FakeProvider, call
 
 
@@ -155,3 +155,81 @@ def test_task_limits_are_validated(client):
                 agent_config.write(s, {key: bad}, [], Path("."), elevated=False)
         cfg = agent_config.write(s, {"max_task_steps": 150, "ready_percent": 90}, [], Path("."), elevated=False)
     assert (cfg.max_task_steps, cfg.ready_percent) == (150, 90)
+
+
+# --- tasks in a project (T-20c) ---
+
+
+@pytest.fixture
+def project_task(client, tmp_path, monkeypatch, setup_task):
+    """A project that links a folder (with a subfolder), outside the Agent settings' folders."""
+    runner, _, _ = setup_task
+    folder = tmp_path / "farm"
+    (folder / "reports").mkdir(parents=True)
+    with Session(get_engine()) as s:
+        project = ChatFolder(name="Farm", root_path=str(folder))
+        s.add(project)
+        s.add(AgentBenchRun(provider="ollama", model="m", status="finished", passed=20, total=20))
+        s.commit()
+        pid = project.id
+
+    def go(rounds, sub="reports"):
+        provider = FakeProvider(rounds)
+        monkeypatch.setattr(service, "get_provider", lambda name, session: provider)
+        return runner.create("Sort the reports", sub, "ollama", "m", False, project_id=pid), provider
+
+    return runner, pid, folder, go
+
+
+async def test_a_project_task_works_in_the_projects_folder_only(client, project_task):
+    runner, pid, folder, go = project_task
+    task_id, provider = go([[]])
+    await runner.wait()
+    t = task_row(task_id)
+    assert t.project_id == pid and Path(t.folder) == (folder / "reports").resolve()
+    # its folder was the only one given (not the Agent settings' folder)
+    assert str((folder / "reports").resolve()) in provider.sent[0]["messages"][0]["content"]
+    listed = client.get(f"/api/folders/{pid}/tasks").json()
+    assert [x["id"] for x in listed] == [task_id] and listed[0]["project_id"] == pid
+    # a folder outside the project's is refused
+    with pytest.raises(AppError) as e:
+        go([[]], sub=str(folder.parent / "root"))
+    assert e.value.code == "PATH_NOT_ALLOWED"
+
+
+async def test_a_project_task_needs_a_folder_and_rechecks_it_on_resume(client, project_task):
+    runner, pid, folder, go = project_task
+    bare = client.post("/api/folders", json={"name": "No folder"}).json()
+    r = client.post(f"/api/folders/{bare['id']}/tasks", json={"goal": "x", "provider": "ollama", "model": "m"})
+    assert r.json()["error"]["code"] == "PROJECT_NO_FOLDER"
+    with Session(get_engine()) as s:
+        agent_config.write(s, {"max_task_steps": 1}, [], Path("."), elevated=False)
+    task_id, _ = go([call("update_plan", PLAN), call("update_plan", PLAN)])
+    await runner.wait()
+    assert task_row(task_id).status == "paused"
+    # the project now links another folder: the task's folder is no longer in it, so it does not run
+    other = folder.parent / "other"
+    other.mkdir()
+    with Session(get_engine()) as s:
+        p = s.get(ChatFolder, pid)
+        p.root_path = str(other)
+        s.add(p)
+        s.commit()
+    with pytest.raises(AppError) as e:
+        runner.resume(task_id)
+    assert e.value.code == "PATH_NOT_ALLOWED"
+
+
+async def test_deleting_a_project_deletes_its_tasks_and_older_tasks_show_in_their_project(client, project_task):
+    runner, pid, folder, go = project_task
+    task_id, _ = go([[]])
+    await runner.wait()
+    # an older task (no project) whose folder is in a project's folder is listed there
+    with Session(get_engine()) as s:
+        agent_config.write(s, {"roots": [str(folder)]}, [], Path("."), elevated=False)
+    old_id = runner.create("Older", str(folder / "reports"), "ollama", "m", False, force=True)
+    await runner.wait()
+    assert {x["id"] for x in client.get(f"/api/folders/{pid}/tasks").json()} == {task_id, old_id}
+    assert client.delete(f"/api/folders/{pid}").status_code == 200
+    assert task_row(task_id) is None
+    assert task_row(old_id) is not None  # not the project's own: it stays

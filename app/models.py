@@ -386,6 +386,8 @@ class AgentTask(SQLModel, table=True):
     max_steps: int = 100
     max_minutes: int = 60
     allow_edits: bool = False  # T2 in the task folder without asking (not overwrites, edits, T3)
+    # the project it was started from (T-20c): its folder is inside that project's folder
+    project_id: str | None = Field(default=None, index=True)
     report: str = ""
     error_json: str | None = None
     created_at: datetime = Field(default_factory=now)

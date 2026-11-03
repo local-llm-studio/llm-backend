@@ -156,6 +156,9 @@ def test_a_database_that_ran_the_first_0049_gets_its_missing_columns(tmp_path):
     # as the first 0049 left it: no use_notes, no note emoji (and 0050 ran after it)
     con.execute("ALTER TABLE chats DROP COLUMN use_notes")
     con.execute("ALTER TABLE project_notes DROP COLUMN icon")
+    # and none of the later ones
+    con.execute("DROP INDEX ix_agent_tasks_project_id")
+    con.execute("ALTER TABLE agent_tasks DROP COLUMN project_id")
     con.execute("UPDATE alembic_version SET version_num = '0050'")
     con.commit()
     con.close()
@@ -163,6 +166,6 @@ def test_a_database_that_ran_the_first_0049_gets_its_missing_columns(tmp_path):
     con = sqlite3.connect(db)
     assert "use_notes" in [r[1] for r in con.execute("pragma table_info(chats)")]
     assert "icon" in [r[1] for r in con.execute("pragma table_info(project_notes)")]
-    assert con.execute("select version_num from alembic_version").fetchone() == ("0051",)
+    assert con.execute("select version_num from alembic_version").fetchone() == ("0052",)
     con.close()
     migrate(db, tmp_path / "backups")  # nothing left to do: no error

@@ -23,7 +23,7 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session, col, select
 
 from ..errors import AppError
-from ..models import AgentBenchRun, AgentSnapshot, AgentTask, Chat, Message, ToolCall, now
+from ..models import AgentBenchRun, AgentSnapshot, AgentTask, Chat, ChatFolder, Message, ToolCall, now
 from ..providers import get_provider
 from ..providers.base import ChatParams
 from ..services.streaming import request_stop
@@ -64,6 +64,7 @@ def task_dict(t: AgentTask, pending: list[dict] | None = None) -> dict[str, Any]
         "max_steps": t.max_steps,
         "max_minutes": t.max_minutes,
         "allow_edits": t.allow_edits,
+        "project_id": t.project_id,
         "report": t.report,
         "error": json.loads(t.error_json) if t.error_json else None,
         "created_at": iso(t.created_at),
@@ -93,6 +94,7 @@ class TaskRunner:
     def __init__(self, engine_fn, data_dir: Path, protected: list[str], approvals: Approvals):
         self._engine = engine_fn
         self._snapshots = data_dir / "agent" / "snapshots"
+        self._data_dir = data_dir
         self._protected = protected
         self._approvals = approvals
         self._job: asyncio.Task | None = None
@@ -106,7 +108,25 @@ class TaskRunner:
 
     # --- start, resume, stop -----------------------------------------------------------------
 
-    def create(self, goal: str, folder: str, provider: str, model: str, allow_edits: bool, force: bool = False) -> str:
+    def project_root(self, s: Session, project: ChatFolder | None, cfg) -> str:
+        """The real path of a project's folder, checked like an allowed folder (T-20c)."""
+        if project is None or not project.root_path:
+            raise AppError("PROJECT_NO_FOLDER", 409)
+        protected = paths.effective_protected(self._protected, cfg)
+        return paths.check_root(project.root_path, protected, self._data_dir)
+
+    def create(
+        self,
+        goal: str,
+        folder: str,
+        provider: str,
+        model: str,
+        allow_edits: bool,
+        force: bool = False,
+        project_id: str | None = None,
+    ) -> str:
+        """A new task. With `project_id` its only allowed folder is that project's folder (or a
+        folder inside it; `folder` may be relative to it): Agent settings' folders are not used."""
         goal = goal.strip()
         if not goal or len(goal) > GOAL_CHARS:
             raise AppError("INVALID_TASK", field="goal")
@@ -118,7 +138,11 @@ class TaskRunner:
             if blocked:
                 raise AppError(blocked, 403)
             protected = paths.effective_protected(self._protected, cfg)
-            real = paths.resolve_in_roots(folder, cfg.roots, protected)  # inside an allowed root
+            if project_id is not None:
+                root = self.project_root(s, s.get(ChatFolder, project_id), cfg)
+                real = paths.resolve_in_roots(folder.strip() or root, [root], protected)  # inside the project's folder
+            else:
+                real = paths.resolve_in_roots(folder, cfg.roots, protected)  # inside an allowed root
             if not Path(real).is_dir():
                 raise AppError("NOT_A_FOLDER", path=real)
             score = readiness(s, provider, model)
@@ -152,6 +176,7 @@ class TaskRunner:
                 max_steps=cfg.max_task_steps,
                 max_minutes=cfg.max_task_minutes,
                 allow_edits=allow_edits,
+                project_id=project_id,
             )
             s.add(task)
             s.commit()
@@ -168,9 +193,14 @@ class TaskRunner:
                 raise AppError("TASK_NOT_FOUND", 404, task_id=task_id)
             if task.status not in ("paused", "stopped", "failed"):
                 raise AppError("TASK_NOT_PAUSED", 409, task_status=task.status)
-            blocked = policy.gate(agent_config.read(s), True, _elevated())
+            cfg = agent_config.read(s)
+            blocked = policy.gate(cfg, True, _elevated())
             if blocked:
                 raise AppError(blocked, 403)
+            if task.project_id is not None:
+                # the project's folder is checked again, and the task's folder must still be in it
+                root = self.project_root(s, s.get(ChatFolder, task.project_id), cfg)
+                paths.resolve_in_roots(task.folder, [root], paths.effective_protected(self._protected, cfg))
         self._begin(task_id, resume=True)
 
     def stop(self, task_id: str) -> None:

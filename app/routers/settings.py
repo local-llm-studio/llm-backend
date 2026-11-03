@@ -165,7 +165,7 @@ CHOICES = {
         *("memory", "knowledge", "review", "models", "customize"),
     },
     "providers.ollama.keep_alive": {"5m", "30m", "2h", "24h"},
-    "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "board", "tasks"},
+    "ui.page.studio": {"overview", "myai", "data", "voices", "compare", "evals", "stats", "board"},
     "voice.whisper_model": set(WHISPER_SIZES),
     "voice.device": {"auto", "gpu", "cpu"},
     "myai.engine": {"provider", "builtin"},

@@ -405,8 +405,12 @@ def note_file(folder_id: str, name: str, request: Request) -> FileResponse:
 @router.delete("/api/folders/{folder_id}")
 def delete_folder(folder_id: str, request: Request, session: SessionDep) -> dict:
     folder = get_folder(session, folder_id)
-    # its own documents (added through its folder) go with it; the Documents page's stay
+    # its tasks go with it (refused while one runs); its own documents (added through its folder)
+    # too; the Documents page's stay
     from .knowledge import remove_document
+    from .tasks import delete_project_tasks
+
+    delete_project_tasks(request, session, folder_id)
 
     for doc in session.exec(select(Document).where(Document.project_id == folder_id)).all():
         remove_document(request, session, doc)
