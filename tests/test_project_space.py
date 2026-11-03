@@ -1,6 +1,8 @@
 """Projects as their own place: an emoji, what new chats start with, the summary, own memories."""
 
 import json
+import os
+import time
 
 import respx
 
@@ -266,6 +268,25 @@ def test_a_note_picture_stays_on_this_pc_and_only_pictures_are_taken(client):
     assert client.get(f"/api/note-files/{farm['id']}/notes.txt").status_code == 404
     client.delete(f"/api/folders/{farm['id']}")
     assert client.get(r["url"]).status_code == 404  # gone with the project
+
+
+def test_a_picture_no_note_shows_goes_a_day_later(client):
+    farm = _project(client)
+    kept = client.post(f"/api/folders/{farm['id']}/note-files", content=PNG).json()["url"]
+    dropped = client.post(f"/api/folders/{farm['id']}/note-files", content=PNG).json()["url"]
+    fresh = client.post(f"/api/folders/{farm['id']}/note-files", content=PNG).json()["url"]
+    note = client.post(f"/api/folders/{farm['id']}/notes", json={"title": "Field", "body": f"![a]({kept})"}).json()
+    folder = client.app.state.cfg.data_dir / "notes" / farm["id"]
+    day_ago = time.time() - 25 * 3600
+    for url in (kept, dropped):
+        os.utime(folder / url.rsplit("/", 1)[1], (day_ago, day_ago))
+    client.put(f"/api/notes/{note['id']}", json={"title": "Field", "body": f"still ![a]({kept})"})
+    assert client.get(kept).status_code == 200  # shown in the note
+    assert client.get(dropped).status_code == 404  # in no note, for over a day
+    assert client.get(fresh).status_code == 200  # in no note yet, but just added (Undo can bring it back)
+    # a picture shown for long and then removed still has its day: the day counts from its removal
+    client.delete(f"/api/notes/{note['id']}")
+    assert client.get(kept).status_code == 200
 
 
 @respx.mock

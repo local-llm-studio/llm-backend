@@ -3,8 +3,10 @@ most one folder (chats.folder_id, set with PATCH /api/chats/{id}). Deleting a fo
 chats (they move out of it) and deletes its own documents and memories."""
 
 import json
+import os
 import re
 import shutil
+import time
 import uuid
 from typing import Literal
 
@@ -29,6 +31,8 @@ MAX_NOTE_CHARS = 100_000
 MAX_DOC_CHARS = 2_000_000  # blocks as JSON are several times longer than their text
 MAX_NOTE_IMAGE_BYTES = 10 * 1024**2
 NOTE_FILE = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")  # the names this app gives
+# a picture no note of its project shows any more is deleted only after this long (time to undo)
+UNUSED_NOTE_FILE_S = 24 * 3600
 NOTES_CHARS = 8_000  # of a project's notes, in its chats' system prompt
 SUMMARY_CHARS = 1_500  # of a linked project's summary, in a chat's system prompt
 
@@ -305,7 +309,7 @@ def create_note(folder_id: str, body: NoteBody, session: SessionDep) -> dict:
 
 
 @router.put("/api/notes/{note_id}")
-def update_note(note_id: str, body: NoteBody, session: SessionDep) -> dict:
+def update_note(note_id: str, body: NoteBody, request: Request, session: SessionDep) -> dict:
     note = _note(session, note_id)
     note.title, note.body, note.updated_at = body.title.strip(), body.body, now()
     note.icon = "".join(body.icon.split())
@@ -314,14 +318,42 @@ def update_note(note_id: str, body: NoteBody, session: SessionDep) -> dict:
     session.add(note)
     session.commit()
     session.refresh(note)
+    prune_note_files(request, session, note.project_id)
     return note_dict(note)
 
 
 @router.delete("/api/notes/{note_id}")
-def delete_note(note_id: str, session: SessionDep) -> dict:
-    session.delete(_note(session, note_id))
+def delete_note(note_id: str, request: Request, session: SessionDep) -> dict:
+    note = _note(session, note_id)
+    project_id = note.project_id
+    session.delete(note)
     session.commit()
+    prune_note_files(request, session, project_id)
     return {"deleted": note_id}
+
+
+def prune_note_files(request: Request, session, folder_id: str) -> int:
+    """Delete the project's note pictures that none of its notes shows any more (and that are older
+    than UNUSED_NOTE_FILE_S, so a picture removed by mistake can still be put back). Only names this
+    app gives, in this project's own folder. Returns how many went."""
+    folder = note_files_dir(request, folder_id)
+    if not folder.is_dir():
+        return 0
+    texts = session.exec(select(ProjectNote.body, ProjectNote.doc_json).where(ProjectNote.project_id == folder_id))
+    used = set()
+    for body, doc in texts:
+        used.update(re.findall(r"[0-9a-f]{32}\.(?:png|jpg|gif|webp)", f"{body}\n{doc or ''}"))
+    old = time.time() - UNUSED_NOTE_FILE_S
+    gone = 0
+    for path in folder.iterdir():
+        if not NOTE_FILE.fullmatch(path.name) or not path.is_file():
+            continue
+        if path.name in used:
+            os.utime(path)  # still shown: its time is "last seen in a note", so a day counts from its removal
+        elif path.stat().st_mtime < old:
+            path.unlink(missing_ok=True)
+            gone += 1
+    return gone
 
 
 @router.post("/api/notes/{note_id}/ai")
